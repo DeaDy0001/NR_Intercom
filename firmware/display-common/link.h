@@ -24,6 +24,7 @@ typedef struct {
     char  ip[16];
     char  ssid[33];
     uint32_t lines;        // empfangene Zeilen (Diagnose)
+    uint32_t bytes;        // empfangene Bytes (Diagnose: Bytes ohne Zeilen = falsche Baudrate / Stoerung)
     // Intercom-Einstellungen (S-Zeile)
     int   com_on, com_port;
     char  com_host[48];

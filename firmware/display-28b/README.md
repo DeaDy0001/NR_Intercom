@@ -210,7 +210,7 @@ Der Rahmen erscheint beim ersten Drehen und verschwindet, sobald man das Display
 
 | Datei | Inhalt |
 |---|---|
-| `main/board.c` | Portbaustein, Display-Start (ST7701S über 3-Draht-SPI, dann RGB-Ausgang), Touch GT911, Hintergrundlicht. Zwei Bildspeicher: gezeichnet wird im unsichtbaren, umgeschaltet am Bildanfang (kein Reißen beim Rollen) |
+| `main/board.c` | Portbaustein, Display-Start (ST7701S über 3-Draht-SPI, dann RGB-Ausgang), Touch GT911, Hintergrundlicht. Pixeltakt 16 MHz, Zwischenpuffer 2 × 16 Zeilen, ein Bildspeicher im PSRAM (zwei als Option, brauchen aber doppelte PSRAM-Bandbreite) |
 | `main/gfx.c` | Zeichnen mit geglätteten Kanten und Schriften. Gezeichnet wird in 64 Zeilen hohen Streifen im internen RAM, nur geänderte Bereiche |
 | `main/ui.c` | die ganze Oberfläche. Kennt kein ESP-IDF und läuft deshalb auch am PC |
 | `main/keys.c` | Drehgeber und Ein/Aus-Taste: TCA9555 (Trägerplatine U16 bzw. Modul) oder ein Drehgeber direkt an GP4/GP0 mit Taster über den C5 |

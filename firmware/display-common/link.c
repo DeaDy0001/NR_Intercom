@@ -91,6 +91,7 @@ static void kvhex(const char *line, const char *key, char *out, size_t max)
     if (kv(line, key, b, sizeof(b))) hex_dec(b, out, max);
 }
 static int64_t s_last_rx;
+static volatile uint32_t s_rx_bytes;
 static SemaphoreHandle_t s_lock;
 
 static void parse_kv(char *tok, bool settings)
@@ -271,6 +272,7 @@ static void link_task(void *arg)
     int64_t last_get = 0;
     while (1) {
         int r = uart_read_bytes(LINK_UART, buf, sizeof(buf), pdMS_TO_TICKS(20));
+        if (r > 0) s_rx_bytes += (uint32_t)r;
         for (int i = 0; i < r; i++) {
             char c = (char)buf[i];
             if (c == '\n') {
@@ -310,6 +312,7 @@ void link_get(c5_state_t *st)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     *st = s_st;
+    st->bytes = s_rx_bytes;
     st->online = s_last_rx && (esp_timer_get_time() - s_last_rx) < 2500000;   // kurze Pausen des C5 (Suche, Last) tolerieren
     xSemaphoreGive(s_lock);
 }

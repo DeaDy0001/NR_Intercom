@@ -20,6 +20,11 @@ CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 # Falls das Bild doch einmal verrutscht, faengt es sich beim naechsten Bild von selbst
 CONFIG_LCD_RGB_RESTART_IN_VSYNC=y
+# Groessere Caches: weniger Zugriffe auf den PSRAM, aus dem das Display sein Bild holt (sonst kommt der
+# Zwischenpuffer des Displays zu spaet und alte Zeilen bleiben stehen). Empfehlung von Espressif fuer RGB-Displays.
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 
 # Konsole ueber USB (die UART-Pins TXD/RXD gehen zum ESP32-C5)
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y

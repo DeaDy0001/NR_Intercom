@@ -1000,7 +1000,9 @@ static void home_offline(void)
     bool busy = false;
     char sb[64];
     if (!c->online) {
-        title = "Bodypack fehlt"; sub = "Keine Daten vom Funk-Modul (C5)"; sub2 = "TXD > GP3   RXD < GP2   GND";
+        title = "Bodypack fehlt"; sub = "Keine Daten vom Funk-Modul (C5)";
+        snprintf(sb, sizeof(sb), "TXD > GP3   RXD < GP2   GND   (%lu Byte)", (unsigned long)c->bytes);
+        sub2 = sb;
     } else if (!s_cs.on || c->com_state == COM_ST_OFF) {
         title = "Intercom aus"; sub = "Die Server-Verbindung ist ausgeschaltet"; btn = "Einschalten"; col = C_DIM;
     } else if (c->com_state == COM_ST_NOWIFI) {
@@ -1203,7 +1205,8 @@ static void draw_info(void)
     grp_end();
     sec("Funk-Modul (ESP32-C5)");
     grp_begin();
-    snprintf(b, sizeof(b), "%s · %lu Zeilen", c->online ? "ok" : "KEINE", (unsigned long)c->lines);
+    snprintf(b, sizeof(b), "%s · %lu Zeilen · %lu Byte", c->online ? "ok" : "KEINE", (unsigned long)c->lines,
+             (unsigned long)c->bytes);
     row_info("Verbindung", b, c->online ? C_LISTEN : C_WARN);
     row_info("Audio-Codec", !c->online ? "–" : c->codec_ok ? "WM8960 ok" : "nicht gefunden", c->codec_ok || !c->online ? C_TEXT : C_TALK);
     snprintf(b, sizeof(b), "%.0f / %.0f dBFS", (double)c->board_db, (double)c->jack_db);
@@ -2328,7 +2331,10 @@ void ui_step(void)
         t_anim = s_now;
         for (int i = 0; i < s_nanim; i++) inval_rect(&s_anim[i]);
     }
-    if (gfx_dirty()) {
+    // hoechstens ca. 33 Bilder/s: jedes Bild schreibt in den PSRAM, aus dem das Display gleichzeitig liest
+    static int64_t t_render;
+    if (gfx_dirty() && s_now - t_render >= 30000) {
+        t_render = s_now;
         s_collect = true;
         gfx_render(draw);
     }
@@ -2367,8 +2373,11 @@ void ui_print_status(void)
            battery_mv(), battery_percent());
     printf("Touch: %s, letzte Position %d/%d. Drehgeber: %s. Bildaufbau %d ms\n", pi.touch, s_tp.x, s_tp.y,
            pi.keys, pi.draw_ms);
-    printf("C5-Verbindung (UART): %s, %lu Zeilen empfangen\n", c.online ? "OK" : "KEINE (TXD->GP3, RXD<-GP2, GND?)",
-           (unsigned long)c.lines);
+    printf("C5-Verbindung (UART TX GPIO43, RX GPIO44): %s, %lu Zeilen / %lu Byte empfangen\n",
+           c.online ? "OK" : "KEINE (TXD->GP3, RXD<-GP2, GND?)", (unsigned long)c.lines, (unsigned long)c.bytes);
+    if (!c.online)
+        printf("  0 Byte: am Display kommt nichts an (C5-GP2 -> Display-RXD pruefen). Bytes, aber 0 Zeilen: Stoerung/Baudrate.\n"
+               "  Ob der C5 das Display hoert: 'c5 status', erste Zeile 'S3 28b-...' (sonst Display-TXD -> C5-GP3 pruefen).\n");
     if (c.online) {
         printf("C5: WLAN %s%s (%d dBm), Codec %s, Talk %s, Mic %.1f dBFS, Ausgang %.1f dBFS\n",
                c.wifi ? "verbunden mit " : "nicht verbunden", c.wifi ? c.ssid : "", c.rssi, c.codec_ok ? "ok" : "FEHLT",

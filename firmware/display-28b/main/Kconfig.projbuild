@@ -11,9 +11,16 @@ menu "NR Display 2.8B"
 
     menu "Display"
         config NRD_LCD_PCLK_MHZ
-            int "Pixeltakt in MHz (20 = 55 Bilder/s, Waveshare-Beispiel: 30)"
-            range 10 30
-            default 20
+            int "Pixeltakt in MHz (16 = 44 Bilder/s; hoeher = mehr Last auf dem PSRAM)"
+            range 8 30
+            default 16
+        config NRD_LCD_BOUNCE_LINES
+            int "Zwischenpuffer des Displays im internen RAM (Zeilen je Puffer, 2 Puffer)"
+            range 4 40
+            default 16
+        config NRD_LCD_DOUBLE_FB
+            bool "Zwei Bildspeicher (gegen Reissen, braucht aber doppelt so viel PSRAM-Bandbreite)"
+            default n
         config NRD_BL_FREQ_HZ
             int "PWM-Frequenz des Hintergrundlichts"
             range 200 40000
