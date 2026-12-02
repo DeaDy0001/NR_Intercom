@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Erzeugt die Gesamt-Schaltplaene des NR Bodypacks als SVG.
 
-  docs/img/schaltplan-testaufbau.svg   Variante A: Testaufbau mit Modulen (WM8960-Board, C5-Zero, S3, Drehgeber, Tasten)
+  docs/img/schaltplan-testaufbau.svg   Variante A: Testaufbau mit Modulen (WM8960-Board, C5-Zero, Display 2,8" 2.8B, Tasten)
   docs/img/schaltplan-platine-v1.svg   Variante B: eigene Traegerplatine (Entwurf V0.1)
 
 Aufruf: python tools/schematics.py docs/img
@@ -259,24 +259,36 @@ class Svg:
 # =====================================================================================
 def testaufbau():
     s = Svg(2620, 1260, "NR Bodypack · Variante A: Testaufbau mit Modulen",
-            "Jede Linie = ein Steckkabel. Pin-Nummern wie auf den Platinen (S3: Leisten H1/H2, C5-Zero: Draufsicht, USB oben). "
-            "Standard-Pins der Firmware.")
+            "Jede Linie = ein Steckkabel. Pin-Nummern wie auf den Platinen (Display: Stiftleiste 2 × 12 wie im "
+            "EasyEDA-Symbol, C5-Zero: Draufsicht, USB oben). Standard-Pins der Firmware.")
     U = "used"
-    # ---------------- ESP32-S3 AMOLED
-    h1 = ["GP43", "GP44", "GND", "GP0 BOOT", "GP1 BAT", "GP2", "GP3", "GND", "GP11", "GP12", "GP13", "GP14",
-          "GND", "GP15", "GP19 USB", "GP20 USB", "GP21", "GND", "GP26 PSRAM", "GP33 PSRAM"]
-    h2 = ["VBUS", "VSYS", "GND", "3V3_EN", "3V3", "GP17 RESET", "GP16", "GND", "GP10", "GP4", "CHIP_UP",
-          "GP40 SDA", "GND", "GP39 SCL", "GP38", "GP37 PSRAM", "GP36 PSRAM", "GND", "GP35 PSRAM", "GP34 PSRAM"]
-    u1, u2 = {8, 9, 10, 11, 12, 13, 14}, {5, 7, 8, 9, 10}
-
-    def st(lab, n, used):
-        if n in used:
-            return U
-        return "bad" if any(k in lab for k in ("PSRAM", "RESET", "BOOT", "BAT", "USB")) else "free"
-
-    s.module("S3", 430, 170, 300, "ESP32-S3 AMOLED", "Waveshare 1,91″ · Display + Drehgeber",
-             [(f"H1_{i + 1}", f"H1-{i + 1}", t, st(t, i + 1, u1)) for i, t in enumerate(h1)],
-             [(f"H2_{i + 1}", f"H2-{i + 1}", t, st(t, i + 1, u2)) for i, t in enumerate(h2)], pitch=30, top=60)
+    # ---------------- Display: Waveshare ESP32-S3-Touch-LCD-2.8B, Stiftleiste 2 x 12 auf der Rueckseite
+    inner = [("24", "GND", "free"), ("23", "3V3", "free"), ("22", "SDA (GP15)", "free"), ("21", "SCL (GP7)", "free"),
+             ("20", "GP16 Touch-INT", "bad"), ("19", "GP4 Akku", "bad"), ("18", "GP0 BOOT", "bad"),
+             ("17", "D+ USB", "bad"), ("16", "D− USB", "bad"), ("15", "GND", "free"), ("14", "VCC", "free"),
+             ("13", "5V", "free")]
+    outer = [("1", "GND", U), ("2", "3V3", "free"), ("3", "TXD (GP43)", U), ("4", "RXD (GP44)", U),
+             ("5", "GP37 PSRAM", "bad"), ("6", "GP36 PSRAM", "bad"), ("7", "GP35 PSRAM", "bad"),
+             ("8", "GP34 PSRAM", "bad"), ("9", "GP33 PSRAM", "bad"), ("10", "GND", "free"), ("11", "BAT", "free"),
+             ("12", "5V", "free")]
+    s.module("S3", 430, 200, 360, "ESP32-S3-Touch-LCD-2.8B", "Waveshare · Display 2,8″ Touch · Stiftleiste 2 × 12",
+             [(f"P{n}", n, t, st) for n, t, st in inner], [(f"P{n}", n, t, st) for n, t, st in outer],
+             pitch=50, top=70)
+    s.note(40, 300, [
+        "Auf dem Display-Board fest belegt:",
+        "• Display ST7701S 480 × 640,",
+        "\u00a0\u00a0RGB-Bus mit 21 GPIOs",
+        "• Touch GT911 und Portbaustein",
+        "\u00a0\u00a0TCA9554 an SDA / SCL",
+        "• Hintergrundlicht GPIO6,",
+        "\u00a0\u00a0Akkumessung GPIO4",
+        "• PSRAM GP33–37 (im Chip)",
+        "",
+        "→ kein Pin frei für die Drehgeber.",
+        "\u00a0\u00a0Bedienung im Testaufbau per Touch.",
+        "\u00a0\u00a0Drehgeber kommen mit der Träger-",
+        "\u00a0\u00a0platine (TCA9555 U16 an SDA/SCL).",
+    ], "Display-Board", size=14)
     # ---------------- ESP32-C5-Zero
     c5l = [("5V", "", "5V", "free"), ("GND", "", "GND", U), ("3V3", "", "3V3", U), ("GP0", "", "GP0", U),
            ("GP1", "", "GP1", U), ("GP2", "", "GP2", U), ("GP3", "", "GP3", U), ("GP4", "", "GP4", U),
@@ -294,7 +306,7 @@ def testaufbau():
     p = s.p
 
     # ---------------- USB-Versorgung (beide Boards einzeln am PC / USB-Netzteil)
-    for x, y, name in ((580, 170, "USB-C → PC (Strom + Flashen)"), (1360, 330, "USB-C → PC (Strom + Konsole)")):
+    for x, y, name in ((610, 200, "USB-C → PC (Strom + Flashen)"), (1360, 330, "USB-C → PC (Strom + Konsole)")):
         s.rect(x - 34, y - 34, 68, 22, stroke=C["usb"], fill="#eef1f4", sw=2, rx=6)
         s.line([(x, y - 12), (x, y)], C["usb"], 3)
         s.text(x, y - 46, name, 13, C["usb"], anchor="middle", weight="bold", family=SANS)
@@ -337,38 +349,16 @@ def testaufbau():
     s.dot(1740, 220)
     s.dot(1200, p("C5.GND")[1])
 
-    # ---------------- S3 <-> C5: GND + UART (vorbereitet)
-    s.wire("S3.H2_8", "C5.GND", color=C["gnd"], label="GND gemeinsam (S3 ↔ C5)", at=(890, p("S3.H2_8")[1]))
-    s.wire("S3.H2_10", "C5.GP3", [(930, p("S3.H2_10")[1]), (930, p("C5.GP3")[1])], C["uart"],
-           label="UART S3-TX (GPIO4) → C5-RX (GP3)", at=(1060, p("C5.GP3")[1]))
-    s.wire("S3.H2_9", "C5.GP2", [(900, p("S3.H2_9")[1]), (900, p("C5.GP2")[1])], C["uart"],
-           label="UART C5-TX (GP2) → S3-RX (GPIO10)", at=(1060, p("C5.GP2")[1]))
-
-    # ---------------- Drehgeber am S3
-    s.module("E1", 110, 340, 180, "Drehgeber 1", "KY-040 · links", [],
-             [("+", "", "+", U), ("GND", "", "GND", U), ("CLK", "", "CLK", U), ("DT", "", "DT", U),
-              ("SW", "", "SW", U)], pitch=30, top=70)
-    s.wire("E1.GND", "S3.H1_8", color=C["gnd"], label="GND", at=(345, p("E1.GND")[1]))
-    s.wire("E1.CLK", "S3.H1_9", color=C["enc"], label="GP11", at=(345, p("E1.CLK")[1]))
-    s.wire("E1.DT", "S3.H1_10", color=C["enc"], label="GP12", at=(345, p("E1.DT")[1]))
-    s.wire("E1.SW", "S3.H1_11", color=C["enc"], label="GP13", at=(345, p("E1.SW")[1]))
-    s.wire("E1.+", "S3.H2_5", [(320, p("E1.+")[1]), (320, 100), (800, 100), (800, p("S3.H2_5")[1])],
-           C["pwr"], label="3V3 (vom S3, H2-5)", at=(440, 100))
-    s.module("E2", 110, 640, 180, "Drehgeber 2", "KY-040 · rechts", [],
-             [("CLK", "", "CLK", U), ("GND", "", "GND", U), ("SW", "", "SW", U), ("+", "", "+", U),
-              ("DT", "", "DT", U)], pitch=30, top=50)
-    s.wire("S3.H1_12", "E2.CLK", [(330, p("S3.H1_12")[1]), (330, p("E2.CLK")[1])], C["enc2"], label="GP14",
-           at=(365, p("S3.H1_12")[1]))
-    s.wire("S3.H1_13", "E2.GND", [(350, p("S3.H1_13")[1]), (350, p("E2.GND")[1])], C["gnd"], label="GND",
-           at=(375, p("S3.H1_13")[1]))
-    s.wire("S3.H1_14", "E2.SW", [(370, p("S3.H1_14")[1]), (370, p("E2.SW")[1])], C["enc2"], label="GP15",
-           at=(385, p("S3.H1_14")[1]))
-    s.wire("E2.+", (800, p("S3.H2_5")[1]), [(310, p("E2.+")[1]), (310, 900), (820, 900), (820, p("S3.H2_5")[1])],
-           C["pwr"], label="3V3", at=(560, 900))
-    s.dot(800, p("S3.H2_5")[1])
-    s.dot(820, p("S3.H2_5")[1])
-    s.wire("E2.DT", "S3.H2_7", [(300, p("E2.DT")[1]), (300, 930), (850, 930), (850, p("S3.H2_7")[1])],
-           C["enc2"], label="DT → GP16 (H2-7)", at=(560, 930))
+    # ---------------- Display <-> C5: GND + UART (ueber Kreuz)
+    g, tx, rx = s.p("S3.P1"), s.p("S3.P3"), s.p("S3.P4")
+    s.wire("S3.P1", "C5.GND", [(960, g[1]), (960, p("C5.GND")[1])], C["gnd"], label="GND gemeinsam",
+           at=(890, g[1]))
+    s.wire("S3.P3", "C5.GP3", [(900, tx[1]), (900, p("C5.GP3")[1])], C["uart"],
+           label="TXD (GP43) → C5 GP3 (RX)", at=(1070, p("C5.GP3")[1]))
+    s.wire("S3.P4", "C5.GP2", [(930, rx[1]), (930, p("C5.GP2")[1])], C["uart"],
+           label="RXD (GP44) ← C5 GP2 (TX)", at=(1070, p("C5.GP2")[1]))
+    s.text(858, 470, "über", 13, C["uart"], anchor="middle", weight="bold", family=SANS)
+    s.text(858, 487, "Kreuz", 13, C["uart"], anchor="middle", weight="bold", family=SANS)
 
     # ---------------- Headset
     s.rect(2270, 270, 300, 230, stroke=BOX, fill=BOXFILL, sw=3)
@@ -384,15 +374,15 @@ def testaufbau():
 
     # ---------------- Hinweise / Legende
     s.note(40, 1000, [
-        "• Beide Boards einzeln per USB-C versorgen (PC oder USB-Netzteil). GND zwischen S3 und C5 verbinden.",
+        "• Beide Boards einzeln per USB-C versorgen (PC oder USB-Netzteil). GND zwischen Display und C5 trotzdem verbinden (wegen UART).",
         "• WM8960: CLK/WS gibt es doppelt (Pin 5/13, 6/14), je ein Draht genügt. RXMCLK/TXMCLK NICHT anschließen.",
-        "• KY-040: Pins nach Beschriftung auf dem Modul stecken (Reihenfolge im Plan ist zur Übersicht sortiert).",
-        "• UART S3 ↔ C5 über Kreuz: S3 GPIO4 → C5 GP3, C5 GP2 → S3 GPIO10 (läuft, Bodypack-Menü am S3).",
-        "• Rot beschriftete S3-Pins frei lassen (PSRAM, Display-Reset, BOOT, Akku, USB).",
+        "• UART über Kreuz, 115200 Baud: Display TXD (Pin 3) → C5 GP3, C5 GP2 → Display RXD (Pin 4).",
+        "• Rot beschriftete Display-Pins frei lassen (PSRAM, Touch-INT, Akku, BOOT, USB). Nicht benutzte Pins grau.",
+        "• Firmware: firmware/display-28b (lcd flash) und firmware/bodypack-c5 (c5 flash) mit NR-Intercom.bat.",
     ], "Hinweise", size=15)
     s.legend(1950, 940, [(C["pwr"], "3,3 V"), (C["gnd"], "GND"), (C["i2c"], "I2C Codec-Steuerung"),
-                         (C["i2s"], "I2S-Takte (WM8960 → C5)"), (C["i2sd"], "I2S-Daten"), (C["btn"], "Tasten / Drehgeber 1"),
-                         (C["enc2"], "Drehgeber 2"), (C["uart"], "UART S3 ↔ C5")], size=14)
+                         (C["i2s"], "I2S-Takte (WM8960 → C5)"), (C["i2sd"], "I2S-Daten"), (C["btn"], "Tasten"),
+                         (C["uart"], "UART Display ↔ C5")], size=14)
     s.cross(2330, 1180)
     s.text(2350, 1180, "= nicht anschließen", 14, "#333", family=SANS)
     s.dot(2330, 1210)

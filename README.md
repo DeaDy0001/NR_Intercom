@@ -15,11 +15,11 @@ Drahtloses Intercom-Bodypack (Beltpack) als Client für die bestehende NR_Com-So
 
 Ziel (siehe Hardware-Konzept):
 - Waveshare ESP32-C5-Zero (WLAN 5 GHz, Audio, NR_Com-Protokoll), gesteckt
-- Waveshare ESP32-S3 AMOLED (Display, Bedienung), gesteckt
+- Waveshare ESP32-S3-Touch-LCD-2.8B (Display 2,8″ Touch, Bedienung), gesteckt
 - eigene Trägerplatine: TLV320AIC3204, Mic-Vorverstärker mit Phantomspeisung, XLR/6,35-Kombibuchse, 6,35-mm-Kopfhörer, 2× 18650
 - 4 frei programmierbare Tasten, 2 Drehgeber
 
-Aktueller Prototyp: ESP32-S3 AMOLED + Waveshare WM8960 Audio Board
+Aktueller Prototyp: ESP32-C5-Zero + Waveshare WM8960 Audio Board + ESP32-S3-Touch-LCD-2.8B (vorher 1,91″-AMOLED)
 
 ➡️ **Hardware-Konzept (Funk, eigene Trägerplatine, Akku, Latenz): [docs/hardware-konzept.md](docs/hardware-konzept.md)**
 
@@ -30,7 +30,7 @@ Aktueller Prototyp: ESP32-S3 AMOLED + Waveshare WM8960 Audio Board
 
 ➡️ **Gesamt-Schaltpläne (alles auf einem Blatt):** [Variante A: Testaufbau](docs/img/schaltplan-testaufbau.svg) · [Variante B: Trägerplatine V0.2 als Linien-Plan](docs/img/schaltplan-platine-v1-linien.svg) · [Variante B in Blöcken](docs/img/schaltplan-platine-v1.svg) · [Basisstation als Linien-Plan](docs/img/schaltplan-basisstation-linien.svg) (erzeugt mit `tools/schematics.py`, `tools/schematic_routed.py` und `tools/schematic_station.py`)
 
-➡️ **Verdrahtungspläne Testaufbau (jeder Pin mit eigener Linie):** [C5 + WM8960 + Tasten](docs/img/verkabelung-c5-wm8960.png) · [S3 + Drehgeber](docs/img/verkabelung-s3-drehgeber.png)
+➡️ **Verdrahtungspläne Testaufbau (jeder Pin mit eigener Linie):** [C5 + WM8960 + Tasten](docs/img/verkabelung-c5-wm8960.png) · [Display 2,8″ + C5](docs/img/verkabelung-lcd28-c5.png)
 
 ➡️ **Verkabelung und gefundene Fehler: [docs/verkabelung.md](docs/verkabelung.md)** *(Prototyp mit WM8960)*
 
@@ -44,7 +44,7 @@ Aktueller Prototyp: ESP32-S3 AMOLED + Waveshare WM8960 Audio Board
 |---|---|---|
 | 0 | Verkabelung prüfen und korrigieren | 🔧 Fehler gefunden, Umlöten nötig |
 | 1 | Test-Firmware ESP32-C5: WM8960, Mikrofon → Kopfhörer, WLAN 5 GHz, Funk-Messung, RTP-Echo, Tasten → [firmware/bodypack-c5](firmware/bodypack-c5/README.md) | 🔧 bereit zum Testen |
-| 1b | Test-Firmware ESP32-S3-Display: Oberfläche, Drehgeber, Akku → [firmware/display-s3](firmware/display-s3/README.md) | ✅ läuft (1,91″-AMOLED) |
+| 1b | Test-Firmware ESP32-S3-Display: Oberfläche, Drehgeber, Akku → [firmware/display-s3](firmware/display-s3/README.md) | ✅ lief, abgelöst durch das 2,8″-Display (Phase 2) |
 | 1c | Intercom mit NR_Com: Kanäle, Talk, Audio in beide Richtungen, Updates über WLAN → [device-gateway-api.md](docs/device-gateway-api.md) | ✅ läuft |
 | 2 | Display-Firmware für das **ESP32-S3-Touch-LCD-2.8B** (Hochformat, Touch) → [firmware/display-28b](firmware/display-28b/README.md) | 🔧 gebaut, in der PC-Vorschau geprüft, erster Test am Board steht aus |
 | 3 | Trägerplatine V1, Gehäuse, Basisstation → [hardware-konzept.md](docs/hardware-konzept.md) | 📝 geplant |
