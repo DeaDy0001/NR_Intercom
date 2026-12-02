@@ -18,10 +18,30 @@ Display bündig in der Front, vier beleuchtete Tasten unten, Drehgeber links und
 | Datei | Inhalt |
 |---|---|
 | `stl/`, `3mf/` | Druckteile, jedes liegt schon in Druckrichtung |
-| `nr-bodypack-zusammenbau.step` | Zusammenbau mit Platine als Klotzmodell, für Fusion 360, FreeCAD usw. |
+| `step/` | alle Teile als STEP zum Bearbeiten im CAD, siehe unten |
 | `gehaeuse.py` | parametrisches CAD-Skript (CadQuery). Alle Maße stehen oben als Parameter. |
 
 Neu erzeugen: `pip install cadquery`, dann `python gehaeuse.py`. Das Skript prüft dabei, ob das Gehäuse mit der Platine kollidiert.
+
+## Im CAD bearbeiten (STEP)
+
+STEP enthält die exakte Geometrie (keine Dreiecke wie STL) und lässt sich in jedem CAD-Programm öffnen,
+z. B. SolidWorks, Solid Edge, Fusion 360, FreeCAD, Onshape.
+
+| Datei in `step/` | Inhalt |
+|---|---|
+| `nr-bodypack-zusammenbau.step` | alles zusammen, jedes Teil mit Namen und Farbe, mit der Platine als Klotzmodell |
+| `nr-bodypack-frontschale.step`, `-rueckschale.step`, `-rueckschale-flach.step`, `-tasten.step`, `-s1_kappe.step`, `-drehknopf_links/rechts.step` | jedes Teil einzeln |
+| `nr-bodypack-platine-klotzmodell.step` | Platine mit Display, Akkus, Buchsen als Klötze, zum Prüfen von Abständen |
+
+- Alle Dateien liegen in **Einbaulage** mit demselben Nullpunkt (linke untere Ecke der Platine, Oberseite der Platine = z 0).
+  Importierst du mehrere Dateien in eine Baugruppe, passen sie ohne Verschieben zusammen.
+- STEP hat keinen Konstruktionsbaum. Änderungen machst du mit der direkten Bearbeitung des Programms:
+  Fläche verschieben, Bohrung im Durchmesser ändern, Ausschnitt hinzufügen. Beispiel Klinkenbuchse:
+  die zylindrische Fläche der Öffnung in der Rückschale anwählen und Durchmesser oder Lage ändern.
+- Für den Druck danach aus dem CAD als STL oder 3MF exportieren. Die Frontschale mit der Front nach unten drucken,
+  die Rückschale mit der Rückwand nach unten.
+- Größere Änderungen (Wandstärke, Höhe des Displays, andere Bauteilhöhen) gehen einfacher über die Parameter in `gehaeuse.py`.
 
 ## Druckteile
 

@@ -407,6 +407,7 @@ def main():
         b = back_shell(back0)
         print(f"Rückschale flach: {Z_F - Z_B:.1f} mm tief, gültig {b.val().isValid()},",
               "keine Kollision" if check({"rueckschale-flach": b}, dummy()) else "KOLLISION")
+        cq.exporters.export(b, os.path.join(out, "nr-bodypack-rueckschale-flach.step"))        # Einbaulage
         b = b.translate((0, 0, -b.val().BoundingBox().zmin))
         for ext in ("stl", "3mf"):
             cq.exporters.export(b, os.path.join(out, f"nr-bodypack-rueckschale-flach.{ext}"), tolerance=0.02, angularTolerance=0.15)
@@ -435,11 +436,22 @@ def main():
         p = p.translate((0, 0, -zmin(p)))
         cq.exporters.export(p, os.path.join(out, f"nr-bodypack-{n}.stl"), tolerance=0.02, angularTolerance=0.15)
         cq.exporters.export(p, os.path.join(out, f"nr-bodypack-{n}.3mf"), tolerance=0.02, angularTolerance=0.15)
-    asm = cq.Assembly()
-    for n, p in parts.items():
-        asm.add(p, name=n)
+    # STEP zum Weiterbearbeiten im CAD: jedes Teil einzeln, alle in Einbaulage (passen beim Import zusammen)
+    kn_l = knob().rotate((0, 0, 0), (0, 1, 0), -90).translate((XO0 - 1.0, ENC[0][0], -PCB_T - ENC_AXIS))
+    kn_r = knob().rotate((0, 0, 0), (0, 1, 0), 90).translate((XO1 + 1.0, ENC[1][0], -PCB_T - ENC_AXIS))
+    cad = dict(parts); cad["drehknopf_links"] = kn_l; cad["drehknopf_rechts"] = kn_r
+    board = cq.Compound.makeCompound([o for p in dm.values() for o in p.vals()])
+    for n, p in cad.items():
+        cq.exporters.export(p, os.path.join(out, f"nr-bodypack-{n}.step"))
+    cq.exporters.export(board, os.path.join(out, "nr-bodypack-platine-klotzmodell.step"))
+    col = {"rueckschale": (0.14, 0.15, 0.17), "frontschale": (0.14, 0.15, 0.17), "tasten": (0.92, 0.96, 0.96),
+           "s1_kappe": (0.85, 0.85, 0.87), "drehknopf_links": (0.75, 0.76, 0.78), "drehknopf_rechts": (0.75, 0.76, 0.78)}
+    dcol = {"pcb": (0.05, 0.36, 0.2), "glas": (0.02, 0.02, 0.03), "akku": (0.17, 0.43, 0.7), "pogo": (0.78, 0.64, 0.23)}
+    asm = cq.Assembly(name="NR_Bodypack")
+    for n, p in cad.items():
+        asm.add(p, name=n, color=cq.Color(*col[n]))
     for n, p in dm.items():
-        asm.add(p, name="platine_" + n)
+        asm.add(p, name="platine_" + n, color=cq.Color(*dcol.get(n, (0.45, 0.46, 0.48))))
     asm.save(os.path.join(out, "nr-bodypack-zusammenbau.step"))
     for n, p in list(parts.items()) + [("platine_" + k, v) for k, v in dm.items()]:
         cq.exporters.export(p, os.path.join(out, "_" + n + ".stl"), tolerance=0.05, angularTolerance=0.2)   # für die Bilder
