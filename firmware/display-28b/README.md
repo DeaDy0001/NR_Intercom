@@ -136,7 +136,10 @@ Ein Tipp auf den Namen eines Kanals hebt ihn hervor (blauer Rand). Oben bleibt d
 Mit den Pfeilen oben rechts oder durch Wischen zum nächsten Kanal, mit **Alle** (oder noch einmal auf „Kanäle“) zurück zur Übersicht.
 Mehr Teilnehmer als Platz: die Liste lässt sich rollen.
 
-Die Daten kommen vom NR_Com-Server (`members` im Device-Gateway, siehe [device-gateway-api.md](../../docs/device-gateway-api.md)).
+Die Daten kommen vom NR_Com-Server (`speaker` und `members` im Device-Gateway, siehe
+[device-gateway-api.md](../../docs/device-gateway-api.md); was der Server dafür können muss, steht in
+[prompt-com-dev-7.md](../../docs/prompt-com-dev-7.md)). Der C5 holt die Liste immer nur für den einen hervorgehobenen
+Kanal, das spart Arbeitsspeicher.
 Liefert der Server sie noch nicht, steht in der Liste ein Hinweis, und die Kacheln zeigen nur den Sprechpunkt ohne Namen.
 Zum Ausprobieren ohne Server: `python tools/mock_gateway.py` lässt zufällig Benutzer sprechen und stumm schalten.
 

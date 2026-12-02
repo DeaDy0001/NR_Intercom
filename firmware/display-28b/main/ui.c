@@ -73,7 +73,7 @@ static int s_nmem = -1;                               // -1 = Liste noch nicht d
 static bool s_mem_ok;                                 // der Server liefert Teilnehmer
 static uint32_t s_sig_content;                        // Pruefsumme des angezeigten Zustands (poll)
 static int64_t s_focus_t;                             // seit wann der Kanal hervorgehoben ist
-#define MEM_WAIT_US 3000000                           // so lange auf die Teilnehmerliste warten
+#define MEM_WAIT_US 6000000                           // so lange auf die Teilnehmerliste warten (der C5 meldet nach 3 s)
 static int s_bat_mv = -1, s_bat_pct = -1;
 static int s_scroll[SCR_COUNT], s_scroll_max;
 static float s_vel;                                   // Nachlauf beim Rollen (Pixel/s)
@@ -802,9 +802,12 @@ static void tile(int i, int x, int y, int w, int h)
         if (pressed(ID_CH_SEL + i)) gfx_rrect(x + 6, y + 6, w - 12, 42, 14, C_SURF2);
         int sw = 0;
         if (c->speaker[0]) {
-            sw = gfx_text_width(&font_xs, c->speaker);
+            char sp[40];                                  // "Anna" bzw. "Anna +1", wenn mehrere sprechen
+            if (c->talkers > 1) snprintf(sp, sizeof(sp), "%.23s +%d", c->speaker, c->talkers - 1);
+            else snprintf(sp, sizeof(sp), "%.23s", c->speaker);
+            sw = gfx_text_width(&font_xs, sp);
             if (sw > w / 2 - 30) sw = w / 2 - 30;
-            gfx_text_fit(&font_xs, x + w - 14 - sw, y + 17, sw, ALIGN_RIGHT, c->speaker, C_LISTEN);
+            gfx_text_fit(&font_xs, x + w - 14 - sw, y + 17, sw, ALIGN_RIGHT, sp, C_LISTEN);
             speak_dot(x + w - 14 - sw - 16, y + 28);
             sw += 36;
         } else if (c->talkers > 0) {

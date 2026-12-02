@@ -100,12 +100,12 @@ void console_print_status(void)
     printf("Com  : %s%s%s | Server %s:%u (%s), PIN %s, Benutzer '%s', %d Kanaele\n", com_state_name(cs.state),
            cs.msg[0] ? " - " : "", cs.msg, g_set.com_host, g_set.com_port, cs.server_ip[0] ? cs.server_ip : "-",
            g_set.com_pin[0] ? "gesetzt" : "FEHLT", cs.user, cs.nch);
-    com_channel_t ch[COM_MAX_CH];
-    int n = com_get_channels(ch, COM_MAX_CH);
-    for (int i = 0; i < n; i++) {
-        if (!ch[i].joined && !ch[i].talkers) continue;   // nur Kanaele mit etwas Interessantem
-        printf("       %2d %-24s %s %s Lautst. %3d%%%s\n", i, ch[i].name, ch[i].joined ? "drin" : "    ",
-               ch[i].talk ? "TALK" : "    ", ch[i].volume, ch[i].talkers ? "  (jemand spricht)" : "");
+    com_channel_t ch;
+    for (int i = 0; com_get_channel(i, &ch); i++) {
+        if (!ch.joined && !ch.talkers) continue;         // nur Kanaele mit etwas Interessantem
+        printf("       %2d %-24s %s %s Lautst. %3d%%%s%s\n", i, ch.name, ch.joined ? "drin" : "    ",
+               ch.talk ? "TALK" : "    ", ch.volume, ch.talkers ? "  es spricht: " : "",
+               ch.talkers ? (ch.speaker[0] ? ch.speaker : "jemand") : "");
     }
     printf("\n");
 }
@@ -484,11 +484,11 @@ static int cmd_com(int argc, char **argv)
         printf("Intercom: %s %s | Server %s:%u (%s), PIN %s, %d Kanaele, Benutzer '%s'\n",
                com_state_name(st.state), st.msg, g_set.com_host, g_set.com_port,
                st.server_ip[0] ? st.server_ip : "-", g_set.com_pin[0] ? "gesetzt" : "FEHLT", st.nch, st.user);
-        com_channel_t ch[COM_MAX_CH];
-        int n = com_get_channels(ch, COM_MAX_CH);
-        for (int i = 0; i < n; i++) {
-            printf("  %2d %-24s %s %s Lautst. %3d%%%s\n", i, ch[i].name, ch[i].joined ? "drin" : "    ",
-                   ch[i].talk ? "TALK" : "    ", ch[i].volume, ch[i].talkers ? "  (spricht jemand)" : "");
+        com_channel_t ch;
+        for (int i = 0; com_get_channel(i, &ch); i++) {
+            printf("  %2d %-24s %s %s Lautst. %3d%%%s%s\n", i, ch.name, ch.joined ? "drin" : "    ",
+                   ch.talk ? "TALK" : "    ", ch.volume, ch.talkers ? "  es spricht: " : "",
+                   ch.talkers ? (ch.speaker[0] ? ch.speaker : "jemand") : "");
         }
         printf("com find | com server auto | com on|off | com server <name/ip> [port] | com pin <pin> | com join|leave|talk|untalk <nr> | com vol <nr> <0..100>\n");
         return 0;

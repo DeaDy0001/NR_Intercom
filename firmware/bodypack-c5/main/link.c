@@ -27,6 +27,7 @@ static bool    s_send_settings = true;
 static bool    s_send_channels = true;
 static int     s_sel = -1;              // am Display hervorgehobener Kanal: dessen Teilnehmer gehen mit
 static bool    s_send_members;
+static int64_t s_sel_t;                 // seit wann dieser Kanal hervorgehoben ist
 static bool    s_do_scan;
 static bool    s_do_disc;
 
@@ -96,37 +97,44 @@ static void send_com(void)
 
 static void send_channels(void)
 {
-    com_channel_t ch[COM_MAX_CH];
+    com_channel_t ch;
     com_status_t st;
     com_get_status(&st);
-    int n = com_get_channels(ch, COM_MAX_CH);
     char b[180], name[2 * COM_NAME_LEN + 2], spk[2 * COM_NAME_LEN + 2];
-    for (int i = 0; i < n; i++) {
-        hex_enc(ch[i].name, name, sizeof(name));
-        hex_enc(ch[i].speaker, spk, sizeof(spk));
-        // m = Zahl der Teilnehmer, s = wer gerade spricht (erster anderer), beides nur mit neuem Server
-        snprintf(b, sizeof(b), "C i=%d j=%d t=%d v=%d a=%d m=%d n=%s s=%s\n", i, ch[i].joined, ch[i].talk,
-                 ch[i].volume, ch[i].talkers, ch[i].nmem, name, spk);
+    int n = 0;
+    for (; n < COM_MAX_CH && com_get_channel(n, &ch); n++) {
+        hex_enc(ch.name, name, sizeof(name));
+        hex_enc(ch.speaker, spk, sizeof(spk));
+        // s = wer gerade spricht (ein anderer), nur mit neuerem Server, sonst "-"
+        snprintf(b, sizeof(b), "C i=%d j=%d t=%d v=%d a=%d n=%s s=%s\n", n, ch.joined, ch.talk, ch.volume, ch.talkers,
+                 name, spk);
         send_line(b);
     }
     snprintf(b, sizeof(b), "CE n=%d rev=%lu\n", n, (unsigned long)st.rev);
     send_line(b);
 }
 
-// Teilnehmer des am Display hervorgehobenen Kanals: "M c=<Kanal> i=<Nr> f=<Zustand> n=<Name hex>", dann "ME"
+// Teilnehmer des am Display hervorgehobenen Kanals: "M c=<Kanal> i=<Nr> f=<Zustand> n=<Name hex>", dann "ME".
+// Kommt vom Server 2,5 s lang keine Liste, meldet "ME ... ok=0": der Server kann das (noch) nicht.
 static void send_members(void)
 {
     static com_member_t mem[COM_MAX_MEM];
     if (s_sel < 0) return;
-    bool supported = false;
-    const int n = com_get_members(s_sel, mem, COM_MAX_MEM, &supported);
+    const int n = com_get_members(s_sel, mem, COM_MAX_MEM);
     char b[96], name[2 * COM_NAME_LEN + 2];
+    if (n < 0) {
+        if (esp_timer_get_time() - s_sel_t > 2500000) {
+            snprintf(b, sizeof(b), "ME c=%d n=0 ok=0\n", s_sel);
+            send_line(b);
+        }
+        return;
+    }
     for (int i = 0; i < n; i++) {
         hex_enc(mem[i].name, name, sizeof(name));
         snprintf(b, sizeof(b), "M c=%d i=%d f=%d n=%s\n", s_sel, i, mem[i].flags, name);
         send_line(b);
     }
-    snprintf(b, sizeof(b), "ME c=%d n=%d ok=%d\n", s_sel, n, supported);
+    snprintf(b, sizeof(b), "ME c=%d n=%d ok=1\n", s_sel, n);
     send_line(b);
 }
 
@@ -265,8 +273,10 @@ static void handle_line(char *line)
         }
     } else if (!strcmp(cmd, "CHSEL")) {                  // CHSEL <index>: Kanal am Display hervorgehoben, -1 = keiner
         char *a = strtok(NULL, " \r\n");
-        s_sel = a ? atoi(a) : -1;
-        if (s_sel >= COM_MAX_CH) s_sel = -1;
+        int sel = a ? atoi(a) : -1;
+        if (sel >= COM_MAX_CH) sel = -1;
+        if (sel != s_sel) { s_sel = sel; s_sel_t = esp_timer_get_time(); }
+        com_watch(sel);                                  // der Server schickt die Teilnehmer nur fuer diesen Kanal
         s_send_members = true;
     } else if (!strcmp(cmd, "CHGET")) {
         s_send_channels = true;

@@ -16,7 +16,7 @@ typedef enum {
 } com_state_t;
 
 #define COM_MAX_CH   16
-#define COM_MAX_MEM  20      // Teilnehmer je Kanal, die gemerkt und ans Display geschickt werden
+#define COM_MAX_MEM  20      // Teilnehmer des beobachteten Kanals, die gemerkt und ans Display geschickt werden
 #define COM_NAME_LEN 24
 
 // Zustand eines Teilnehmers (Feld "flags" der Gateway-Antwort, siehe docs/device-gateway-api.md)
@@ -38,8 +38,7 @@ typedef struct {
     bool    talk;
     uint8_t volume;     // 0..100
     uint8_t talkers;    // andere, die gerade in diesem Kanal sprechen
-    uint8_t nmem;       // Teilnehmer im Kanal (nur wenn der Server "members" liefert)
-    char    speaker[COM_NAME_LEN];   // Name des (ersten) anderen, der gerade spricht, sonst leer
+    char    speaker[COM_NAME_LEN];   // wer gerade spricht (ein anderer), leer = niemand oder Server zu alt
 } com_channel_t;
 
 typedef struct {
@@ -66,8 +65,10 @@ int       com_discover(com_server_t *out, int max, int ms);   // blockiert ms Mi
 void      com_restart(void);                        // nach Aenderung von Host/Port/PIN/Ein-Aus
 void      com_get_status(com_status_t *st);
 int       com_get_channels(com_channel_t *out, int max);
-// Teilnehmer eines Kanals. *supported = false: der Server liefert (noch) keine Teilnehmerliste.
-int       com_get_members(int idx, com_member_t *out, int max, bool *supported);
+bool      com_get_channel(int idx, com_channel_t *out);       // ein Kanal (ohne grosses Feld auf dem Stack)
+// Teilnehmerliste: der Server schickt sie nur fuer EINEN Kanal, den das Geraet "beobachtet" (spart RAM und Daten).
+void      com_watch(int idx);                       // Kanal beobachten, -1 = keinen. Darf oft aufgerufen werden.
+int       com_get_members(int idx, com_member_t *out, int max);   // -1 = fuer diesen Kanal (noch) keine Liste da
 bool      com_online(void);
 // Befehle an den Server (asynchron). idx = Position in der Kanalliste.
 void      com_join(int idx, bool join);

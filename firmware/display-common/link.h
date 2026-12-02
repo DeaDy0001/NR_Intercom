@@ -59,8 +59,7 @@ typedef struct {
     bool joined, talk;
     int  volume;           // 0..100
     int  talkers;          // andere, die gerade sprechen
-    int  members;          // Teilnehmer im Kanal (0, wenn der Server keine Liste liefert)
-    char speaker[24];      // wer gerade spricht (erster anderer), leer = niemand oder unbekannt
+    char speaker[24];      // wer gerade spricht (ein anderer), leer = niemand oder unbekannt
 } link_channel_t;
 
 typedef struct {
@@ -79,7 +78,7 @@ int       link_get_channels(link_channel_t *out, int max, uint32_t *gen);   // g
 void      link_channel(int idx, const char *cmd, int value);              // join | leave | talk | vol
 // Teilnehmerliste: der C5 schickt sie nur fuer den am Display hervorgehobenen Kanal.
 void      link_select(int idx);                                           // -1 = kein Kanal hervorgehoben
-// Liefert die Zahl der Teilnehmer, -1 = Liste noch nicht da. *supported = false: Server zu alt.
+// Liefert die Zahl der Teilnehmer, -1 = Liste noch nicht da. *supported = false: der Server liefert keine.
 int       link_get_members(link_member_t *out, int max, bool *supported);
 void      link_scan(void);                                                // WLAN-Suche am C5 starten
 bool      link_scan_busy(void);

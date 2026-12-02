@@ -12,8 +12,8 @@
 // C5 -> S3:  S name=wert ...     Einstellungen (nach GET, nach jeder Aenderung und alle 5 s)
 //            L name=wert ...     Live-Werte alle 100 ms (Pegel, WLAN, Talk, Codec)
 //            N st=.. nch=..      Intercom-Status (1 Hz)
-//            C i= j= t= v= a= m= n=<hex> s=<hex>   ein Kanal: betreten, Talk, Lautstaerke, Zahl der Sprecher,
-//                                Zahl der Teilnehmer, Name, Name des Sprechers ("-" = niemand);  danach CE n=<Anzahl>
+//            C i= j= t= v= a= n=<hex> s=<hex>   ein Kanal: betreten, Talk, Lautstaerke, Zahl der Sprecher,
+//                                Name, Name des Sprechers ("-" = niemand);  danach CE n=<Anzahl>
 //            M c=<Kanal> i=<Nr> f=<Zustand> n=<hex>   ein Teilnehmer des hervorgehobenen Kanals;
 //                                danach ME c= n=<Anzahl> ok=<1: Server liefert Teilnehmer>
 //                                Zustand: 1 spricht, 2 Mikro zu, 4 Headset stumm, 8 dieses Geraet, 16 Bodypack

@@ -70,7 +70,7 @@ Antwort `200`:
 
 Fehler: `401 {"error":"pin"}` (falsche PIN), `503 {"error":"no-project"}` (kein aktives Projekt).
 
-### `GET /device/v1/state?token=…&since=<rev>&wait=<ms>[&members=1]`
+### `GET /device/v1/state?token=…&since=<rev>&wait=<ms>`
 Long-Poll. Ist `rev` auf dem Server ungleich `since`, kommt die Antwort sofort. Sonst wartet der Server bis zu
 `wait` ms (höchstens 5000) auf eine Änderung und antwortet dann (ggf. mit unveränderter `rev`).
 ```json
@@ -89,11 +89,19 @@ Long-Poll. Ist `rev` auf dem Server ungleich `since`, kommt die Antwort sofort. 
 - `talkers`: Anzahl der **anderen** Benutzer, die gerade in diesem Kanal sprechen (für eine Aktivitätsanzeige; 0, wenn unbekannt).
 - `rev` erhöht sich bei jeder Änderung, die das Gerät betrifft (Kanalliste, eigene Zustände, `talkers`).
 
-#### Teilnehmer je Kanal (`&members=1`)
-Mit `members=1` bekommt **jeder** Kanal zusätzlich die Liste seiner Teilnehmer. Ohne den Parameter bleibt die Antwort
-wie oben (ältere Geräte haben nur einen kleinen Empfangspuffer).
+#### Wer spricht: `speaker`
+Jeder Kanal hat zusätzlich das Feld `"speaker"`: der Anzeigename **eines anderen** Benutzers, der gerade in diesem Kanal
+spricht (dieselbe Bedingung wie der grüne Sprechpunkt im Browser), sonst `""`. Sprechen mehrere, einer davon
+(am besten der, der zuerst begonnen hat); `talkers` nennt weiterhin die Anzahl.
 ```json
-{ "id": 3, "name": "Regie", "color": "#ef4444", "joined": true, "talk": false, "volume": 80, "talkers": 1,
+{ "id": 3, "name": "Regie", "color": "#ef4444", "joined": true, "talk": false, "volume": 80, "talkers": 2, "speaker": "Anna" }
+```
+
+#### Teilnehmer eines Kanals: `members`
+Das Gerät kann **einen** Kanal „beobachten“ (`POST /cmd` mit `"cmd":"watch"`, siehe unten). Nur dieser Kanal bekommt
+in `/state` zusätzlich die Liste seiner Teilnehmer. Das hält die Antwort klein: das Bodypack hat wenig Arbeitsspeicher.
+```json
+{ "id": 3, "name": "Regie", "color": "#ef4444", "joined": true, "talk": false, "volume": 80, "talkers": 1, "speaker": "Anna",
   "members": [
     { "name": "Anna",       "flags": 1  },
     { "name": "Bernhard",   "flags": 2  },
@@ -102,8 +110,8 @@ wie oben (ältere Geräte haben nur einen kleinen Empfangspuffer).
   ] }
 ```
 - `members`: alle Benutzer, die gerade **in diesem Kanal** sind (dieselben, die der Browser in der Benutzerliste des
-  Kanals zeigt), **einschließlich des Geräts selbst**. Auch für Kanäle, in denen das Gerät nicht ist.
-  Nach Namen sortiert (ohne Groß/Klein), damit die Liste am Display nicht springt. Höchstens 20 Einträge je Kanal.
+  Kanals zeigt), **einschließlich des Geräts selbst**, auch wenn das Gerät selbst nicht im Kanal ist.
+  Nach Namen sortiert (ohne Groß/Klein), damit die Liste am Display nicht springt. Höchstens 20 Einträge.
 - `name`: Anzeigename wie im Browser.
 - `flags`: Summe aus
 
@@ -115,11 +123,14 @@ wie oben (ältere Geräte haben nur einen kleinen Empfangspuffer).
   | 8 | das ist das abfragende Gerät selbst | |
   | 16 | Gerät (Bodypack), kein Browser | |
 
-- **`rev` erhöht sich auch bei jeder Änderung in `members`** (jemand kommt oder geht, beginnt oder hört auf zu sprechen,
-  schaltet Mikrofon oder Headset stumm), und ein wartender Long-Poll wird dann **sofort** beantwortet.
-  Davon hängt ab, wie schnell der Sprechpunkt am Bodypack erscheint. Der Server darf Änderungen bündeln
-  (höchstens etwa 10 Antworten pro Sekunde je Gerät).
-- Das Gerät zeigt je Kanal an, wer spricht, und für den am Display hervorgehobenen Kanal die ganze Liste.
+#### Wann sich `rev` erhöht
+`rev` erhöht sich, **und ein wartender Long-Poll wird sofort beantwortet**, auch wenn
+- sich `speaker` oder `talkers` in irgendeinem Kanal ändert (jemand beginnt oder hört auf zu sprechen),
+- sich im **beobachteten** Kanal etwas an `members` ändert (jemand kommt oder geht, spricht, schaltet Mikrofon oder
+  Headset stumm).
+
+Davon hängt ab, wie schnell der Sprechpunkt am Bodypack erscheint. Der Server darf Änderungen bündeln
+(höchstens etwa 10 Antworten pro Sekunde je Gerät).
 
 Fehler: `401` → Sitzung unbekannt oder abgelaufen, das Gerät meldet sich neu an.
 
@@ -130,6 +141,8 @@ Fehler: `401` → Sitzung unbekannt oder abgelaufen, das Gerät meldet sich neu 
 { "token": "9f2c…", "cmd": "talk",   "channel": 3, "value": 1 }
 { "token": "9f2c…", "cmd": "volume", "channel": 3, "value": 80 }
 { "token": "9f2c…", "cmd": "speaking", "value": 1 }
+{ "token": "9f2c…", "cmd": "watch",  "channel": 3, "value": 1 }
+{ "token": "9f2c…", "cmd": "watch",  "value": 0 }
 ```
 Antwort `200 {"ok":true,"rev":18}`, Fehler `400/401/404 {"error":"…"}`.
 
@@ -140,6 +153,7 @@ Antwort `200 {"ok":true,"rev":18}`, Fehler `400/401/404 {"error":"…"}`.
 | `talk` | `setChannelMicMute {channelId, muted: !value}` | inkl. `userMicMuteChanged` und Sprech-Anzeige wie beim Browser |
 | `volume` | `setChannelSettings {channelId, settings:{channel_volume: value/100}}` | |
 | `speaking` | `speakingStatusChanged {isSpeaking: !!value}` | **ohne** `channel`. Das Gerät meldet 1, solange Talk an ist und sein Mikrofon-Gate offen ist (es wird gerade gesprochen), sonst 0. Nur bei Änderung, höchstens ca. 20× pro Sekunde. Für die Sprechanzeige (grünes Licht) im Browser. |
+| `watch` | (nur Gateway) | Beobachteten Kanal setzen: mit `channel` und `value: 1` schickt `/state` ab sofort `members` für diesen Kanal, `value: 0` (ohne `channel`) beendet das. Immer nur **ein** Kanal je Gerät, ein neues `watch` ersetzt das alte. Gilt bis zum Logout, auch über `/resume` hinweg. Das Gerät wiederholt den Befehl etwa alle 10 s; unverändert = keine Wirkung und **keine** neue `rev`. Bei einer Änderung erhöht sich `rev`, damit die Liste sofort kommt. |
 
 ### `POST /device/v1/resume`  (Sitzung fortsetzen, ohne Ab- und Anmelden)
 ```json

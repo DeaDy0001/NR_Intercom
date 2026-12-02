@@ -63,19 +63,20 @@ def new_session(dev_id, name, ip, rtp_port, ssrc):
     }
 
 
-def state_of(s, with_members=False):
+def state_of(s):
     chans = []
     for c in CHANNELS:
         st = s["ch"][c["id"]]
+        speaking = [o[0] for o in others[c["id"]] if o[1]]
         ch = {**c, "joined": st["joined"], "talk": st["talk"], "volume": st["volume"],
-              "talkers": sum(1 for o in others[c["id"]] if o[1])}
-        if with_members:                              # nur auf Wunsch (&members=1), siehe device-gateway-api.md
+              "talkers": len(speaking), "speaker": speaking[0] if speaking else ""}
+        if s.get("watch") == c["id"]:                 # Teilnehmer nur fuer den beobachteten Kanal (cmd "watch")
             mem = [{"name": o[0], "flags": (F_SPEAKING if o[1] else 0) | (F_MIC_MUTED if o[2] else 0)
                     | (F_HS_MUTED if o[3] else 0)} for o in others[c["id"]]]
             if st["joined"]:
                 mem.append({"name": f'{s["name"]} (Mock)',
                             "flags": F_ME | F_DEVICE | (0 if st["talk"] else F_MIC_MUTED)})
-            ch["members"] = sorted(mem, key=lambda m: m["name"].lower())
+            ch["members"] = sorted(mem, key=lambda m: m["name"].lower())[:20]
         chans.append(ch)
     return {"rev": rev, "user": f'{s["name"]} (Mock)', "channels": chans}
 
@@ -124,7 +125,7 @@ class Handler(BaseHTTPRequestHandler):
                 end = time.time() + wait
                 while rev == since and time.time() < end:
                     lock.wait(end - time.time())
-                st = state_of(s, (q.get("members") or ["0"])[0] == "1")
+                st = state_of(s)
             return self.send_json(200, st)
         self.send_json(404, {"error": "not-found"})
 
@@ -145,6 +146,7 @@ class Handler(BaseHTTPRequestHandler):
                                 int(b.get("rtpPort", 5004)), int(b.get("ssrc", 0)))
                 if old:
                     s["ch"] = old["ch"]
+                    s["watch"] = old.get("watch")
                     log(f"Login {s['name']}: bestehende Sitzung uebernommen (kein Ab-/Anmelden)")
                 if args.autojoin:
                     s["ch"][1]["joined"] = True
@@ -175,6 +177,14 @@ class Handler(BaseHTTPRequestHandler):
             cmd, ch, val = b.get("cmd"), b.get("channel"), b.get("value")
             if cmd == "speaking":                       # Sprech-Anzeige, ohne Kanal
                 log(f"{s['name']}: spricht {'JA' if val else 'nein'}")
+                return self.send_json(200, {"ok": True, "rev": rev})
+            if cmd == "watch":                          # Teilnehmerliste fuer einen Kanal bestellen / abbestellen
+                want = ch if val and ch in s["ch"] else None
+                with lock:
+                    if s.get("watch") != want:
+                        s["watch"] = want
+                        bump()
+                        log(f"{s['name']}: beobachtet Kanal {want}")
                 return self.send_json(200, {"ok": True, "rev": rev})
             if ch not in s["ch"]:
                 return self.send_json(404, {"error": "channel"})

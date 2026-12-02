@@ -30,8 +30,11 @@ static SemaphoreHandle_t s_lock;
 static QueueHandle_t s_q;
 static TaskHandle_t s_task;
 static com_channel_t s_ch[COM_MAX_CH];
-static com_member_t s_mem[COM_MAX_CH][COM_MAX_MEM];
-static bool s_mem_supported;                   // der Server schickt "members"
+static com_member_t s_mem[COM_MAX_MEM];        // Teilnehmer des beobachteten Kanals
+static int s_mem_n, s_mem_ch = -1;             // Anzahl und Kanal-ID, zu der die Liste gehoert (-1 = keine)
+static int s_watch = -1;                       // Kanal-ID, die der Server beobachten soll (-1 = keine)
+static int64_t s_watch_sent;                   // wann zuletzt an den Server gemeldet
+static bool s_watch_off;                       // Antwort mit Teilnehmern war nicht lesbar: in dieser Sitzung nicht mehr
 static int64_t s_pending_until[COM_MAX_CH];   // lokale Aenderung, Server-Stand noch nicht abwarten
 static com_status_t s_st;
 static char s_token[48];
@@ -266,11 +269,13 @@ static bool parse_state(const char *json, uint32_t *rev)
     *rev = (uint32_t)jrev->valuedouble;
     int64_t now = esp_timer_get_time();
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    com_channel_t old[COM_MAX_CH];
+    struct { int id; bool joined, talk; uint8_t volume; } old[COM_MAX_CH];   // nur was die Uebergangsregel braucht
     int old_n = s_st.nch;
-    memcpy(old, s_ch, sizeof(old));
+    for (int i = 0; i < old_n; i++) {
+        old[i].id = s_ch[i].id; old[i].joined = s_ch[i].joined; old[i].talk = s_ch[i].talk; old[i].volume = s_ch[i].volume;
+    }
     int n = 0;
-    bool have_members = false;
+    int mem_ch = -1;
     const cJSON *c;
     cJSON_ArrayForEach(c, jch) {
         if (n >= COM_MAX_CH) break;
@@ -283,22 +288,21 @@ static bool parse_state(const char *json, uint32_t *rev)
         ch->talk = cJSON_IsTrue(cJSON_GetObjectItem(c, "talk"));
         ch->volume = (v = cJSON_GetObjectItem(c, "volume")) && cJSON_IsNumber(v) ? v->valueint : 100;
         ch->talkers = (v = cJSON_GetObjectItem(c, "talkers")) && cJSON_IsNumber(v) ? v->valueint : 0;
-        // Teilnehmer: [{ "name": "...", "flags": <Bits> }], optional (aeltere Server schicken das Feld nicht)
-        ch->nmem = 0;
-        ch->speaker[0] = 0;
+        // wer gerade spricht (neuere Server), und fuer den beobachteten Kanal die Teilnehmer:
+        // "members": [{ "name": "...", "flags": <Bits> }]
+        v = cJSON_GetObjectItem(c, "speaker");
+        utf8_copy(ch->speaker, cJSON_IsString(v) ? v->valuestring : "", sizeof(ch->speaker));
         const cJSON *jm = cJSON_GetObjectItem(c, "members");
-        if (cJSON_IsArray(jm)) {
-            have_members = true;
+        if (cJSON_IsArray(jm) && ch->id == s_watch) {
+            mem_ch = ch->id;
+            s_mem_n = 0;
             const cJSON *m;
             cJSON_ArrayForEach(m, jm) {
-                if (ch->nmem >= COM_MAX_MEM) break;
-                com_member_t *mm = &s_mem[n][ch->nmem];
+                if (s_mem_n >= COM_MAX_MEM) break;
+                com_member_t *mm = &s_mem[s_mem_n++];
                 v = cJSON_GetObjectItem(m, "name");
                 utf8_copy(mm->name, cJSON_IsString(v) ? v->valuestring : "?", sizeof(mm->name));
                 mm->flags = (v = cJSON_GetObjectItem(m, "flags")) && cJSON_IsNumber(v) ? (uint8_t)v->valueint : 0;
-                if ((mm->flags & COM_MEM_SPEAKING) && !(mm->flags & COM_MEM_ME) && !ch->speaker[0])
-                    strlcpy(ch->speaker, mm->name, sizeof(ch->speaker));
-                ch->nmem++;
             }
         }
         // gerade lokal geaendert und Server hat es noch nicht uebernommen: lokalen Stand behalten
@@ -311,7 +315,7 @@ static bool parse_state(const char *json, uint32_t *rev)
     }
     s_st.nch = n;
     s_st.rev++;
-    s_mem_supported = have_members;
+    s_mem_ch = mem_ch;
     if (cJSON_IsString(juser)) strlcpy(s_st.user, juser->valuestring, sizeof(s_st.user));
     update_talk_locked();
     xSemaphoreGive(s_lock);
@@ -398,10 +402,11 @@ void com_volume(int idx, int value) { enqueue(idx, "volume", value < 0 ? 0 : val
 
 void com_talk_all(bool on)
 {
-    com_channel_t ch[COM_MAX_CH];
-    int n = com_get_channels(ch, COM_MAX_CH);
-    for (int i = 0; i < n; i++) {
-        if (ch[i].joined && ch[i].talk != on) com_talk(i, on);
+    for (int i = 0; i < COM_MAX_CH; i++) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        const bool want = i < s_st.nch && s_ch[i].joined && s_ch[i].talk != on;
+        xSemaphoreGive(s_lock);
+        if (want) com_talk(i, on);
     }
 }
 
@@ -438,6 +443,7 @@ static void cmd_task(void *arg)
             ESP_LOGI(TAG, "Server kennt 'speaking' nicht: Sprechanzeige laeuft dort ueber Talk");
             continue;
         }
+        if (st == 400 && !strcmp(c.cmd, "watch")) continue;      // aelterer Server: kennt keine Teilnehmerliste
         if (st != 200) ESP_LOGW(TAG, "Befehl %s Kanal %d: HTTP %d %s", c.cmd, c.ch_id, st, resp);
     }
 }
@@ -489,7 +495,7 @@ static bool login(const char *ip, uint16_t *rtp_port)
 
 static void com_task(void *arg)
 {
-    static char buf[20480];                    // Kanalliste mit Teilnehmern: bis 16 Kanaele mal 20 Namen
+    static char buf[6144];                     // Kanalliste (16 Kanaele) plus die Teilnehmer EINES Kanals
     char ip[16], url[160];
     while (1) {
         s_restart = false;
@@ -549,7 +555,8 @@ static void com_task(void *arg)
         uint32_t since = 0;
         int fails = 0;
         bool expired = false;
-        bool members = true;                      // Teilnehmerlisten mit anfordern
+        s_watch_sent = 0;                         // neue oder fortgesetzte Sitzung: Beobachtung neu melden
+        s_watch_off = false;
         while (!s_restart && !s_relogin && g_set.com_on) {
             char now_ip[16];
             my_ip(now_ip);
@@ -557,13 +564,14 @@ static void com_task(void *arg)
                 ESP_LOGI(TAG, "eigene Adresse %s -> %s, setze Sitzung fort", s_sess_ip, now_ip);
                 break;
             }
-            snprintf(url, sizeof(url), "%s/state?token=%s&since=%lu&wait=5000%s", s_base, s_token, (unsigned long)since,
-                     members ? "&members=1" : "");
+            snprintf(url, sizeof(url), "%s/state?token=%s&since=%lu&wait=5000", s_base, s_token, (unsigned long)since);
             int st = http_req(url, NULL, buf, sizeof(buf), 9000);
             if (st == 200 && parse_state(buf, &since)) { fails = 0; continue; }
-            if (st == 200 && members) {               // Antwort nicht lesbar (zu gross?): ohne Teilnehmer weiter
-                ESP_LOGW(TAG, "Kanalliste mit Teilnehmern nicht lesbar (%d Byte), frage ohne Teilnehmer", (int)strlen(buf));
-                members = false;
+            if (st == 200 && s_watch >= 0) {          // Antwort nicht lesbar (zu gross?): Teilnehmerliste abbestellen
+                ESP_LOGW(TAG, "Kanalliste nicht lesbar (%d Byte), bestelle die Teilnehmerliste ab", (int)strlen(buf));
+                s_watch_off = true;
+                com_watch(-1);
+                nap(300);
                 continue;
             }
             if (st == 401) { ESP_LOGW(TAG, "Sitzung abgelaufen, neu anmelden"); expired = true; break; }
@@ -609,14 +617,38 @@ int com_get_channels(com_channel_t *out, int max)
     return n;
 }
 
-int com_get_members(int idx, com_member_t *out, int max, bool *supported)
+bool com_get_channel(int idx, com_channel_t *out)
 {
-    int n = 0;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (supported) *supported = s_mem_supported;
-    if (idx >= 0 && idx < s_st.nch) {
-        n = s_ch[idx].nmem < max ? s_ch[idx].nmem : max;
-        memcpy(out, s_mem[idx], (size_t)n * sizeof(com_member_t));
+    const bool ok = idx >= 0 && idx < s_st.nch;
+    if (ok) *out = s_ch[idx];
+    xSemaphoreGive(s_lock);
+    return ok;
+}
+
+// Dem Server sagen, fuer welchen Kanal er die Teilnehmer mitschicken soll. Nur bei Aenderung, sonst alle 10 s
+// zur Sicherheit (z. B. nach einem Neustart des Servers).
+void com_watch(int idx)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const int id = idx >= 0 && idx < s_st.nch && !s_watch_off ? s_ch[idx].id : -1;
+    const int64_t now = esp_timer_get_time();
+    const bool send = s_st.state == COM_ONLINE && (id != s_watch ? true : id >= 0 && now - s_watch_sent > 10000000);
+    if (id != s_watch) { s_watch = id; s_mem_ch = -1; s_mem_n = 0; }
+    if (send) s_watch_sent = now;
+    xSemaphoreGive(s_lock);
+    if (!send) return;
+    cmd_t c = { .cmd = "watch", .ch_id = id, .value = id >= 0 };
+    if (xQueueSend(s_q, &c, 0) != pdTRUE) ESP_LOGW(TAG, "Befehlswarteschlange voll");
+}
+
+int com_get_members(int idx, com_member_t *out, int max)
+{
+    int n = -1;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (idx >= 0 && idx < s_st.nch && s_ch[idx].id == s_mem_ch) {
+        n = s_mem_n < max ? s_mem_n : max;
+        memcpy(out, s_mem, (size_t)n * sizeof(com_member_t));
     }
     xSemaphoreGive(s_lock);
     return n;
