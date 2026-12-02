@@ -7,6 +7,11 @@
 //   Netz     WLAN wählen (mit Tastatur fürs Passwort), Intercom-Server
 //   System   Helligkeit, Abdunkeln, Funk/Codec, Info, Testbild, Touch-Test
 //
+// Drehgeber (Traegerplatine bzw. TCA9555-Modul im Testaufbau), ueberall gleich:
+//   links  drehen = Kopfhoerer-Lautstaerke, druecken = zurueck, lang = naechster Bereich der Leiste unten
+//   rechts drehen = auswaehlen (Kanal bzw. blauer Rahmen), druecken = antippen / Hoeren an-aus,
+//          lang = Talk (Kanaele) bzw. OK (Tastatur). Bei Reglern: druecken = aendern (gelber Rahmen), druecken = fertig.
+//
 // Die Datei kennt kein ESP-IDF (siehe plat.h) und laeuft unveraendert in der PC-Vorschau (sim/).
 
 #include <stdio.h>
@@ -67,6 +72,10 @@ static c5_state_t s_c5;
 static link_channel_t s_ch[LINK_MAX_CH];
 static int s_nch;
 static int s_page;
+static int s_kf_id = 0;                   // Drehgeber: ausgewaehlte Flaeche (ID), 0 = keine
+static bool s_kf_show;                    // Rahmen zeigen (nach dem ersten Drehen, bis zur naechsten Beruehrung)
+static bool s_kf_edit;                    // Regler wird gerade mit dem Drehgeber veraendert
+static int s_kf_key = -1;                 // Tastatur: ausgewaehlte Taste
 static int s_focus = -1;                              // hervorgehobener Kanal: Ansicht mit Teilnehmerliste
 static link_member_t s_mem[LINK_MAX_MEM];
 static int s_nmem = -1;                               // -1 = Liste noch nicht da
@@ -109,6 +118,9 @@ static void go(screen_t s)
 {
     s_scr = s;
     s_vel = 0;
+    s_kf_id = 0;                              // Drehgeber: auf der neuen Seite oben anfangen
+    s_kf_edit = false;
+    s_kf_key = -1;
     gfx_invalidate_all();
 }
 
@@ -140,6 +152,8 @@ typedef struct {
 #define MAX_HITS 96
 static hit_t s_hits[MAX_HITS];
 static int s_nhits;
+static hit_t s_nav[MAX_HITS];             // dieselben Flaechen in Zeichenreihenfolge, auch ausserhalb des Rollbereichs
+static int s_nnav;
 static bool s_collect;
 static rect_t s_area;                     // aktuelle Zeile / Kachel
 static rect_t s_view;                     // Rollbereich
@@ -159,6 +173,9 @@ static struct {
 static void hit_ex(int id, int x, int y, int w, int h, int kind, int pad)
 {
     if (!s_collect || s_nhits >= MAX_HITS) return;
+    if (s_nnav < MAX_HITS && id != ID_LOCK && id != ID_ANY && id != ID_PAGE && kind != H_PRESS)
+        s_nav[s_nnav++] = (hit_t){ .id = id, .r = { x, y, w, h }, .area = s_area, .kind = (uint8_t)kind,
+                                   .pad = (uint8_t)pad, .scroll = s_in_list };
     if (s_in_list) {                                   // nur der sichtbare Teil ist bedienbar
         if (y < s_view.y) { h -= s_view.y - y; y = s_view.y; }
         if (y + h > s_view.y + s_view.h) h = s_view.y + s_view.h - y;
@@ -1562,10 +1579,64 @@ static void draw_ota(void)
     }
 }
 
+// ---------------------------------------------------------------- Drehgeber-Auswahl (Rahmen)
+static void frame(int x, int y, int w, int h, int r, float t, color_t c)   // nur der Rand, Inhalt bleibt
+{
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    const int ti = (int)(t + 0.5f), o = ti / 2;
+    gfx_fill_rect(x + r, y - o, w - 2 * r, ti, c);
+    gfx_fill_rect(x + r, y + h - o, w - 2 * r, ti, c);
+    gfx_fill_rect(x - o, y + r, ti, h - 2 * r, c);
+    gfx_fill_rect(x + w - o, y + r, ti, h - 2 * r, c);
+    gfx_arc(x + r, y + r, r, t, 180, 270, c);
+    gfx_arc(x + w - r, y + r, r, t, 270, 360, c);
+    gfx_arc(x + w - r, y + h - r, r, t, 0, 90, c);
+    gfx_arc(x + r, y + h - r, r, t, 90, 180, c);
+}
+
+static bool kf_uses_channels(void) { return s_scr == SCR_HOME && com_online(); }   // dort waehlt er Kanaele
+
+static const hit_t *nav_find(int id, int *idx)
+{
+    for (int i = 0; i < s_nnav; i++) if (s_nav[i].id == id) { if (idx) *idx = i; return &s_nav[i]; }
+    return NULL;
+}
+
+static rect_t kf_rect(const hit_t *h)              // was eingerahmt wird: Regler mit Beschriftung, sonst die Flaeche
+{
+    if (h->kind == H_SLIDER && h->area.w > 0) return h->area;
+    return h->r;
+}
+
+static void draw_kfocus(void)
+{
+    if (!s_kf_show) return;
+    if (s_scr == SCR_TEXT) {
+        if (s_kf_key >= 0 && s_kf_key < s_nkeys) {
+            const kbkey_t *k = &s_keys[s_kf_key];
+            frame(k->x + 2, k->y + 3, k->w - 4, k->h - 6, 12, 3, C_ACCENT);
+        }
+        return;
+    }
+    if (kf_uses_channels()) return;                // Kanaele: blauer Rand der Kachel bzw. Teilnehmeransicht
+    if (s_collect && !nav_find(s_kf_id, NULL)) {   // nichts (mehr) ausgewaehlt: erste Flaeche ausser "zurueck"
+        s_kf_id = 0;
+        for (int i = 0; i < s_nnav; i++) if (s_nav[i].id != ID_BACK) { s_kf_id = s_nav[i].id; break; }
+        if (!s_kf_id && s_nnav) s_kf_id = s_nav[0].id;
+    }
+    const hit_t *h = nav_find(s_kf_id, NULL);
+    if (!h) return;
+    const rect_t r = kf_rect(h);
+    if (h->scroll) gfx_clip(s_view.x, s_view.y, s_view.w, s_view.h);
+    frame(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 14, s_kf_edit ? 4 : 3, s_kf_edit ? C_WARN : C_ACCENT);
+    gfx_clip_none();
+}
+
 // ---------------------------------------------------------------- alles zeichnen
 static void draw(void)
 {
-    if (s_collect) { s_nhits = 0; s_nanim = 0; s_nmeter = 0; }
+    if (s_collect) { s_nhits = 0; s_nnav = 0; s_nanim = 0; s_nmeter = 0; }
     s_in_list = false;
     s_area = (rect_t){ 0, 0, 0, 0 };
     if (ota_progress() != -1) {
@@ -1593,6 +1664,7 @@ static void draw(void)
     }
     draw_status();
     if (is_tab(s_scr)) draw_nav();
+    draw_kfocus();
     draw_toast();
     s_collect = false;
 }
@@ -1811,6 +1883,12 @@ void ui_touch(const touch_ev_t *ev)
         s_tp.t0 = s_tp.t_last = s_now;
         s_tp.h.id = ID_NONE;
         s_vel = 0;
+        if (s_kf_show) {                                   // Touch: Drehgeber-Rahmen ausblenden
+            s_kf_show = false;
+            if (s_kf_edit && s_set_dirty) { s_set_dirty = false; plat_settings_save(&s_set); }
+            s_kf_edit = false;
+            gfx_invalidate_all();
+        }
         if (was_dim) { s_tp.swallowed = true; return; }    // die erste Beruehrung weckt nur auf
         if (ota_progress() >= 0) { s_tp.swallowed = true; return; }
         const hit_t *h = hit_find(x, y);
@@ -1935,38 +2013,154 @@ void ui_touch(const touch_ev_t *ev)
 }
 
 // ---------------------------------------------------------------- Drehgeber und Tasten der Traegerplatine
+// Regler mit dem Drehgeber verstellen (eine Rastung = ein Schritt)
+static void slider_step(const hit_t *h, int steps)
+{
+    const int id = h->id;
+    if (id >= ID_CH_VOL && id < ID_CH_VOL + LINK_MAX_CH) {
+        const int i = id - ID_CH_VOL;
+        if (i >= s_nch) return;
+        s_ch[i].volume = clampi(s_ch[i].volume + steps * 5, 0, 100);
+        link_channel(i, "vol", s_ch[i].volume);
+    } else if (id >= ID_BP_SL && id < ID_BP_SL + BI_COUNT) {
+        bp_change(id - ID_BP_SL, steps);
+    } else if (id == ID_BRIGHT) {
+        s_set.brightness = clampi(s_set.brightness + steps * 5, 5, 100);
+        s_set_dirty = true;
+        plat_backlight(s_set.brightness);
+    }
+    inval_rect(&h->area);
+}
+
+static void kf_inval(const hit_t *h)
+{
+    const rect_t r = kf_rect(h);
+    gfx_invalidate(r.x - 4, r.y - 4, r.w + 8, r.h + 8);
+}
+
+// Auswahl um n Flaechen weiter; rollt die Liste so, dass die Auswahl sichtbar ist
+static void kf_move(int n)
+{
+    if (s_nnav == 0) return;
+    int idx = -1;
+    const hit_t *old = nav_find(s_kf_id, &idx);
+    if (!s_kf_show) { s_kf_show = true; n = old ? 0 : n; }      // erstes Drehen: nur einblenden
+    if (old) kf_inval(old);
+    if (idx < 0) {                                  // noch nichts gewaehlt: erste Flaeche ausser "zurueck"
+        idx = 0;
+        while (idx < s_nnav - 1 && s_nav[idx].id == ID_BACK) idx++;
+    } else {
+        idx = clampi(idx + n, 0, s_nnav - 1);
+    }
+    const hit_t *h = &s_nav[idx];
+    s_kf_id = h->id;
+    if (h->scroll) {
+        const rect_t r = kf_rect(h);
+        int sc = s_scroll[s_scr];
+        if (r.y < s_view.y + 8) sc -= s_view.y + 8 - r.y;
+        else if (r.y + r.h > s_view.y + s_view.h - 8) sc += r.y + r.h - (s_view.y + s_view.h - 8);
+        sc = clampi(sc, 0, s_scroll_max);
+        if (sc != s_scroll[s_scr]) { s_scroll[s_scr] = sc; s_vel = 0; gfx_invalidate(0, s_view.y, DISP_W, s_view.h); }
+    }
+    kf_inval(h);
+}
+
+static void kf_end_edit(void)
+{
+    s_kf_edit = false;
+    if (s_set_dirty) { s_set_dirty = false; plat_settings_save(&s_set); }
+    const hit_t *h = nav_find(s_kf_id, NULL);
+    if (h) kf_inval(h);
+}
+
+static void key_back(void)                          // Drehgeber links druecken: eine Ebene zurueck
+{
+    if (s_kf_edit) { kf_end_edit(); return; }
+    switch (s_scr) {
+    case SCR_TEXT: text_finish(false); break;
+    case SCR_WIFI: case SCR_DISC: go(SCR_NET); break;
+    case SCR_INFO: case SCR_TEST: case SCR_TOUCH: go(SCR_SYS); break;
+    case SCR_HOME: set_focus(-1); break;
+    default: go(SCR_HOME); break;
+    }
+}
+
 void ui_key(key_type_t type, int value)
 {
     s_now = plat_now_us();
     const bool was_dim = s_dimmed;
     wake();
     if (was_dim && (type == KEY_PWR || type == KEY_ENC1_PRESS || type == KEY_ENC2_PRESS)) return;
-    if (ota_progress() != -1) return;
+    if (ota_progress() >= 0) return;
+    if (ota_progress() == -2) {                     // Update-Fehler: jeder Druck bestaetigt
+        if (type == KEY_ENC1_PRESS || type == KEY_ENC2_PRESS) { ota_clear_error(); gfx_invalidate_all(); }
+        return;
+    }
     char m[48];
     switch (type) {
-    case KEY_ENC1_TURN:                                    // Kopfhoerer-Lautstaerke
+    case KEY_ENC1_TURN:                                    // Kopfhoerer-Lautstaerke, ueberall
         bp_change(BI_VOL, value);
         snprintf(m, sizeof(m), "Kopfhörer %d %%", s_bp_val[BI_VOL]);
         toast(m);
         if (s_scr == SCR_AUDIO) inval_content();
         break;
     case KEY_ENC1_PRESS:
-        if (s_scr != SCR_HOME) go(SCR_HOME);
-        else set_focus(-1);
+        key_back();
         break;
-    case KEY_ENC2_TURN:                                    // Kanal waehlen
-        if (!com_online() || s_nch == 0) break;
-        if (s_scr != SCR_HOME) go(SCR_HOME);
-        set_focus(clampi((s_focus < 0 ? 0 : s_focus + value), 0, s_nch - 1));
+    case KEY_ENC1_LONG:                                    // naechster Bereich: Kanaele, Audio, Netz, System
+        go(is_tab(s_scr) ? (screen_t)((s_scr + 1) % 4) : SCR_HOME);
+        if (s_scr != SCR_HOME) s_kf_show = true;
         break;
-    case KEY_ENC2_PRESS:                                   // Hoeren an/aus
-        if (s_focus >= 0 && s_focus < s_nch && com_online()) {
-            link_channel(s_focus, s_ch[s_focus].joined ? "leave" : "join", 0);
-            inval_content();
+    case KEY_ENC2_TURN:
+        if (s_scr == SCR_TEXT) {                           // Tastatur: Taste waehlen
+            const int old = s_kf_key;
+            s_kf_key = s_kf_show && old >= 0 ? clampi(old + value, 0, s_nkeys - 1) : clampi(old, 0, s_nkeys - 1);
+            s_kf_show = true;
+            kb_inval_key(old);
+            kb_inval_key(s_kf_key);
+        } else if (kf_uses_channels()) {                   // Kanaele: Kanal hervorheben
+            if (s_nch == 0) break;
+            set_focus(clampi((s_focus < 0 ? 0 : s_focus + value), 0, s_nch - 1));
+        } else if (s_kf_edit) {                            // Regler veraendern
+            const hit_t *h = nav_find(s_kf_id, NULL);
+            if (h) slider_step(h, value); else s_kf_edit = false;
+        } else {
+            kf_move(value);
         }
         break;
-    case KEY_ENC2_LONG:                                    // Talk umschalten
-        if (s_focus >= 0 && s_focus < s_nch && com_online()) {
+    case KEY_ENC2_PRESS:
+        if (s_scr == SCR_TEXT) {
+            if (s_kf_show && s_kf_key >= 0) {
+                const int k = s_kf_key;
+                kb_apply(k);
+                if (s_scr == SCR_TEXT) s_kf_key = clampi(k, 0, s_nkeys - 1);   // Ebene gewechselt: gleiche Stelle
+            } else {
+                s_kf_show = true; s_kf_key = 0; kb_inval_key(0);
+            }
+        } else if (kf_uses_channels()) {                   // Hoeren an/aus
+            if (s_focus >= 0 && s_focus < s_nch) {
+                link_channel(s_focus, s_ch[s_focus].joined ? "leave" : "join", 0);
+                inval_content();
+            }
+        } else if (s_scr == SCR_TEST) {
+            go(SCR_SYS);
+        } else if (!s_kf_show) {
+            kf_move(0);
+        } else {
+            const hit_t *hp = nav_find(s_kf_id, NULL);
+            if (!hp) { kf_move(0); break; }
+            const hit_t h = *hp;                           // Kopie: click() kann die Seite wechseln
+            if (h.kind == H_SLIDER) {
+                if (s_kf_edit) kf_end_edit(); else { s_kf_edit = true; kf_inval(&h); }
+            } else {
+                click(&h);
+                if (s_set_dirty) { s_set_dirty = false; plat_settings_save(&s_set); }
+            }
+        }
+        break;
+    case KEY_ENC2_LONG:
+        if (s_scr == SCR_TEXT) { text_finish(true); break; }       // Tastatur: OK
+        if (kf_uses_channels() && s_focus >= 0 && s_focus < s_nch) {   // Talk umschalten
             if (!s_ch[s_focus].joined) link_channel(s_focus, "join", 0);
             link_channel(s_focus, "talk", !s_ch[s_focus].talk);
             inval_content();

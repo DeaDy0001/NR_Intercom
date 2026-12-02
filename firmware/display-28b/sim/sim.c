@@ -270,6 +270,30 @@ int main(int argc, char **argv)
     drag(240, 500, 240, 380); shot("25-teilnehmer-gerollt");
     mem_ok = false; nmem = 0; tap(442, 80); run(300); shot("26-teilnehmer-alter-server");
     mem_ok = true; tap(60, 80); run(300);
+    // Drehgeber: Bereich wechseln, auswaehlen, Regler veraendern, Tastatur
+    tap(60, 600); run(200);
+    ui_key(KEY_ENC1_LONG, 1); run(200);                  // -> Audio, Rahmen auf der ersten Flaeche
+    shot("27-drehgeber-audio");
+    ui_key(KEY_ENC2_TURN, 1); run(100); ui_key(KEY_ENC2_TURN, 1); run(100); ui_key(KEY_ENC2_TURN, 1); run(100);
+    ui_key(KEY_ENC2_TURN, 1); run(200);
+    shot("28-drehgeber-weiter");
+    ui_key(KEY_ENC2_PRESS, 1); run(100); ui_key(KEY_ENC2_TURN, 3); run(200);
+    shot("29-drehgeber-regler");
+    ui_key(KEY_ENC2_PRESS, 1); run(100);
+    for (int i = 0; i < 12; i++) { ui_key(KEY_ENC2_TURN, 1); run(60); }
+    run(300); shot("30-drehgeber-gerollt");
+    ui_key(KEY_ENC1_LONG, 1); run(200);                  // -> Netz
+    for (int i = 0; i < 6; i++) { ui_key(KEY_ENC2_TURN, 1); run(60); }
+    run(200); shot("31-drehgeber-netz");
+    ui_key(KEY_ENC2_PRESS, 1); run(300);                 // PIN -> Ziffern
+    ui_key(KEY_ENC2_TURN, 1); run(60); ui_key(KEY_ENC2_TURN, 1); run(60); ui_key(KEY_ENC2_TURN, 1); run(60);
+    ui_key(KEY_ENC2_TURN, 1); run(60); ui_key(KEY_ENC2_PRESS, 1); run(200);
+    shot("32-drehgeber-ziffern");
+    ui_key(KEY_ENC1_PRESS, 1); run(200); ui_key(KEY_ENC1_PRESS, 1); run(300);
+    shot("33-drehgeber-zurueck");
+    ui_key(KEY_ENC2_TURN, 1); run(300);
+    shot("34-drehgeber-kanal");
+    tap(60, 80); run(200);
     ota_pct = 42; run(200); shot("21-update");
     ota_pct = -1; run(200);
     return 0;

@@ -307,8 +307,8 @@ def lcd28_c5(path):
         "• Gekreuzt: TXD des Displays geht auf GP3 (Empfang) des C5, RXD des Displays kommt von GP2 (Senden) des C5.",
         "• Die Drähte vom alten AMOLED-Display (GPIO4 → GP3, GPIO10 ← GP2, GND) einfach auf TXD / RXD / GND umstecken.",
         "• Rot beschriftete Pins frei lassen: GP33–37 gehören dem PSRAM, GP16 dem Touch, GP4 der Akkumessung, GP0 = BOOT, D+/D− = USB.",
-        "• Die zwei Drehgeber haben am 2,8-Zoll-Board keinen freien Pin. Im Testaufbau wird nur über den Touch bedient.",
-        "  Auf der Trägerplatine hängen sie später über den TCA9555 (U16) an SDA / SCL; die Firmware erkennt das von selbst.",
+        "• Die Drehgeber hängen über ein TCA9555-Modul an SDA / SCL (wie U16 auf der Trägerplatine), siehe schaltplan-testaufbau.svg.",
+        "  Ohne das Modul wird nur über den Touch bedient; die Firmware erkennt es von selbst.",
     ], "Hinweise")
     s.legend(1400, 880, [(COL["i2s"], "Display → C5 (Befehle)"), (COL["i2s2"], "C5 → Display (Status, Kanäle, Pegel)"),
                          (COL["gnd"], "GND")])

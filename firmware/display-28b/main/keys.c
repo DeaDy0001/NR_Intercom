@@ -90,11 +90,18 @@ static void keys_task(void *arg)
 bool keys_init(void)
 {
     g_key_q = xQueueCreate(16, sizeof(key_ev_t));
-    if (i2c_master_probe(board_i2c(), CONFIG_NRD_EXP_ADDR, 50) != ESP_OK) {
-        ESP_LOGI(TAG, "kein TCA9555 an 0x%02X: Testaufbau ohne Traegerplatine, Bedienung nur ueber Touch", CONFIG_NRD_EXP_ADDR);
+    // Traegerplatine: 0x27. Ein TCA9555-Modul im Testaufbau darf auch auf 0x21..0x26 stehen.
+    // 0x20 geht nicht: dort sitzt der TCA9554 des Display-Boards.
+    int addr = -1;
+    if (i2c_master_probe(board_i2c(), CONFIG_NRD_EXP_ADDR, 50) == ESP_OK) addr = CONFIG_NRD_EXP_ADDR;
+    for (int a = 0x21; addr < 0 && a <= 0x27; a++) {
+        if (a != CONFIG_NRD_EXP_ADDR && i2c_master_probe(board_i2c(), a, 20) == ESP_OK) addr = a;
+    }
+    if (addr < 0) {
+        ESP_LOGI(TAG, "kein TCA9555 an 0x21..0x27: keine Drehgeber, Bedienung nur ueber Touch");
         return false;
     }
-    const i2c_device_config_t dc = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = CONFIG_NRD_EXP_ADDR,
+    const i2c_device_config_t dc = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = (uint16_t)addr,
                                      .scl_speed_hz = 400000 };
     if (i2c_master_bus_add_device(board_i2c(), &dc, &s_dev) != ESP_OK) return false;
     s_sem = xSemaphoreCreateBinary();
@@ -105,6 +112,6 @@ bool keys_init(void)
     gpio_isr_handler_add(CONFIG_NRD_EXP_INT_GPIO, on_int, NULL);
     xTaskCreate(keys_task, "keys", 3072, NULL, 7, NULL);
     s_present = true;
-    ESP_LOGI(TAG, "Traegerplatine gefunden: TCA9555 an 0x%02X, INT an GPIO%d", CONFIG_NRD_EXP_ADDR, CONFIG_NRD_EXP_INT_GPIO);
+    ESP_LOGI(TAG, "Drehgeber: TCA9555 an 0x%02X, INT an GPIO%d", addr, CONFIG_NRD_EXP_INT_GPIO);
     return true;
 }
