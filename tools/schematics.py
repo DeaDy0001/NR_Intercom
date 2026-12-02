@@ -179,7 +179,7 @@ class Svg:
         self.line([(x + 30, y - 13), (x + 30, y + 13)], color, 3)
         self.line([(x + 30, y), (x + 52, y)], color)
         if polar:
-            self.text(x + 14, y - 16, "+", 13, color)
+            self.text(x + 4, y - 6, "+", 13, color)
         self.text(x + 26, y - 22, ref, 12, "#444", anchor="middle")
         self.text(x + 26, y + 26, val, 12, INK, anchor="middle", weight="bold")
         return (x + 52, y)
@@ -495,10 +495,11 @@ def platine():
     to_text("U15.PR1", "R61/R62", INK, 16)
     to_text("U15.MODE", "→ DOCK_5V", C["pwr"], 16)
     to_flag("U15.OUT", "VBUS_CHG", C["pwr"], 10)
-    s.note(60, 850, ["Ein USB-C für alles: Laden (über U15 → U3) und Flashen/Konsole beider ESP32 über den Hub.",
+    s.note(60, 868, ["Ein USB-C für alles: Laden (über U15 → U3) und Flashen/Konsole beider ESP32 über den Hub.",
                      "In der Basisstation lädt U15 aus deren 5 V (DOCK_5V). Die USB-C-Buchsen der Module bleiben unbenutzt.",
-                     "U15: Vorrang Station (MODE → VIN1, PR1 über R61 100 k von DOCK_5V und R62 33 k → GND, schaltet ab ca. 4 V)."],
-           size=14)
+                     "U15: Vorrang Station (MODE → VIN1, PR1 über R61 100 k von DOCK_5V und R62 33 k → GND, schaltet ab ca. 4 V).",
+                     "C89 1 µF an VIN2 (Pin 6) und C90 1 µF an VIN1 (Pin 3), je direkt am Pin nach GND: dämpft Spitzen beim Einstecken."],
+           size=12)
 
     # ======================================================================= B · Laden + Akku
     s.block(1130, 100, 1300, 840, "B · Laderegler mit Power-Path, 2× 18650 parallel, Schutz, Ladezustand")
@@ -510,9 +511,9 @@ def platine():
               ("SDA", "", "SDA", U), ("SCL", "", "SCL", U), ("INT", "", "/INT", U), ("STAT", "", "STAT", U),
               ("QON", "", "/QON", U), ("DSEL", "", "DSEL", U)], pitch=50, top=70, nums=False)
     to_flag("U3.VBUS", "VBUS_CHG", C["pwr"], 120); under("U3.VBUS", "C3 1 µF → GND", 10)
-    to_text("U3.PMID", "C4 10 µF → GND")
+    to_text("U3.PMID", "C4 22 µF → GND")
     to_flag("U3.REGN", "REGN", C["pwr"], 120); under("U3.REGN", "C5 4,7 µF → GND", 10)
-    to_text("U3.ILIM", "R3 130 Ω → GND (2,7 A)")
+    to_text("U3.ILIM", "R3 160 Ω → GND (2,2 A)")
     to_flag("U3.TS", "TS", C["ana"], 120)
     to_flag("U3.DP", "USB_DP", C["usb"], 120); to_flag("U3.DM", "USB_DM", C["usb"], 120)
     for pin in ("U3.OTG", "U3.CE", "U3.PGND"):
@@ -522,7 +523,7 @@ def platine():
     ys = p("U3.SYS")[1]
     s.line([e, (e[0] + 20, y), (e[0] + 20, ys)], C["pwr"]); s.dot(e[0] + 20, ys, INK)
     xb, yb = p("U3.BTST"); s.line([(xb, yb), (xb + 10, yb)])
-    e2 = s.cap(xb + 10, yb, "C6", "47 nF", vertical=False)
+    e2 = s.cap(xb + 10, yb, "", "", vertical=False); small(xb + 14, yb + 28, "C6 47 nF")
     s.line([e2, (xb + 80, yb), (xb + 80, y)]); s.dot(xb + 80, y, INK)
     x, y = p("U3.SYS"); s.line([(x, y), (x + 170, y)], C["pwr"]); s.flag(x + 170, y, "VSYS", C["pwr"])
     small(x + 70, y + 18, "C7 2× 10 µF → GND")
@@ -596,13 +597,13 @@ def platine():
 
     # ======================================================================= C · Spannungen
     s.block(2450, 100, 1420, 840, "C · Spannungen: 3,3 V (Logik), ±5 V (Analog), 48 V (Phantom)")
-    s.module("U6", 2680, 170, 230, "U6 TPS63021", "Buck-Boost 3,3 V / 2 A",
+    s.module("U6", 2680, 170, 230, "U6 TPS63020", "Buck-Boost 3,3 V / 2 A",
              [("VIN", "", "VIN", U), ("VINA", "", "VINA", U), ("EN", "", "EN", U), ("PS", "", "PS/SYNC", U),
               ("GND", "", "GND/PGND", U)],
              [("L1", "", "L1", U), ("L2", "", "L2", U), ("VOUT", "", "VOUT", U), ("FB", "", "FB", U),
               ("PG", "", "PG", "nc")], pitch=46, top=70, nums=False)
     to_flag("U6.VIN", "VSYS", C["pwr"], 160); under("U6.VIN", "C11 2× 10 µF → GND", 96)
-    x2, y2 = p("U6.VINA"); s.line([(x2, y2), (x2 - 10, y2)]); s.resistor(x2 - 70, y2, "R10", "100 Ω")
+    x2, y2 = p("U6.VINA"); s.line([(x2, y2), (x2 - 10, y2)]); s.resistor(x2 - 70, y2, "R10", "100 Ω"); small(x2 - 4, y2 + 31, "C13 100 nF → GND", anchor="end")
     s.line([(x2 - 70, y2), (x2 - 80, y2), (x2 - 80, p("U6.VIN")[1])], C["pwr"]); s.dot(x2 - 80, p("U6.VIN")[1], INK)
     to_text("U6.EN", "→ VSYS", C["pwr"]); to_text("U6.PS", "→ VSYS (PWM)", C["pwr"])
     to_gnd("U6.GND")
@@ -611,9 +612,9 @@ def platine():
     s.line([(xa + 110, ya), (xa + 124, ya), (xa + 124, yb_), (xb_, yb_)])
     x, y = p("U6.VOUT"); s.line([(x, y), (x + 130, y)], C["pwr"]); s.flag(x + 130, y, "+3V3", C["pwr"])
     small(x + 40, y + 18, "C12 3× 22 µF → GND")
-    to_text("U6.FB", "→ VOUT (Festspannung)")
+    to_text("U6.FB", "R96 1 M → VOUT, R97 180 k → GND (3,28 V)")
 
-    s.module("U7", 2720, 540, 230, "U7 TPS65131", "±6 V Doppelwandler, PWM",
+    s.module("U7", 2720, 540, 230, "U7 TPS65130", "±6 V Doppelwandler, PWM",
              [("EN", "", "8+10 ENP/ENN", U), ("VIN", "", "4 VIN", U), ("INN", "", "5+6 INN", U), ("INP", "", "1+24 INP", U),
               ("PS", "", "9+11 PSP/PSN", U), ("GND", "", "2,3,19 GND", U)],
              [("VPOS", "", "23 VPOS", U), ("FBP", "", "22 FBP", U), ("VREF", "", "17 VREF", U), ("FBN", "", "16 FBN", U),
@@ -631,7 +632,7 @@ def platine():
     to_flag("U7.VNEG", "V6N", C["pwr"], 20)
     to_text("U7.OUTN", "L4 → GND, D6")
     to_text("U7.CP", "C66 10 nF"); to_text("U7.CN", "C67 4,7 nF")
-    small(2470, 896, "R70 470 k V6P→FBP, R71 120 k FBP→GND, R72 590 k V6N→FBN, R73 120 k FBN→VREF, C60 100 nF, C61 4,7 µF,")
+    small(2470, 896, "R70 523 k V6P→FBP, R71 120 k FBP→GND, R72 649 k V6N→FBN, R73 120 k FBN→VREF, C60 100 nF, C61 4,7 µF,")
     small(2470, 914, "L3/L4 4,7 µH, D5 INP→V6P und D6 V6N→OUTN Schottky 1 A, C62/C64 22 µF. Ergibt ±5,96 V vor den LDOs.")
     s.module("U17", 3300, 540, 190, "U17 TPS7A4901", "LDO +5 V rauscharm",
              [("IN", "", "IN + EN", U), ("GND", "", "GND", U)], [("OUT", "", "OUT", U), ("FB", "", "FB", U)],
@@ -653,13 +654,14 @@ def platine():
               ("COMP", "", "6 COMP", U), ("GND", "", "4+7 GND", U)],
              [("GATE", "", "3 GATE", U), ("CS", "", "5 CS", U), ("FB", "", "8 FB", U)], pitch=30, top=60, nums=False)
     to_flag("U8.BIAS", "VSYS", C["pwr"], 40); to_flag("U8.UVLO", "P48_EN", C["p48"], 40)
-    to_text("U8.RT", "R80 44,2 k"); to_text("U8.SS", "C74 47 nF"); to_text("U8.COMP", "R85 1 k + C75 150 nF ‖ C87 1 nF")
+    to_text("U8.RT", "R80 44,2 k"); to_text("U8.SS", "C74 47 nF"); to_text("U8.COMP", "R85/C75/C87")
     to_gnd("U8.GND")
-    to_text("U8.GATE", "Q4 Gate"); to_text("U8.CS", "R86 2 k → Q4 S / R81"); to_text("U8.FB", "R11/R12")
+    to_text("U8.GATE", "Q4 Gate"); to_text("U8.CS", "R86 → R81"); to_text("U8.FB", "R11/R12")
     s.note(3600, 150, ["Leistungsteil 48 V:",
                        "VSYS → L5 22 µH → Q4 Drain",
-                       "Q4 N-FET ≥ 60 V, Logic Level*",
-                       "R81 68 mΩ, R11 470 k, R12 10 k",
+                       "Q4 AO3422 (55 V, Gate ab 2,5 V)",
+                       "R81 68 mΩ, R86 2 k, R11 470 k, R12 10 k",
+                       "R85 1 k + C75 150 nF, C87 1 nF",
                        "D7 → P24 ≈ 24 V (C71 1 µF/100 V)",
                        "Verdoppler: C72 1 µF/100 V,",
                        "D8, D9 → P48_RAW (C73)",
@@ -672,7 +674,9 @@ def platine():
                        "G–S: R82 100 k + DZ1 15 V",
                        "R83 47 k Gate → Q3 C",
                        "Q3 MMBTA42, E = GND",
-                       "B ← R84 10 k ← P48_SW"], size=12)
+                       "B ← R84 10 k ← P48_SW",
+                       "R90 10 k: P48_SW → GND",
+                       "R91 10 k: P48_EN → GND"], size=12)
 
     # ======================================================================= D · C5
     s.block(30, 960, 1000, 820, "D · ESP32-C5-Zero (gesteckt): Funk, Audio, Tasten")
@@ -744,9 +748,10 @@ def platine():
                         "VSYS → Pin 14 VCC (= Eingang 3,3-V-Wandler",
                         "MP1605 am Board). 5V, BAT, 3V3 offen lassen.",
                         "USB-C am S3-Board im Gerät nicht anstecken.",
-                        "I2C-S3: U5 0x36, U16 0x27, am Board: TCA9554",
-                        "0x20, GT911 0x5D, PCF85063 0x51, QMI8658 0x6A.",
-                        "GP16 = Touch-INT des Boards, nicht benutzen."], size=12)
+                        "I2C-S3: U5 0x36, U16 0x27, am Board:",
+                        "TCA9554 0x20, GT911 0x5D,",
+                        "PCF85063 0x51, QMI8658 0x6A.",
+                        "GP16 = Touch-INT, nicht benutzen."], size=12)
 
     # ======================================================================= F · Codec
     s.block(2070, 960, 1560, 820, "F · Audio-Codec TLV320AIC3204 + I/O-Expander")
@@ -769,11 +774,11 @@ def platine():
     for pin in ("U9.MCLK", "U9.SPI", "U9.GND"):
         to_gnd(pin)
     small(p("U9.RST")[0] - 90, p("U9.RST")[1] + 18, "R16 10 k → +3V3", anchor="end")
-    small(p("U9.IOVDD")[0] - 90, p("U9.IOVDD")[1] + 18, "C17 10 µF + 100 nF → GND", anchor="end")
-    small(p("U9.LDOIN")[0] - 90, p("U9.LDOIN")[1] + 18, "C18 10 µF + 100 nF · 3V3A aus U19 LP5907-3.3 (+5VA)", anchor="end")
+    small(p("U9.IOVDD")[0] - 90, p("U9.IOVDD")[1] + 18, "C17 10 µF → GND", anchor="end")
+    small(p("U9.LDOIN")[0] - 90, p("U9.LDOIN")[1] + 18, "C18 100 nF + C86 1 µF · 3V3A aus U19 LP5907-3.3 (+5VA)", anchor="end")
     small(p("U9.LDOSEL")[0] - 90, p("U9.LDOSEL")[1] + 18, "interne LDOs an → AVDD/DVDD 1,8 V", anchor="end")
-    to_text("U9.REF", "C19 10 µF → GND"); to_text("U9.AVDD", "C20 10 µF + 100 nF → GND")
-    to_text("U9.DVDD", "C21 10 µF + 100 nF → GND")
+    to_text("U9.REF", "C19 10 µF → GND"); to_text("U9.AVDD", "C20 10 µF → GND")
+    to_text("U9.DVDD", "C21 10 µF → GND")
     to_flag("U9.IN1L", "MIC_TO_CODEC", C["ana"], 50)
     to_flag("U9.LOL", "LINE_L", C["ana"], 50); to_flag("U9.LOR", "LINE_R", C["ana"], 50)
 
@@ -782,7 +787,7 @@ def platine():
               ("GND", "", "GND", U)],
              [("P0", "", "P00", U), ("P1", "", "P01", U), ("P2", "", "P02", U), ("P3", "", "P03", U), ("P4", "", "P04", U),
               ("P5", "", "P05", U), ("P10", "", "P10", U), ("P11", "", "P11", U), ("P12", "", "P12", U),
-              ("P13", "", "P13", U)], pitch=34, top=64, nums=False)
+              ("P13", "", "P13", U), ("P17", "", "P17", U)], pitch=34, top=64, nums=False)
     to_flag("U10.VCC", "+3V3", C["pwr"], 70); small(p("U10.VCC")[0] - 70, p("U10.VCC")[1] + 18, "C22 100 nF", anchor="end")
     to_flag("U10.SDA", "SDA_A", C["i2c"], 70); to_flag("U10.SCL", "SCL_A", C["i2c"], 70)
     to_gnd("U10.ADDR"); to_gnd("U10.GND")
@@ -790,8 +795,12 @@ def platine():
                            ("U10.P2", "HP_EN", C["ana"]), ("U10.P3", "CODEC_RST", C["i2c"]),
                            ("U10.P4", "ANA_EN", C["i2c"]), ("U10.P5", "P48_EN", C["p48"]),
                            ("U10.P10", "T1", C["btn"]), ("U10.P11", "T2", C["btn"]), ("U10.P12", "T3", C["btn"]),
-                           ("U10.P13", "T4", C["btn"])):
+                           ("U10.P13", "T4", C["btn"]), ("U10.P17", "VIB", INK)):
         to_flag(pin, name, col, 20)
+    for i, t in enumerate(("Vibrationsalarm: VIB → R93 100 Ω → Q5 AO3400A (Gate), R94 10 k → GND (Start = aus).",
+                           "Q5 schaltet Münzmotor J8 (1020, 3 V / 80 mA, ins Gehäuse geklebt) gegen GND,",
+                           "Motor-Plus über R95 10 Ω an VSYS. D10 1N4148W + C88 100 nF parallel zum Motor.")):
+        s.text(3060, 1668 + i * 18, t, 12, "#555", family=SANS)
 
     # ======================================================================= G · Mikrofon
     s.block(30, 1800, 1940, 780, "G · Mikrofon-Eingang: Kombibuchse XLR / 6,35 mm, Phantom 48 V, Vorverstärker")
@@ -813,28 +822,27 @@ def platine():
     s.line([e, (560, e[1] + 12), (600, e[1] + 12)], C["p48"]); s.flag(600, e[1] + 12, "P48", C["p48"])
     s.line([(480, y2), (600, y2)], C["ana"]); s.line([(560, y3), (600, y3)], C["ana"])
     for (yy, rc, rr) in ((y2, "C23", "R19"), (y3, "C24", "R20")):
-        e = s.cap(600, yy, rc, "47 µF/63 V", vertical=False, polar=True, color=C["ana"])
+        e = s.cap(600, yy, rc + " 47 µF", "", vertical=False, polar=True, color=C["ana"])
         s.line([e, (680, yy)], C["ana"])
-        e = s.resistor(680, yy, rr, "10 Ω", color=C["ana"])
+        e = s.resistor(680, yy, rr, "47 Ω", color=C["ana"])
         s.line([e, (870, yy)], C["ana"])
         s.dot(780, yy, INK)
     s.module("U11", 900, 1880, 220, "U11 INA163", "Mic-Vorverstärker ±5 V",
              [("INP", "", "V+IN", U), ("INN", "", "V−IN", U), ("RG1", "", "RG", U), ("RG2", "", "RG", U)],
-             [("VP", "", "V+", U), ("VN", "", "V−", U), ("REF", "", "REF", U), ("OUT", "", "OUT", U)], pitch=50,
+             [("VP", "", "V+", U), ("VN", "", "V−", U), ("REF", "", "REF", U), ("OUT", "", "VO + SENSE", U)], pitch=50,
              top=70, nums=False)
     xg, yg1 = p("U11.RG1"); _, yg2 = p("U11.RG2")
     s.line([(xg, yg1), (830, yg1)]); e = s.resistor(830, yg1, "RG1", "200 Ω", vertical=True)
     s.line([e, (830, e[1] + 10), (850, e[1] + 10), (850, yg2), (xg, yg2)])
     to_flag("U11.VP", "+5VA", C["pwr"], 70); to_flag("U11.VN", "−5VA", C["pwr"], 70); to_gnd("U11.REF", 20)
-    small(p("U11.OUT")[0] + 6, p("U11.OUT")[1] - 30, "SENSE (8) an VO (9)")
     x, y = p("U11.OUT"); s.line([(x, y), (x + 20, y)], C["ana"])
     e = s.resistor(x + 20, y, "R23", "4,7 k", color=C["ana"])
     s.line([e, (e[0] + 20, y)], C["ana"]); s.dot(e[0] + 20, y, INK)
     s.gnd(*s.resistor(e[0] + 20, y, "R24", "1,2 k", vertical=True))
-    e3 = s.cap(e[0] + 20, y, "C29", "1 µF X7R", vertical=False, color=C["ana"])
+    e3 = s.cap(e[0] + 20, y, "C29 1 µF", "", vertical=False, color=C["ana"])
     s.line([e3, (e3[0] + 20, y)], C["ana"]); s.flag(e3[0] + 20, y, "MIC_TO_CODEC", C["ana"])
     s.note(60, 2290, [
-        "Schutz/Filter je Ader (am Knoten hinter R19/R20): BAV99 (D3/D4) nach +5VA / −5VA, R21/R22 10 k nach GND,",
+        "Schutz/Filter je Ader (am Knoten hinter R19/R20): BAV99 (D3/D4) mit beiden äußeren Pins nach GND (Klemme ±0,6 V), R21/R22 10 k nach GND,",
         "C25 470 pF zwischen den Adern, C26/C27 100 pF nach GND. Entkopplung U11: C28 10 µF + C78 100 nF an V+, C79 10 µF + C80 100 nF an V−.",
         "Verstärkung fest: RG1 200 Ω → G = 1 + 6 kΩ/200 Ω = 31 (+30 dB). Feinanpassung über die Codec-PGA (V1 ohne Umschaltung).",
         "Klinke (T/R) liegt parallel zu XLR 2/3. Phantom per Software nur einschalten, wenn ein XLR-Kondensatormikro steckt.",
@@ -875,7 +883,7 @@ def platine():
     s.note(2020, 2240, ["R25/R26 47 k: IN1+/IN2+ nach GND (Ruhepunkt).",
                         "Verstärkung ×2: R27/R28 1 k OUT → IN−, R29/R30 1 k IN− → GND.",
                         "Entkopplung: C32 10 µF + C33 100 nF an V+, C34 10 µF + C35 100 nF an V−.",
-                        "HP_EN erst nach dem Hochfahren einschalten (kein Knacken).",
+                        "HP_EN erst nach dem Hochfahren einschalten (kein Knacken). R92 10 k: HP_EN → GND.",
                         "Stereo: Mono-Mix oder Kanal A links / B rechts (Firmware)."], size=13)
 
     # ======================================================================= I · Bedienung
@@ -896,9 +904,9 @@ def platine():
         s.line([(xx, yl + 20), (xx + 12, yl + 20)], C["led"])
         s.rect(xx + 12, yl, 90, 40, stroke=C["led"], fill="#ffffff", sw=2.5)
         s.text(xx + 57, yl + 13, f"LED{i + 1}", 11, C["led"], anchor="middle", weight="bold")
-        s.text(xx + 57, yl + 29, "SK6812MINI", 10, INK, anchor="middle")
+        s.text(xx + 57, yl + 29, "WS2812B-2020", 10, INK, anchor="middle")
         xx += 102
-    small(2810, yl + 64, "DIN → DOUT → DIN … · VDD aller LEDs = VSYS (3,5–4,2 V), je 100 nF (C40–C43)")
+    small(2810, yl + 64, "DI (3) → DO (1) → DI … · VDD (4) = VSYS, GND (2), je 100 nF (C40–C43)")
     ye = 2370
     s.text(2810, ye, "Drehgeber EC11 (direkt auf der Platine)", 13, INK, weight="bold", family=SANS)
     for i, nets in enumerate((("ENC1_A", "ENC1_B", "ENC1_SW"), ("ENC2_A", "ENC2_B", "ENC2_SW"))):
@@ -918,12 +926,12 @@ def platine():
     for pin, net in (("J7.SCK", "DOCK_SCK"), ("J7.MOSI", "DOCK_MOSI"), ("J7.MISO", "DOCK_MISO"), ("J7.CS", "DOCK_CS")):
         x, y = p(pin)
         s.line([(x, y), (x + 40, y)], C["btn"])
-        e = s.resistor(x + 120, y, "R" + str(50 + ("SCK", "MOSI", "MISO", "CS").index(pin.split(".")[1])), "33 Ω",
+        e = s.resistor(x + 120, y, "R" + str(50 + ("SCK", "MOSI", "MISO", "CS").index(pin.split(".")[1])) + " 33 Ω", "",
                        color=C["btn"])
         s.line([(x + 40, y), (x + 120, y)], C["btn"]); s.line([e, (e[0] + 30, y)], C["btn"])
         s.flag(e[0] + 30, y, net, C["btn"])
     to_flag("J7.V5", "DOCK_5V", C["pwr"], 60); small(p("J7.V5")[0] + 10, p("J7.V5")[1] + 18, "C46 10 µF → GND")
-    to_flag("J7.DET", "DOCK_DET", C["btn"], 60); to_gnd("J7.GND", 20)
+    to_flag("J7.DET", "DOCK_DET", C["btn"], 60); small(p("J7.DET")[0] + 10, p("J7.DET")[1] + 18, "über R79 1 k"); to_gnd("J7.GND", 20)
     s.note(900, 2660, ["U14 TPD4E05U06 (ESD, 4-fach) direkt an J7 auf SCK/MOSI/MISO/CS,",
                        "dahinter R50–R53 33 Ω zum C5. DOCK_DET: Pull-up im TCA9555, Station zieht auf GND.",
                        "Station: W5500 (SPI → 100-Mbit-LAN) + RJ45 mit Übertrager + 5 V/3 A, Federstifte geführt.",

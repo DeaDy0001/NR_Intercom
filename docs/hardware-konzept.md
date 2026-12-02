@@ -162,7 +162,7 @@ Die Firmware wird von Anfang an so aufgebaut, dass die Oberfläche später auf d
 
 | Element | Angeschlossen an | Funktion |
 |---|---|---|
-| **Taste 1–4** | **C5** (direkt, schnellste Reaktion) | **frei programmierbar**: Talk Kanal X (Tasten- oder Halte-Modus), Ruf (Call), Mikro stumm, Antworten usw. Je Taste eine **RGB-LED** (Talk/Ruf/Status), alle zusammen über 1 Pin (SK6812-LED-Kette) |
+| **Taste 1–4** | **C5** (direkt, schnellste Reaktion) | **frei programmierbar**: Talk Kanal X (Tasten- oder Halte-Modus), Ruf (Call), Mikro stumm, Antworten usw. Je Taste eine **RGB-LED** (Talk/Ruf/Status), alle zusammen über 1 Pin (LED-Kette WS2812B-2020) |
 | **Drehgeber 1 + 2** (mit Druck) | **S3** | Bedienung am Display: Menü, Kanal wählen, Lautstärke pro Kanal, Einstellungen |
 
 Die Tastenbelegung wird im Gerät gespeichert. Sie wird am Display über die Drehgeber eingestellt, später optional auch über NR_Com.
@@ -239,7 +239,7 @@ Stromversorgung:
   Datenblatt 90 % (min) bis 93 % (typ). Deshalb boostet er nur auf **ca. 24 V**, ein **Spannungsverdoppler**
   (2 Dioden + 2 Kondensatoren, 100 V) macht daraus 48 V. FB misst direkt an den 48 V (470 k / 10 k, Referenz 1,0 V).
   Geschaltet wird mit **Q2 ZXMP10A13F** (P-FET −100 V) und **Q3 MMBTA42** (NPN 300 V), Gate geschützt mit 15-V-Zener.
-- Ladestrom-Grenze am BQ25895: **R_ILIM 130 Ω** (ca. 2,7 A). In der Basisstation erkennt der Lader an D+/D− kein
+- Ladestrom-Grenze am BQ25895: **R_ILIM 160 Ω** (ca. 2,2 A, weil der TPS2116 max. 2,5 A verträgt). In der Basisstation erkennt der Lader an D+/D− kein
   Netzteil (nur 500 mA), deshalb setzt die Firmware beim Andocken den Eingangsstrom per I2C hoch.
 - Das S3-Board wird über VSYS gespeist, sein BAT-Anschluss bleibt leer
 - Soft-Power-Taster (lang drücken: Ein/Aus, sauberes Abmelden)
