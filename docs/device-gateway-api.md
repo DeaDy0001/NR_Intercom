@@ -132,6 +132,11 @@ in `/state` zusätzlich die Liste seiner Teilnehmer. Das hält die Antwort klein
 Davon hängt ab, wie schnell der Sprechpunkt am Bodypack erscheint. Der Server darf Änderungen bündeln
 (höchstens etwa 10 Antworten pro Sekunde je Gerät).
 
+Umsetzung in NR_Com (Branch `claude/inspiring-mccarthy-0eujmm`, Commit `e0c4ab5`): Der erste Weckruf geht sofort
+raus, weitere frühestens nach 100 ms. `rev` steigt nur, wenn sich der Inhalt der Antwort wirklich geändert hat;
+ein Weckruf ohne Änderung beantwortet den Long-Poll nicht. Umbenennungen haben im Server kein Ereignis, der neue
+Name kommt mit dem nächsten Abruf (≤ 5 s).
+
 Fehler: `401` → Sitzung unbekannt oder abgelaufen, das Gerät meldet sich neu an.
 
 ### `POST /device/v1/cmd`
@@ -153,7 +158,7 @@ Antwort `200 {"ok":true,"rev":18}`, Fehler `400/401/404 {"error":"…"}`.
 | `talk` | `setChannelMicMute {channelId, muted: !value}` | inkl. `userMicMuteChanged` und Sprech-Anzeige wie beim Browser |
 | `volume` | `setChannelSettings {channelId, settings:{channel_volume: value/100}}` | |
 | `speaking` | `speakingStatusChanged {isSpeaking: !!value}` | **ohne** `channel`. Das Gerät meldet 1, solange Talk an ist und sein Mikrofon-Gate offen ist (es wird gerade gesprochen), sonst 0. Nur bei Änderung, höchstens ca. 20× pro Sekunde. Für die Sprechanzeige (grünes Licht) im Browser. |
-| `watch` | (nur Gateway) | Beobachteten Kanal setzen: mit `channel` und `value: 1` schickt `/state` ab sofort `members` für diesen Kanal, `value: 0` (ohne `channel`) beendet das. Immer nur **ein** Kanal je Gerät, ein neues `watch` ersetzt das alte. Gilt bis zum Logout, auch über `/resume` hinweg. Das Gerät wiederholt den Befehl etwa alle 10 s; unverändert = keine Wirkung und **keine** neue `rev`. Bei einer Änderung erhöht sich `rev`, damit die Liste sofort kommt. |
+| `watch` | (nur Gateway) | Beobachteten Kanal setzen: mit `channel` und `value: 1` schickt `/state` ab sofort `members` für diesen Kanal, `value: 0` (ohne `channel`) beendet das. Immer nur **ein** Kanal je Gerät, ein neues `watch` ersetzt das alte. Gilt bis zum Logout, auch über `/resume` hinweg. Das Gerät wiederholt den Befehl etwa alle 10 s; unverändert = keine Wirkung und **keine** neue `rev`. Bei einer Änderung erhöht sich `rev`, damit die Liste sofort kommt. Unbekannter Kanal `404 {"error":"channel"}`, `channel` keine Zahl `400 {"error":"channel"}`. |
 
 ### `POST /device/v1/resume`  (Sitzung fortsetzen, ohne Ab- und Anmelden)
 ```json
