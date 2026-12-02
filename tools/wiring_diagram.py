@@ -4,6 +4,7 @@
 Aufruf: python tools/wiring_diagram.py docs/img
 Erzeugt:  verkabelung-c5-wm8960.png   ESP32-C5-Zero <-> WM8960 Audio Board <-> 4 Tasten
           verkabelung-s3-drehgeber.png ESP32-S3 AMOLED <-> 2 Drehgeber KY-040
+          verkabelung-lcd28-c5.png     Display ESP32-S3-Touch-LCD-2.8B <-> ESP32-C5-Zero (UART)
 Pins und Belegung entsprechen den Standardwerten in firmware/*/main/Kconfig.projbuild.
 """
 import os
@@ -270,8 +271,53 @@ def s3_encoders(path):
     s.save(path)
 
 
+def lcd28_c5(path):
+    s = Sheet(2000, 1180, "Verkabelung Testaufbau: Display ESP32-S3-Touch-LCD-2.8B  +  ESP32-C5-Zero",
+              "Nur drei Drähte. Namen wie auf den Platinen aufgedruckt. Firmware: firmware/display-28b und firmware/bodypack-c5.")
+    U = "used"
+    row_a = [("GND1", 1, "GND", U), ("3V3a", 2, "3V3", "free"), ("TXD", 3, "TXD (GP43)", U), ("RXD", 4, "RXD (GP44)", U),
+             ("GP37", 5, "GP37 PSRAM", "bad"), ("GP36", 6, "GP36 PSRAM", "bad"), ("GP35", 7, "GP35 PSRAM", "bad"),
+             ("GP34", 8, "GP34 PSRAM", "bad"), ("GP33", 9, "GP33 PSRAM", "bad"), ("GND10", 10, "GND", "free"),
+             ("BAT", 11, "BAT", "free"), ("5Va", 12, "5V", "free")]
+    row_b = [("GND24", 24, "GND", "free"), ("3V3b", 23, "3V3", "free"), ("SDA", 22, "SDA (GP15)", "free"),
+             ("SCL", 21, "SCL (GP7)", "free"), ("GP16", 20, "GP16 Touch", "bad"), ("GP4", 19, "GP4 Akku", "bad"),
+             ("GP0", 18, "GP0 BOOT", "bad"), ("DP", 17, "D+ USB", "bad"), ("DN", 16, "D− USB", "bad"),
+             ("GND15", 15, "GND", "free"), ("VCC", 14, "VCC", "free"), ("5Vb", 13, "5V", "free")]
+    s.module("LCD", "ESP32-S3-Touch-LCD-2.8B", "Stiftleiste 2 × 12 auf der Rückseite", 330, 170, 420, row_b, row_a,
+             pitch=50, top=80)
+    c5_left = [("5V", "", "5V", "free"), ("GND", "", "GND", U), ("3V3", "", "3V3", U),
+               ("GP0", "", "GP0", U), ("GP1", "", "GP1", U), ("GP2", "", "GP2 (TX)", U),
+               ("GP3", "", "GP3 (RX)", U), ("GP4", "", "GP4", U), ("GP5", "", "GP5", U)]
+    c5_right = [("GP11", "", "GP11", U), ("GP12", "", "GP12", U), ("GP13", "", "GP13 USB", "free"),
+                ("GP14", "", "GP14 USB", "free"), ("GP10", "", "GP10", U), ("GP9", "", "GP9", U),
+                ("GP8", "", "GP8", U), ("GP7", "", "GP7", "free"), ("GP6", "", "GP6", U)]
+    s.module("C5", "ESP32-C5-Zero", "Draufsicht, USB oben", 1300, 220, 240, c5_left, c5_right, pitch=50, top=80)
+    p = s.pins
+    tx, rx, g = p["LCD.TXD"], p["LCD.RXD"], p["LCD.GND1"]
+    s.wire("LCD.TXD", "C5.GP3", [(1090, tx[1]), (1090, p["C5.GP3"][1])], COL["i2s"], "TXD → GP3",
+           (930, tx[1]))
+    s.wire("LCD.RXD", "C5.GP2", [(1040, rx[1]), (1040, p["C5.GP2"][1])], COL["i2s2"], "RXD ← GP2",
+           (930, rx[1]))
+    s.wire("LCD.GND1", "C5.GND", [(1140, g[1]), (1140, p["C5.GND"][1])], COL["gnd"], "GND",
+           (930, g[1]))
+    s.d.text((p["C5.GP11"][0] + 30, p["C5.GP9"][1]), "WM8960 und Tasten\nbleiben wie bisher\n(siehe verkabelung-c5-wm8960.png)",
+             font=F["note"], fill=(90, 90, 90), anchor="lm")
+    s.note(60, 860, [
+        "• Beide Boards hängen an ihrem eigenen USB-Kabel (Strom + Flashen + Konsole). Keine 5-V- oder 3V3-Leitung dazwischen.",
+        "• Gekreuzt: TXD des Displays geht auf GP3 (Empfang) des C5, RXD des Displays kommt von GP2 (Senden) des C5.",
+        "• Die Drähte vom alten AMOLED-Display (GPIO4 → GP3, GPIO10 ← GP2, GND) einfach auf TXD / RXD / GND umstecken.",
+        "• Rot beschriftete Pins frei lassen: GP33–37 gehören dem PSRAM, GP16 dem Touch, GP4 der Akkumessung, GP0 = BOOT, D+/D− = USB.",
+        "• Die zwei Drehgeber haben am 2,8-Zoll-Board keinen freien Pin. Im Testaufbau wird nur über den Touch bedient.",
+        "  Auf der Trägerplatine hängen sie später über den TCA9555 (U16) an SDA / SCL; die Firmware erkennt das von selbst.",
+    ], "Hinweise")
+    s.legend(1400, 880, [(COL["i2s"], "Display → C5 (Befehle)"), (COL["i2s2"], "C5 → Display (Status, Kanäle, Pegel)"),
+                         (COL["gnd"], "GND")])
+    s.save(path)
+
+
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
     c5_wm8960(os.path.join(out, "verkabelung-c5-wm8960.png"))
     s3_encoders(os.path.join(out, "verkabelung-s3-drehgeber.png"))
+    lcd28_c5(os.path.join(out, "verkabelung-lcd28-c5.png"))

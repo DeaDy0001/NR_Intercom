@@ -1,0 +1,1949 @@
+// NR_Intercom Bodypack - Touch-Oberflaeche fuer das Waveshare ESP32-S3-Touch-LCD-2.8B (480 x 640 hochkant)
+//
+// Vier Bereiche in der Leiste unten:
+//   Kanäle   Kacheln je Intercom-Kanal: Hören an/aus, Lautstärke, grosse TALK-Taste
+//   Audio    Kopfhörer, Mikrofon (mit Pegelanzeige), Mithörton, Talk-Verhalten
+//   Netz     WLAN wählen (mit Tastatur fürs Passwort), Intercom-Server
+//   System   Helligkeit, Abdunkeln, Funk/Codec, Info, Testbild, Touch-Test
+//
+// Die Datei kennt kein ESP-IDF (siehe plat.h) und laeuft unveraendert in der PC-Vorschau (sim/).
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include "gfx.h"
+#include "ui.h"
+#include "plat.h"
+#include "link.h"
+#include "ota.h"
+#include "battery.h"
+
+// ---------------------------------------------------------------- Farben und Masse
+#define C_BG        RGB(8, 10, 14)
+#define C_SURF      RGB(24, 28, 36)
+#define C_SURF2     RGB(40, 46, 60)
+#define C_SURF3     RGB(62, 70, 90)
+#define C_LINE      RGB(50, 56, 72)
+#define C_TEXT      RGB(244, 246, 250)
+#define C_DIM       RGB(154, 162, 180)
+#define C_FAINT     RGB(96, 104, 124)
+#define C_ACCENT    RGB(56, 189, 248)
+#define C_LISTEN    RGB(34, 197, 94)
+#define C_TALK      RGB(239, 68, 68)
+#define C_TALK_BG   RGB(66, 16, 18)
+#define C_WARN      RGB(250, 204, 21)
+#define C_BLACK     RGB(0, 0, 0)
+
+#define SB_H   52                          // Statusleiste oben
+#define NAV_H  84                          // Leiste unten
+#define CY     SB_H                        // Inhaltsbereich
+#define CH     (DISP_H - SB_H - NAV_H)
+#define RX     12                          // Zeilen in Listen
+#define RW     (DISP_W - 2 * RX)
+#define BAR_H  64                          // Titelzeile der Unterseiten
+
+typedef enum { SCR_HOME, SCR_AUDIO, SCR_NET, SCR_SYS,          // die vier Bereiche
+               SCR_WIFI, SCR_DISC, SCR_TEXT, SCR_INFO, SCR_TEST, SCR_TOUCH, SCR_COUNT } screen_t;
+
+enum {
+    ID_NONE, ID_TAB, ID_LOCK = ID_TAB + 4, ID_BACK, ID_HERO, ID_LOCAL_TALK, ID_PAGE,
+    ID_BRIGHT, ID_DIM, ID_FLIP, ID_INFO, ID_TESTPAT, ID_TOUCHTEST,
+    ID_WIFI_OPEN, ID_COM_TOGGLE, ID_COM_FIND, ID_COM_HOST, ID_COM_PORT, ID_COM_PIN,
+    ID_RESCAN, ID_REDISC, ID_SRV_AUTO, ID_OTA_OK, ID_ANY,
+    ID_CH_LISTEN = 100, ID_CH_TALK = 120, ID_CH_VOL = 140,
+    ID_BP_DEC = 200, ID_BP_INC = 220, ID_BP_SL = 240, ID_BP_CYC = 260, ID_BP_SEG = 280,   // SEG: + 4 * Eintrag + Wert
+    ID_AP = 400, ID_SRV = 420,
+};
+
+// ---------------------------------------------------------------- Zustand
+static screen_t s_scr = SCR_HOME;
+static int64_t s_now;
+static ui_settings_t s_set = { .brightness = 80, .flip = false, .dim = 2 };
+static bool s_set_dirty;
+static c5_state_t s_c5;
+static link_channel_t s_ch[LINK_MAX_CH];
+static int s_nch;
+static int s_page, s_focus = -1;
+static int s_bat_mv = -1, s_bat_pct = -1;
+static int s_scroll[SCR_COUNT], s_scroll_max;
+static float s_vel;                                   // Nachlauf beim Rollen (Pixel/s)
+static bool s_locked, s_dimmed;
+static int64_t s_last_input;
+static char s_toast[64];
+static int64_t s_toast_until;
+static int64_t s_clip_until;
+static uint32_t s_last_clips;
+static int s_ota_last = -1;
+static plat_info_t s_info;
+
+static const int DIM_S[] = { 0, 15, 30, 60, 300 };
+static const char *const DIM_N[] = { "nie", "15 s", "30 s", "1 min", "5 min" };
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+static bool is_tab(screen_t s) { return s <= SCR_SYS; }
+static bool com_online(void) { return s_c5.online && s_c5.com_state == COM_ST_ONLINE; }
+
+static void inval_content(void) { gfx_invalidate(0, CY, DISP_W, DISP_H - CY); }
+static void inval_status(void) { gfx_invalidate(0, 0, DISP_W, SB_H); }
+static void inval_rect(const rect_t *r) { gfx_invalidate(r->x - 2, r->y - 2, r->w + 4, r->h + 4); }
+
+static void toast(const char *msg)
+{
+    snprintf(s_toast, sizeof(s_toast), "%.63s", msg);
+    s_toast_until = s_now + 2200000;
+    gfx_invalidate(0, DISP_H - NAV_H - 80, DISP_W, 80);
+    gfx_invalidate(0, DISP_H - 90, DISP_W, 90);
+}
+
+static void go(screen_t s)
+{
+    s_scr = s;
+    s_vel = 0;
+    gfx_invalidate_all();
+}
+
+// ---------------------------------------------------------------- Bedienflaechen (werden beim Zeichnen gesammelt)
+enum { H_BTN, H_PRESS, H_REPEAT, H_SLIDER };
+typedef struct {
+    int id;
+    rect_t r;          // empfindlicher Bereich
+    rect_t area;       // was bei einer Aenderung neu gezeichnet wird
+    uint8_t kind;
+    uint8_t pad;       // Schieberegler: Abstand der Bahn vom Rand
+    bool scroll;       // liegt in einer Rollliste
+} hit_t;
+
+#define MAX_HITS 96
+static hit_t s_hits[MAX_HITS];
+static int s_nhits;
+static bool s_collect;
+static rect_t s_area;                     // aktuelle Zeile / Kachel
+static rect_t s_view;                     // Rollbereich
+static bool s_in_list;
+static rect_t s_anim[4];                  // Bereiche, die sich von selbst bewegen (Wartekreis)
+static int s_nanim;
+static rect_t s_meter[4];                 // Pegelanzeigen
+static int s_nmeter;
+
+static struct {
+    bool down, cancelled, scrolling, engaged, swallowed;
+    hit_t h;
+    int x0, y0, x, y, scroll0, last_y;
+    int64_t t0, t_rep, t_last;
+} s_tp;
+
+static void hit_ex(int id, int x, int y, int w, int h, int kind, int pad)
+{
+    if (!s_collect || s_nhits >= MAX_HITS) return;
+    if (s_in_list) {                                   // nur der sichtbare Teil ist bedienbar
+        if (y < s_view.y) { h -= s_view.y - y; y = s_view.y; }
+        if (y + h > s_view.y + s_view.h) h = s_view.y + s_view.h - y;
+        if (h <= 0) return;
+    }
+    s_hits[s_nhits++] = (hit_t){ .id = id, .r = { x, y, w, h }, .area = s_area, .kind = (uint8_t)kind,
+                                 .pad = (uint8_t)pad, .scroll = s_in_list };
+}
+
+static void hit(int id, int x, int y, int w, int h, int kind) { hit_ex(id, x, y, w, h, kind, 0); }
+
+static const hit_t *hit_find(int x, int y)
+{
+    for (int i = s_nhits - 1; i >= 0; i--) {
+        const rect_t *r = &s_hits[i].r;
+        if (x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h) return &s_hits[i];
+    }
+    return NULL;
+}
+
+static bool pressed(int id)
+{
+    return s_tp.down && !s_tp.cancelled && !s_tp.scrolling && s_tp.h.id == id;
+}
+
+static void anim(int x, int y, int w, int h)
+{
+    if (s_collect && s_nanim < 4) s_anim[s_nanim++] = (rect_t){ x, y, w, h };
+}
+
+// ---------------------------------------------------------------- Bodypack-Einstellungen (Werte liegen im C5)
+static const char *const N_MODE[]  = { "Aus", "Mithören", "Testton", "Funk" };
+static const char *const N_MIC[]   = { "Board links", "Board rechts", "Beide (Test)" };
+static const char *const N_BOOST[] = { "0 dB", "+13", "+20", "+29" };
+static const char *const N_BAND[]  = { "Auto", "5 GHz", "2,4 GHz" };
+static const char *const N_ANT[]   = { "intern", "extern" };
+static const char *const N_CODEC[] = { "Opus", "L16 (roh)" };
+static const char *const N_LATCH[] = { "halten", "umschalten" };
+
+typedef enum { BI_MODE, BI_MIC, BI_PGA, BI_BOOST, BI_GATE, BI_VOL, BI_RXGAIN, BI_SIDE, BI_LATCH, BI_BAND, BI_ANT,
+               BI_CODEC, BI_KBPS, BI_FRAME, BI_JB, BI_COUNT } bp_idx_t;
+
+typedef struct {
+    const char *key;            // Name im UART-Protokoll
+    const char *label;
+    int min, max, step;
+    const char *const *names;   // Werte als Text (Index = Wert - min), sonst fmt
+    const char *fmt;
+} bp_item_t;
+
+static const bp_item_t s_bp[BI_COUNT] = {
+    [BI_MODE]   = { "mode",   "Betriebsart",    0, 3, 1, N_MODE, NULL },
+    [BI_MIC]    = { "mic",    "Mikrofon",       0, 2, 1, N_MIC, NULL },
+    [BI_PGA]    = { "pga",    "Verstärkung",    -17, 30, 1, NULL, "%+d dB" },
+    [BI_BOOST]  = { "boost",  "Boost",          0, 3, 1, N_BOOST, NULL },
+    [BI_GATE]   = { "gate",   "Rausch-Gate",    -80, 0, 2, NULL, "%d dBFS" },
+    [BI_VOL]    = { "vol",    "Lautstärke",     0, 100, 5, NULL, "%d %%" },
+    [BI_RXGAIN] = { "rxgain", "Hörverstärkung", 0, 24, 3, NULL, "+%d dB" },
+    [BI_SIDE]   = { "side",   "Mithörton",      0, 100, 5, NULL, "%d %%" },
+    [BI_LATCH]  = { "latch",  "Talk-Taste",     0, 1, 1, N_LATCH, NULL },
+    [BI_BAND]   = { "band",   "WLAN-Band",      0, 2, 1, N_BAND, NULL },
+    [BI_ANT]    = { "ant",    "Antenne",        0, 1, 1, N_ANT, NULL },
+    [BI_CODEC]  = { "codec",  "Codec",          0, 1, 1, N_CODEC, NULL },
+    [BI_KBPS]   = { "kbps",   "Opus-Bitrate",   16, 128, 8, NULL, "%d kbit/s" },
+    [BI_FRAME]  = { "frame",  "Paketlänge",     5, 20, 5, NULL, "%d ms" },
+    [BI_JB]     = { "jb",     "Jitterbuffer",   5, 200, 5, NULL, "%d ms" },
+};
+
+static int s_bp_val[BI_COUNT];
+static int64_t s_bp_touched[BI_COUNT];   // lokale Aenderung, noch nicht vom C5 bestaetigt
+
+static int bp_state_val(int i, const c5_state_t *c)
+{
+    switch (i) {
+    case BI_MODE: return c->mode;     case BI_MIC: return c->mic;     case BI_PGA: return c->pga;
+    case BI_BOOST: return c->boost;   case BI_GATE: return c->gate;   case BI_VOL: return c->vol;
+    case BI_RXGAIN: return c->rxgain; case BI_SIDE: return c->side;   case BI_LATCH: return c->latch;
+    case BI_BAND: return c->band;     case BI_ANT: return c->ant;     case BI_CODEC: return c->codec;
+    case BI_KBPS: return c->kbps;     case BI_FRAME: return c->frame; case BI_JB: return c->jb;
+    }
+    return 0;
+}
+
+static void bp_sync(void)
+{
+    for (int i = 0; i < BI_COUNT; i++) {
+        if (s_now - s_bp_touched[i] > 1500000) s_bp_val[i] = bp_state_val(i, &s_c5);
+    }
+}
+
+static void bp_format(int i, char *buf, size_t n)
+{
+    const bp_item_t *it = &s_bp[i];
+    const int v = clampi(s_bp_val[i], it->min, it->max);
+    if (i == BI_GATE && v >= 0) snprintf(buf, n, "aus");
+    else if (it->names) snprintf(buf, n, "%s", it->names[v - it->min]);
+    else snprintf(buf, n, it->fmt, v);
+}
+
+static void bp_set(int i, int v)
+{
+    const bp_item_t *it = &s_bp[i];
+    v = clampi(v, it->min, it->max);
+    if (v == s_bp_val[i]) return;
+    s_bp_val[i] = v;
+    s_bp_touched[i] = s_now;
+    link_set(it->key, v);
+}
+
+static void bp_change(int i, int steps)
+{
+    const bp_item_t *it = &s_bp[i];
+    int v = s_bp_val[i];
+    if (i == BI_GATE) {
+        if (v >= 0) v = steps < 0 ? -20 : 0;           // aus -> -20 dBFS
+        else {
+            v += steps * it->step;
+            if (v > -20) v = 0;                         // ueber -20 -> aus
+        }
+    } else if (i == BI_FRAME) {
+        static const int fr[3] = { 5, 10, 20 };
+        int k = v <= 5 ? 0 : v <= 10 ? 1 : 2;
+        k += steps > 0 ? 1 : -1;
+        v = fr[clampi(k, 0, 2)];
+    } else if (it->names && (steps > 0 ? v >= it->max : v <= it->min)) {
+        v = steps > 0 ? it->min : it->max;              // Auswahllisten laufen im Kreis
+    } else {
+        v += steps * it->step;
+    }
+    bp_set(i, v);
+}
+
+// ---------------------------------------------------------------- Intercom-Server (lokale Kopie der Einstellungen)
+static struct {
+    int  on, port;
+    char host[48], pin[16];
+    int64_t touched;
+} s_cs;
+
+static bool host_is_auto(const char *h) { return !h[0] || !strcmp(h, "auto"); }
+
+static void cs_sync(void)
+{
+    if (s_now - s_cs.touched < 2500000) return;
+    s_cs.on = s_c5.com_on;
+    s_cs.port = s_c5.com_port > 0 ? s_c5.com_port : 3002;
+    snprintf(s_cs.host, sizeof(s_cs.host), "%s", s_c5.com_host[0] ? s_c5.com_host : "auto");
+    snprintf(s_cs.pin, sizeof(s_cs.pin), "%s", s_c5.com_pin);
+}
+
+static void cs_apply(void)
+{
+    s_cs.touched = s_now;
+    link_com(s_cs.on, s_cs.port, s_cs.host, s_cs.pin);
+}
+
+static const char *com_state_text(int st)
+{
+    switch (st) {
+    case COM_ST_OFF:    return "ausgeschaltet";
+    case COM_ST_NOWIFI: return "wartet auf WLAN";
+    case COM_ST_SEARCH: return "sucht Server";
+    case COM_ST_PIN:    return "PIN abgelehnt";
+    case COM_ST_ONLINE: return "verbunden";
+    default:            return "Fehler";
+    }
+}
+
+// ---------------------------------------------------------------- Symbole
+static void icon_wifi(float cx, float cy, float s, int bars, color_t on, color_t off)
+{
+    gfx_arc(cx, cy, 22 * s, 3.4f * s, 225, 315, bars >= 3 ? on : off);
+    gfx_arc(cx, cy, 14.5f * s, 3.4f * s, 225, 315, bars >= 2 ? on : off);
+    gfx_arc(cx, cy, 7 * s, 3.4f * s, 225, 315, bars >= 1 ? on : off);
+    gfx_line(cx, cy - 0.5f * s, cx, cy - 0.5f * s, 4.6f * s, bars >= 1 ? on : off);
+}
+
+static void icon_mic(int cx, int cy, color_t c)
+{
+    gfx_line(cx, cy - 9, cx, cy - 1, 10, c);
+    gfx_arc(cx, cy - 1, 10.5f, 2.6f, 0, 180, c);
+    gfx_line(cx, cy + 10, cx, cy + 15, 2.6f, c);
+    gfx_line(cx - 6, cy + 15, cx + 6, cy + 15, 2.6f, c);
+}
+
+static void icon_headphone(int cx, int cy, color_t c)
+{
+    gfx_arc(cx, cy + 2, 10.5f, 2.8f, 180, 360, c);
+    gfx_rrect(cx - 14, cy + 1, 7, 12, 3, c);
+    gfx_rrect(cx + 7, cy + 1, 7, 12, 3, c);
+}
+
+static void icon_lock(int cx, int cy, color_t c, bool locked)
+{
+    if (locked) gfx_arc(cx, cy - 4, 6.5f, 2.8f, 180, 360, c);
+    else gfx_arc(cx, cy - 7, 6.5f, 2.8f, 180, 345, c);
+    if (!locked) gfx_line(cx - 6.5f, cy - 7, cx - 6.5f, cy - 3, 2.8f, c);
+    gfx_rrect(cx - 10, cy - 3, 20, 16, 4, c);
+}
+
+static void icon_grid(int cx, int cy, color_t c)
+{
+    for (int i = 0; i < 4; i++) gfx_rrect(cx - 13 + (i & 1) * 15, cy - 13 + (i >> 1) * 15, 11, 11, 3, c);
+}
+
+static void icon_sliders(int cx, int cy, color_t c, color_t bg)
+{
+    static const int8_t k[3] = { -5, 6, -1 };
+    for (int i = 0; i < 3; i++) {
+        const int x = cx - 10 + i * 10;
+        gfx_line(x, cy - 12, x, cy + 12, 2.6f, c);
+        gfx_circle(x, cy + k[i], 5, c);
+        gfx_circle(x, cy + k[i], 2, bg);
+    }
+}
+
+static void icon_gear(int cx, int cy, color_t c)
+{
+    for (int i = 0; i < 8; i++) {
+        const float a = (float)i * 0.785398f, dx = cosf(a), dy = sinf(a);
+        gfx_line(cx + dx * 9, cy + dy * 9, cx + dx * 12.5f, cy + dy * 12.5f, 5, c);
+    }
+    gfx_arc(cx, cy, 7.5f, 4.5f, 0, 360, c);
+}
+
+static void icon_chevron(int cx, int cy, color_t c, int dir)      // dir +1 = nach rechts, -1 = nach links
+{
+    gfx_line(cx - 4 * dir, cy - 8, cx + 4 * dir, cy, 2.8f, c);
+    gfx_line(cx + 4 * dir, cy, cx - 4 * dir, cy + 8, 2.8f, c);
+}
+
+static void icon_check(int cx, int cy, color_t c)
+{
+    gfx_line(cx - 8, cy, cx - 2, cy + 6, 3, c);
+    gfx_line(cx - 2, cy + 6, cx + 9, cy - 6, 3, c);
+}
+
+static void icon_cross(int cx, int cy, int r, float t, color_t c)
+{
+    gfx_line(cx - r, cy - r, cx + r, cy + r, t, c);
+    gfx_line(cx - r, cy + r, cx + r, cy - r, t, c);
+}
+
+static void spinner(int cx, int cy, float r, color_t c)
+{
+    const float a = (float)((s_now / 4000) % 360);
+    gfx_arc(cx, cy, r, 4, 0, 360, C_SURF3);
+    gfx_arc(cx, cy, r, 4, a, a + 100, c);
+    anim(cx - (int)r - 4, cy - (int)r - 4, 2 * (int)r + 8, 2 * (int)r + 8);
+}
+
+static int rssi_bars(bool wifi, int rssi)
+{
+    return !wifi ? 0 : rssi > -62 ? 3 : rssi > -74 ? 2 : 1;
+}
+
+// ---------------------------------------------------------------- Bausteine
+static void slider_draw(int x, int y, int w, float frac, color_t col, bool active)
+{
+    frac = frac < 0 ? 0 : frac > 1 ? 1 : frac;
+    const int kx = x + (int)(frac * (float)w + 0.5f);
+    gfx_rrect(x - 5, y - 5, w + 10, 10, 5, C_SURF3);
+    gfx_rrect(x - 5, y - 5, kx - x + 10, 10, 5, col);
+    gfx_circle(kx, y, active ? 17 : 14, C_BG);
+    gfx_circle(kx, y, active ? 15 : 12, C_TEXT);
+}
+
+static void button(int id, int x, int y, int w, int h, const char *label, const font_t *f, color_t bg, color_t fg)
+{
+    const bool p = pressed(id);
+    gfx_rrect(x, y, w, h, h / 2 < 18 ? h / 2 : 18, p ? C_SURF3 : bg);
+    gfx_text_box(f, x, y + (h - f->line_h) / 2, w, ALIGN_CENTER, label, fg);
+    hit(id, x, y, w, h, H_BTN);
+}
+
+static void meter(int x, int y, int w, int h, float db, float peak_db, int gate_db, bool live)
+{
+    const float lo = -72.0f;
+    gfx_rrect(x, y, w, h, h / 2, C_BG);
+    int lw = (int)((db - lo) / -lo * (float)w);
+    lw = clampi(lw, 0, w);
+    if (live && lw > 0) {
+        const int a = (int)((-18.0f - lo) / -lo * (float)w), b = (int)((-6.0f - lo) / -lo * (float)w);
+        gfx_clip(x, y, lw, h);                              // drei Farbzonen, nur bis zum Pegel sichtbar
+        gfx_rrect(x, y, w, h, h / 2, C_TALK);
+        gfx_fill_rect(x + h / 2, y, b - h / 2, h, C_WARN);
+        gfx_fill_rect(x + h / 2, y, a - h / 2, h, C_LISTEN);
+        gfx_rrect(x, y, h, h, h / 2, C_LISTEN);
+        if (s_in_list) gfx_clip(s_view.x, s_view.y, s_view.w, s_view.h); else gfx_clip_none();
+    }
+    if (live && peak_db > lo) {
+        const int px = clampi(x + (int)((peak_db - lo) / -lo * (float)w), x + 2, x + w - 4);
+        gfx_fill_rect(px, y, 3, h, peak_db > -3 ? C_TALK : C_TEXT);
+    }
+    if (live && gate_db < 0 && gate_db > lo) {
+        const int gx = x + (int)(((float)gate_db - lo) / -lo * (float)w);
+        gfx_fill_rect(gx - 1, y - 5, 3, h + 10, C_ACCENT);
+    }
+    if (s_collect && s_nmeter < 4) {
+        rect_t r = { x - 2, y - 6, w + 4, h + 12 };
+        if (!s_in_list || (r.y + r.h > s_view.y && r.y < s_view.y + s_view.h)) s_meter[s_nmeter++] = r;
+    }
+}
+
+// ---------------------------------------------------------------- Rollliste mit Zeilen
+static int s_ly;
+static bool s_grp, s_grp_first;
+
+static void list_begin(int y, int h)
+{
+    s_view = (rect_t){ 0, y, DISP_W, h };
+    s_in_list = true;
+    gfx_clip(0, y, DISP_W, h);
+    s_ly = y + 6 - s_scroll[s_scr];
+    s_grp = false;
+}
+
+static void list_end(void)
+{
+    const int content = s_ly + s_scroll[s_scr] - s_view.y + 10;
+    s_scroll_max = content > s_view.h ? content - s_view.h : 0;
+    if (s_scroll_max > 0) {                              // schmaler Rollbalken rechts
+        const int bh = s_view.h * s_view.h / content;
+        const int by = s_view.y + (s_view.h - bh) * clampi(s_scroll[s_scr], 0, s_scroll_max) / s_scroll_max;
+        gfx_rrect(DISP_W - 6, by, 4, bh, 2, C_SURF3);
+    }
+    s_in_list = false;
+    gfx_clip_none();
+    s_area = (rect_t){ 0, 0, 0, 0 };
+}
+
+static void sec(const char *title)
+{
+    s_ly += 8;
+    gfx_text(&font_xs, RX + 10, s_ly, title, C_DIM);
+    s_ly += 30;
+}
+
+static void grp_begin(void)
+{
+    gfx_rrect_tb(RX, s_ly, RW, 12, 16, C_SURF, true, false);
+    s_ly += 12;
+    s_grp = s_grp_first = true;
+}
+
+static void grp_end(void)
+{
+    gfx_rrect_tb(RX, s_ly, RW, 12, 16, C_SURF, false, true);
+    s_ly += 12 + 10;
+    s_grp = false;
+}
+
+static void row_base(int h, bool hi)                     // Hintergrund der Zeile, setzt s_area
+{
+    s_area = (rect_t){ RX, s_ly, RW, h };
+    if (s_grp) {
+        gfx_fill_rect(RX, s_ly, RW, h, hi ? C_SURF2 : C_SURF);
+        if (!s_grp_first) gfx_fill_rect(RX + 18, s_ly, RW - 36, 1, C_LINE);
+        s_grp_first = false;
+    } else {
+        gfx_rrect(RX, s_ly, RW, h, 16, hi ? C_SURF2 : C_SURF);
+    }
+}
+
+static void row_next(int h) { s_ly += h + (s_grp ? 0 : 10); }
+
+static void row_slider(int id, const char *label, const char *val, float frac, color_t col)
+{
+    const int h = 112;
+    row_base(h, false);
+    if (gfx_visible(RX, s_ly, RW, h)) {
+        gfx_text(&font_s, RX + 18, s_ly + 14, label, C_DIM);
+        gfx_text_box(&font_m, RX + RW - 18 - 180, s_ly + 10, 180, ALIGN_RIGHT, val, C_TEXT);
+        slider_draw(RX + 30, s_ly + 76, RW - 60, frac, col, pressed(id));
+    }
+    hit_ex(id, RX, s_ly + 46, RW, 62, H_SLIDER, 30);
+    row_next(h);
+}
+
+static void row_step(int id_dec, int id_inc, const char *label, const char *val)
+{
+    const int h = 80, bx2 = RX + RW - 12 - 62, bx1 = bx2 - 122 - 62;
+    row_base(h, false);
+    if (gfx_visible(RX, s_ly, RW, h)) {
+        gfx_text_fit(&font_s, RX + 18, s_ly + (h - font_s.line_h) / 2, bx1 - RX - 26, ALIGN_LEFT, label, C_TEXT);
+        gfx_rrect(bx1, s_ly + 10, 62, 60, 16, pressed(id_dec) ? C_SURF3 : C_SURF2);
+        gfx_line(bx1 + 21, s_ly + 40, bx1 + 41, s_ly + 40, 3, C_TEXT);
+        gfx_rrect(bx2, s_ly + 10, 62, 60, 16, pressed(id_inc) ? C_SURF3 : C_SURF2);
+        gfx_line(bx2 + 21, s_ly + 40, bx2 + 41, s_ly + 40, 3, C_TEXT);
+        gfx_line(bx2 + 31, s_ly + 30, bx2 + 31, s_ly + 50, 3, C_TEXT);
+        gfx_text_box(&font_s, bx1 + 62, s_ly + (h - font_s.line_h) / 2, 122, ALIGN_CENTER, val, C_ACCENT);
+    }
+    hit(id_dec, bx1 - 8, s_ly, 78, h, H_REPEAT);
+    hit(id_inc, bx2 - 8, s_ly, 82, h, H_REPEAT);
+    row_next(h);
+}
+
+static void row_seg(int id0, const char *label, const char *const *names, int n, int cur)
+{
+    const int h = 124, gap = 6, w = (RW - 28 - (n - 1) * gap) / n;
+    row_base(h, false);
+    const bool vis = gfx_visible(RX, s_ly, RW, h);
+    if (vis) gfx_text(&font_s, RX + 18, s_ly + 14, label, C_DIM);
+    for (int k = 0; k < n; k++) {
+        const int x = RX + 14 + k * (w + gap), y = s_ly + 52;
+        const bool sel = k == cur;
+        if (vis) {
+            gfx_rrect(x, y, w, 58, 16, sel ? C_ACCENT : pressed(id0 + k) ? C_SURF3 : C_SURF2);
+            gfx_text_box(&font_s, x, y + (58 - font_s.line_h) / 2, w, ALIGN_CENTER, names[k], sel ? C_BLACK : C_TEXT);
+        }
+        hit(id0 + k, x - gap / 2, y - 6, w + gap, 70, H_BTN);
+    }
+    row_next(h);
+}
+
+static void row_value(int id, const char *label, const char *val, color_t vc, bool chevron)   // ganze Zeile tippbar
+{
+    const int h = 76;
+    row_base(h, id != ID_NONE && pressed(id));
+    if (gfx_visible(RX, s_ly, RW, h)) {
+        const int lw = gfx_text_width(&font_s, label), right = RX + RW - (chevron ? 44 : 18);
+        gfx_text(&font_s, RX + 18, s_ly + (h - font_s.line_h) / 2, label, C_TEXT);
+        gfx_text_fit(&font_s, RX + 30 + lw, s_ly + (h - font_s.line_h) / 2, right - (RX + 30 + lw), ALIGN_RIGHT, val, vc);
+        if (chevron) icon_chevron(RX + RW - 26, s_ly + h / 2, C_FAINT, 1);
+    }
+    if (id != ID_NONE) hit(id, RX, s_ly, RW, h, H_BTN);
+    row_next(h);
+}
+
+static void row_info(const char *label, const char *val, color_t vc)
+{
+    const int h = 60;
+    row_base(h, false);
+    if (gfx_visible(RX, s_ly, RW, h)) {
+        const int lw = gfx_text_width(&font_s, label);
+        gfx_text(&font_s, RX + 18, s_ly + (h - font_s.line_h) / 2, label, C_DIM);
+        gfx_text_fit(&font_s, RX + 30 + lw, s_ly + (h - font_s.line_h) / 2, RW - 48 - lw, ALIGN_RIGHT, val, vc);
+    }
+    row_next(h);
+}
+
+static void row_toggle(int id, const char *label, bool on)
+{
+    const int h = 76, x = RX + RW - 18 - 74, y = s_ly + 17;
+    row_base(h, pressed(id));
+    if (gfx_visible(RX, s_ly, RW, h)) {
+        gfx_text(&font_s, RX + 18, s_ly + (h - font_s.line_h) / 2, label, C_TEXT);
+        gfx_rrect(x, y, 74, 42, 21, on ? C_LISTEN : C_SURF3);
+        gfx_circle(on ? x + 74 - 21 : x + 21, y + 21, 16, C_TEXT);
+    }
+    hit(id, RX, s_ly, RW, h, H_BTN);
+    row_next(h);
+}
+
+static void row_meter(const char *label, float db, float peak_db, int gate_db, bool clip, bool live)
+{
+    const int h = 84;
+    row_base(h, false);
+    if (gfx_visible(RX, s_ly, RW, h)) {
+        char b[24];
+        gfx_text(&font_s, RX + 18, s_ly + 12, label, C_DIM);
+        if (clip) {
+            gfx_rrect(RX + RW - 18 - 76, s_ly + 9, 76, 32, 10, C_TALK);
+            gfx_text_box(&font_xs, RX + RW - 18 - 76, s_ly + 14, 76, ALIGN_CENTER, "CLIP", C_TEXT);
+        } else {
+            if (live && db > -100) snprintf(b, sizeof(b), "%.0f dBFS", (double)db); else snprintf(b, sizeof(b), "–");
+            gfx_text_box(&font_s, RX + RW - 18 - 160, s_ly + 12, 160, ALIGN_RIGHT, b, C_TEXT);
+        }
+    }
+    meter(RX + 20, s_ly + 54, RW - 40, 14, db, peak_db, gate_db, live);
+    row_next(h);
+}
+
+static void row_button(int id, const char *label, color_t bg, color_t fg)
+{
+    const int h = 68;
+    s_area = (rect_t){ RX, s_ly, RW, h };
+    button(id, RX, s_ly, RW, h, label, &font_m, bg, fg);
+    s_ly += h + 10;
+}
+
+static void row_bp_slider(int i, color_t col)
+{
+    char v[24];
+    bp_format(i, v, sizeof(v));
+    row_slider(ID_BP_SL + i, s_bp[i].label, v, (float)(s_bp_val[i] - s_bp[i].min) / (float)(s_bp[i].max - s_bp[i].min), col);
+}
+
+static void row_bp_step(int i)
+{
+    char v[24];
+    bp_format(i, v, sizeof(v));
+    row_step(ID_BP_DEC + i, ID_BP_INC + i, s_bp[i].label, v);
+}
+
+static void row_bp_cycle(int i)
+{
+    char v[24];
+    bp_format(i, v, sizeof(v));
+    row_value(ID_BP_CYC + i, s_bp[i].label, v, C_ACCENT, false);
+}
+
+static void row_bp_seg(int i)
+{
+    row_seg(ID_BP_SEG + 4 * i, s_bp[i].label, s_bp[i].names, s_bp[i].max - s_bp[i].min + 1, s_bp_val[i] - s_bp[i].min);
+}
+
+// ---------------------------------------------------------------- Statusleiste und Leiste unten
+static void draw_status(void)
+{
+    if (!gfx_visible(0, 0, DISP_W, SB_H)) { s_area = (rect_t){ 0, 0, DISP_W, SB_H }; goto hits; }
+    s_area = (rect_t){ 0, 0, DISP_W, SB_H };
+    gfx_fill_rect(0, 0, DISP_W, SB_H, C_BG);
+    char b[40];
+    // WLAN
+    const bool wifi = s_c5.online && s_c5.wifi;
+    icon_wifi(30, 37, 1.0f, rssi_bars(wifi, s_c5.rssi), C_TEXT, C_FAINT);
+    if (!wifi) gfx_line(16, 14, 44, 40, 2.6f, s_c5.online ? C_DIM : C_WARN);
+    if (!s_c5.online) gfx_text(&font_xs, 58, 15, "Bodypack?", C_WARN);
+    else gfx_text_fit(&font_xs, 58, 15, 144, ALIGN_LEFT, wifi ? s_c5.ssid : "kein WLAN", wifi ? C_TEXT : C_DIM);
+    // Intercom
+    color_t cc = C_FAINT;
+    const char *ct = "aus";
+    if (s_c5.online) {
+        switch (s_c5.com_state) {
+        case COM_ST_ONLINE: cc = C_LISTEN; ct = "online"; break;
+        case COM_ST_SEARCH: cc = C_WARN; ct = "suche"; break;
+        case COM_ST_NOWIFI: cc = C_WARN; ct = "wartet"; break;
+        case COM_ST_PIN:    cc = C_TALK; ct = "PIN"; break;
+        case COM_ST_OFF:    break;
+        default:            cc = C_TALK; ct = "Fehler"; break;
+        }
+    }
+    gfx_circle(214, 26, 6, cc);
+    gfx_text(&font_xs, 228, 15, ct, cc == C_FAINT ? C_DIM : C_TEXT);
+    // Sperre
+    if (s_locked) gfx_rrect(310, 7, 52, 38, 12, C_WARN);
+    else if (pressed(ID_LOCK)) gfx_rrect(310, 7, 52, 38, 12, C_SURF2);
+    icon_lock(336, 25, s_locked ? C_BLACK : C_DIM, s_locked);
+    // Akku
+    if (s_bat_mv > 2500) {
+        const int p = clampi(s_bat_pct, 0, 100);
+        const color_t bc = p > 30 ? C_TEXT : p > 15 ? C_WARN : C_TALK;
+        gfx_rrect_frame(378, 16, 36, 20, 6, 2, C_DIM, C_BG);
+        gfx_rrect(414, 22, 4, 8, 2, C_DIM);
+        gfx_rrect(381, 19, 4 + 26 * p / 100, 14, 3, bc);
+        snprintf(b, sizeof(b), "%d", p);
+        gfx_text_box(&font_xs, 422, 15, 46, ALIGN_LEFT, b, C_TEXT);
+    } else if (!s_info.expander) {                       // Testaufbau ohne Akku am Display-Board
+        gfx_text_box(&font_xs, 378, 15, 90, ALIGN_RIGHT, "USB", C_DIM);
+    }
+    if (s_locked) gfx_fill_rect(0, SB_H - 2, DISP_W, 2, C_WARN);
+hits:
+    hit(ID_LOCK, 290, 0, 84, SB_H + 6, H_BTN);
+}
+
+static void draw_nav(void)
+{
+    static const char *const names[4] = { "Kanäle", "Audio", "Netz", "System" };
+    const int y = DISP_H - NAV_H;
+    s_area = (rect_t){ 0, y, DISP_W, NAV_H };
+    const bool vis = gfx_visible(0, y, DISP_W, NAV_H);
+    if (vis) {
+        gfx_fill_rect(0, y, DISP_W, NAV_H, C_SURF);
+        gfx_fill_rect(0, y, DISP_W, 1, C_LINE);
+    }
+    for (int i = 0; i < 4; i++) {
+        const int x = i * 120, cx = x + 60, cy = y + 30;
+        const bool act = (int)s_scr == i;
+        const color_t c = act ? C_ACCENT : C_DIM, bg = act ? C_SURF2 : C_SURF;
+        if (vis) {
+            if (act || pressed(ID_TAB + i)) gfx_rrect(cx - 36, cy - 21, 72, 42, 21, C_SURF2);
+            switch (i) {
+            case 0: icon_grid(cx, cy, c); break;
+            case 1: icon_sliders(cx, cy, c, bg); break;
+            case 2: icon_wifi(cx, cy + 10, 0.92f, 3, c, c); break;
+            default: icon_gear(cx, cy, c); break;
+            }
+            gfx_text_box(&font_xs, x, y + 54, 120, ALIGN_CENTER, names[i], act ? C_TEXT : C_DIM);
+        }
+        hit(ID_TAB + i, x, y, 120, NAV_H, H_BTN);
+    }
+}
+
+static void draw_bar(const char *title)                    // Titelzeile einer Unterseite mit "zurueck"
+{
+    s_area = (rect_t){ 0, CY, DISP_W, BAR_H };
+    if (gfx_visible(0, CY, DISP_W, BAR_H)) {
+        if (pressed(ID_BACK)) gfx_rrect(8, CY + 8, 56, 48, 16, C_SURF2);
+        icon_chevron(34, CY + BAR_H / 2, C_TEXT, -1);
+        gfx_text_fit(&font_m, 72, CY + (BAR_H - font_m.line_h) / 2, DISP_W - 90, ALIGN_LEFT, title, C_TEXT);
+    }
+    hit(ID_BACK, 0, CY, 140, BAR_H, H_BTN);
+}
+
+static void draw_toast(void)
+{
+    if (!s_toast[0]) return;
+    const int w = clampi(gfx_text_width(&font_s, s_toast) + 48, 160, DISP_W - 24);
+    const int y = is_tab(s_scr) ? DISP_H - NAV_H - 68 : DISP_H - 76;
+    gfx_rrect(DISP_W / 2 - w / 2 - 2, y - 2, w + 4, 60, 30, C_BG);
+    gfx_rrect(DISP_W / 2 - w / 2, y, w, 56, 28, C_TEXT);
+    gfx_text_fit(&font_s, DISP_W / 2 - w / 2 + 20, y + (56 - font_s.line_h) / 2, w - 40, ALIGN_CENTER, s_toast, C_BLACK);
+}
+
+// ---------------------------------------------------------------- Kanäle
+static void tile(int i, int x, int y, int w, int h)
+{
+    const link_channel_t *c = &s_ch[i];
+    const bool talk = c->talk, on = c->joined;
+    s_area = (rect_t){ x, y, w, h };
+    if (gfx_visible(x, y, w, h)) {
+        const color_t bg = talk ? C_TALK_BG : C_SURF;
+        const color_t br = talk ? C_TALK : s_focus == i ? C_ACCENT : on ? C_LISTEN : C_LINE;
+        gfx_rrect_frame(x, y, w, h, 22, s_focus == i ? 3 : 2, br, bg);
+        // Name, daneben: jemand spricht
+        gfx_text_fit(&font_m, x + 16, y + 12, w - 32 - (c->talkers > 0 ? 30 : 0), ALIGN_LEFT, c->name, on ? C_TEXT : C_DIM);
+        if (c->talkers > 0) {
+            gfx_circle(x + w - 28, y + 28, 9, C_WARN);
+            gfx_arc(x + w - 28, y + 28, 13, 2, 0, 360, C_WARN);
+        }
+        // Hören an/aus
+        const int px = x + 12, py = y + 52, pw = 108, ph = 46;
+        if (on) gfx_rrect(px, py, pw, ph, 23, pressed(ID_CH_LISTEN + i) ? C_TEXT : C_LISTEN);
+        else gfx_rrect_frame(px, py, pw, ph, 23, 2, C_FAINT, pressed(ID_CH_LISTEN + i) ? C_SURF3 : bg);
+        icon_headphone(px + 30, py + 21, on ? C_BLACK : C_DIM);
+        gfx_text(&font_xs, px + 54, py + 12, on ? "AN" : "AUS", on ? C_BLACK : C_DIM);
+        char v[8];
+        snprintf(v, sizeof(v), "%d", c->volume);
+        gfx_text_box(&font_m, x + w - 16 - 80, py + 6, 80, ALIGN_RIGHT, v, on ? C_TEXT : C_FAINT);
+        slider_draw(x + 26, y + 122, w - 52, (float)c->volume / 100.0f, on ? C_TEXT : C_FAINT, pressed(ID_CH_VOL + i));
+        // TALK
+        const int by = y + 148, bh = h - 148 - 10;
+        const color_t tb = talk ? C_TALK : pressed(ID_CH_TALK + i) ? C_SURF3 : C_SURF2;
+        const color_t tf = talk ? C_TEXT : on ? C_TEXT : C_DIM;
+        gfx_rrect(x + 10, by, w - 20, bh, 18, tb);
+        const int tw = gfx_text_width(&font_l, "TALK"), tx = x + (w - tw - 36) / 2;
+        icon_mic(tx + 10, by + bh / 2 - 3, tf);
+        gfx_text(&font_l, tx + 36, by + (bh - font_l.line_h) / 2, "TALK", tf);
+    }
+    hit(ID_CH_LISTEN + i, x, y, w, 102, H_BTN);
+    hit_ex(ID_CH_VOL + i, x, y + 100, w, 44, H_SLIDER, 26);
+    hit(ID_CH_TALK + i, x + 4, y + 144, w - 8, h - 146, H_PRESS);
+}
+
+static void home_offline(void)
+{
+    const c5_state_t *c = &s_c5;
+    const char *title, *sub = "", *sub2 = "", *btn = NULL;
+    color_t col = C_WARN;
+    bool busy = false;
+    char sb[64];
+    if (!c->online) {
+        title = "Bodypack fehlt"; sub = "Keine Daten vom Funk-Modul (C5)"; sub2 = "TXD > GP3   RXD < GP2   GND";
+    } else if (!s_cs.on || c->com_state == COM_ST_OFF) {
+        title = "Intercom aus"; sub = "Die Server-Verbindung ist ausgeschaltet"; btn = "Einschalten"; col = C_DIM;
+    } else if (c->com_state == COM_ST_NOWIFI) {
+        title = "Kein WLAN"; btn = "WLAN wählen";
+        if (c->wifi_ssid[0]) { snprintf(sb, sizeof(sb), "Verbinde mit %.40s", c->wifi_ssid); sub = sb; busy = true; }
+        else sub = "Noch kein WLAN eingerichtet";
+    } else if (c->com_state == COM_ST_SEARCH) {
+        title = "Suche Server"; sub = c->com_msg[0] ? c->com_msg : "NR_Com im Netzwerk wird gesucht"; btn = "Netzwerk";
+        busy = true; col = C_ACCENT;
+    } else if (c->com_state == COM_ST_PIN) {
+        title = "PIN abgelehnt"; sub = "Der Server kennt diese PIN nicht"; btn = "PIN eingeben"; col = C_TALK;
+    } else {
+        title = "Verbindungsfehler"; sub = c->com_msg; btn = "Netzwerk"; col = C_TALK;
+    }
+    // Karte oben: Zustand und naechster Schritt
+    const int y = CY + 10, h = 290;
+    s_area = (rect_t){ RX, y, RW, h };
+    if (gfx_visible(RX, y, RW, h)) {
+        gfx_rrect(RX, y, RW, h, 22, C_SURF);
+        if (busy) spinner(DISP_W / 2, y + 60, 34, col);
+        else gfx_arc(DISP_W / 2, y + 60, 34, 4, 0, 360, col);
+        if (!c->online) icon_cross(DISP_W / 2, y + 60, 11, 4, col);
+        else icon_wifi(DISP_W / 2, y + 74, 1.05f, c->wifi ? rssi_bars(true, c->rssi) : 0, col, C_SURF3);
+        gfx_text_box(&font_l, RX, y + 108, RW, ALIGN_CENTER, title, C_TEXT);
+        gfx_text_fit(&font_s, RX + 16, y + 156, RW - 32, ALIGN_CENTER, sub, C_DIM);
+        gfx_text_fit(&font_s, RX + 16, y + 186, RW - 32, ALIGN_CENTER, sub2, C_FAINT);
+    }
+    if (btn) button(ID_HERO, DISP_W / 2 - 130, y + 216, 260, 60, btn, &font_m, C_ACCENT, C_BLACK);
+    // Karte unten: Audio direkt am Bodypack (Test ohne Server)
+    const int y2 = y + h + 10, h2 = CY + CH - 10 - y2;
+    const bool live = c->online && c->have_settings;
+    const float mic = live ? (c->mic == 1 ? c->jack_db : c->board_db) : -120;
+    s_area = (rect_t){ RX, y2, RW, h2 };
+    if (gfx_visible(RX, y2, RW, h2)) {
+        gfx_rrect(RX, y2, RW, h2, 22, C_SURF);
+        gfx_text(&font_xs, RX + 18, y2 + 14, "Mikrofon", C_DIM);
+        gfx_text(&font_xs, RX + 18, y2 + 62, "Kopfhörer", C_DIM);
+        gfx_text_box(&font_xs, RX + RW - 18 - 200, y2 + 14, 200, ALIGN_RIGHT,
+                     live ? N_MODE[clampi(c->mode, 0, 3)] : "–", C_DIM);
+    }
+    meter(RX + 20, y2 + 42, RW - 40, 12, mic, live ? c->peak_db : -120, live ? c->gate : 0, live);
+    meter(RX + 20, y2 + 90, RW - 40, 12, live ? c->out_db : -120, -120, 0, live);
+    const int by = y2 + 116, bh = h2 - 116 - 12;
+    const bool talk = live && c->talk;
+    if (gfx_visible(RX, by, RW, bh)) {
+        gfx_rrect(RX + 12, by, RW - 24, bh, 18, talk ? C_TALK : pressed(ID_LOCAL_TALK) ? C_SURF3 : C_SURF2);
+        const int tw = gfx_text_width(&font_l, "TALK"), tx = (DISP_W - tw - 36) / 2;
+        icon_mic(tx + 10, by + bh / 2 - 3, live ? C_TEXT : C_FAINT);
+        gfx_text(&font_l, tx + 36, by + (bh - font_l.line_h) / 2, "TALK", live ? C_TEXT : C_FAINT);
+    }
+    if (live) hit(ID_LOCAL_TALK, RX + 6, by - 4, RW - 12, bh + 10, H_PRESS);
+}
+
+static void draw_home(void)
+{
+    if (!com_online()) { home_offline(); return; }
+    const int n = s_nch;
+    if (n == 0) {
+        gfx_text_box(&font_l, 0, CY + 190, DISP_W, ALIGN_CENTER, "Keine Kanäle", C_TEXT);
+        gfx_text_box(&font_s, 0, CY + 240, DISP_W, ALIGN_CENTER, "Im Projekt ist kein Kanal freigegeben", C_DIM);
+        return;
+    }
+    const int gap = 10;
+    if (n <= 2) {
+        const int h = (CH - gap * (n + 1)) / n;
+        for (int i = 0; i < n; i++) tile(i, RX, CY + gap + i * (h + gap), RW, h);
+        return;
+    }
+    const int pages = (n + 3) / 4;
+    s_page = clampi(s_page, 0, pages - 1);
+    const int dots = pages > 1 ? 26 : 0;
+    const int w = (RW - gap) / 2, h = (CH - dots - gap * 3) / 2;
+    for (int k = 0; k < 4; k++) {
+        const int i = s_page * 4 + k;
+        if (i >= n) break;
+        tile(i, RX + (k & 1) * (w + gap), CY + gap + (k >> 1) * (h + gap), w, h);
+    }
+    if (pages > 1) {
+        const int y = CY + CH - dots / 2 - 4, x0 = DISP_W / 2 - (pages - 1) * 11;
+        for (int p = 0; p < pages; p++) gfx_circle(x0 + p * 22, y, p == s_page ? 6 : 4, p == s_page ? C_TEXT : C_FAINT);
+        s_area = (rect_t){ 0, CY + CH - dots - 6, DISP_W, dots + 6 };
+        hit(ID_PAGE, 120, CY + CH - dots - 10, 240, dots + 10, H_BTN);
+    }
+}
+
+// ---------------------------------------------------------------- Audio
+static void draw_audio(void)
+{
+    const c5_state_t *c = &s_c5;
+    const bool live = c->online && c->have_settings;
+    const float mic = live ? (c->mic == 1 ? c->jack_db : c->board_db) : -120;
+    list_begin(CY, CH);
+    sec("Kopfhörer");
+    row_bp_slider(BI_VOL, C_ACCENT);
+    grp_begin();
+    row_bp_step(BI_RXGAIN);
+    grp_end();
+    sec("Mikrofon");
+    row_meter("Pegel", mic, live ? c->peak_db : -120, live ? c->gate : 0, live && s_now < s_clip_until, live);
+    row_bp_slider(BI_PGA, C_ACCENT);
+    row_bp_seg(BI_BOOST);
+    grp_begin();
+    row_bp_cycle(BI_MIC);
+    row_bp_step(BI_GATE);
+    grp_end();
+    sec("Sprechen");
+    row_bp_slider(BI_SIDE, C_ACCENT);
+    row_bp_seg(BI_LATCH);
+    list_end();
+}
+
+// ---------------------------------------------------------------- Netz
+static void draw_net(void)
+{
+    const c5_state_t *c = &s_c5;
+    char b[64];
+    list_begin(CY, CH);
+    sec("WLAN");
+    grp_begin();
+    row_info("Netz", c->wifi ? c->ssid : c->wifi_ssid[0] ? c->wifi_ssid : "–", c->wifi ? C_TEXT : C_DIM);
+    if (c->wifi) snprintf(b, sizeof(b), "%d dBm · Kanal %d · %s", c->rssi, c->channel, c->band_5g ? "5 GHz" : "2,4 GHz");
+    else snprintf(b, sizeof(b), "%s", c->online ? "nicht verbunden" : "–");
+    row_info("Signal", b, c->wifi ? C_TEXT : C_WARN);
+    row_info("IP-Adresse", c->wifi && c->ip[0] ? c->ip : "–", C_TEXT);
+    row_value(ID_WIFI_OPEN, "WLAN wählen", "", C_DIM, true);
+    row_bp_cycle(BI_BAND);
+    grp_end();
+    sec("Intercom-Server");
+    grp_begin();
+    row_toggle(ID_COM_TOGGLE, "Verbindung", s_cs.on);
+    const int st = c->com_state;
+    row_info("Status", c->online ? com_state_text(st) : "–",
+             st == COM_ST_ONLINE ? C_LISTEN : st == COM_ST_OFF ? C_DIM : st == COM_ST_SEARCH || st == COM_ST_NOWIFI ? C_WARN : C_TALK);
+    if (st == COM_ST_ONLINE) {
+        row_info("Server", c->com_ip[0] ? c->com_ip : "–", C_TEXT);
+        row_info("Benutzer", c->com_user[0] ? c->com_user : "–", C_TEXT);
+    } else if (c->com_msg[0]) {
+        row_info("Meldung", c->com_msg, C_DIM);
+    }
+    row_value(ID_COM_FIND, "Server suchen", "", C_DIM, true);
+    row_value(ID_COM_HOST, "Adresse", host_is_auto(s_cs.host) ? "automatisch" : s_cs.host, C_ACCENT, true);
+    snprintf(b, sizeof(b), "%d", s_cs.port);
+    row_value(ID_COM_PORT, "Port", b, C_ACCENT, true);
+    row_value(ID_COM_PIN, "PIN", s_cs.pin[0] ? s_cs.pin : "keine", C_ACCENT, true);
+    grp_end();
+    list_end();
+}
+
+// ---------------------------------------------------------------- System
+static void draw_sys(void)
+{
+    char b[24];
+    list_begin(CY, CH);
+    sec("Anzeige");
+    snprintf(b, sizeof(b), "%d %%", s_set.brightness);
+    row_slider(ID_BRIGHT, "Helligkeit", b, (float)(s_set.brightness - 5) / 95.0f, C_ACCENT);
+    grp_begin();
+    row_value(ID_DIM, "Abdunkeln nach", DIM_N[clampi(s_set.dim, 0, 4)], C_ACCENT, false);
+    row_toggle(ID_FLIP, "Um 180° drehen", s_set.flip);
+    grp_end();
+    sec("Funk und Codec");
+    grp_begin();
+    row_bp_cycle(BI_MODE);
+    row_bp_cycle(BI_ANT);
+    row_bp_cycle(BI_CODEC);
+    row_bp_step(BI_KBPS);
+    row_bp_step(BI_FRAME);
+    row_bp_step(BI_JB);
+    grp_end();
+    sec("Gerät");
+    grp_begin();
+    row_value(ID_INFO, "Info und Status", "", C_DIM, true);
+    row_value(ID_TESTPAT, "Testbild", "", C_DIM, true);
+    row_value(ID_TOUCHTEST, "Touch-Test", "", C_DIM, true);
+    grp_end();
+    list_end();
+}
+
+static void draw_info(void)
+{
+    const c5_state_t *c = &s_c5;
+    char b[64];
+    draw_bar("Info und Status");
+    list_begin(CY + BAR_H, DISP_H - CY - BAR_H);
+    sec("Display (ESP32-S3)");
+    grp_begin();
+    row_info("Firmware", plat_version(), C_TEXT);
+    row_info("Gebaut", plat_build(), C_TEXT);
+    row_info("Touch", s_info.touch, C_TEXT);
+    row_info("Drehgeber", s_info.expander ? "TCA9555 gefunden" : "nicht angeschlossen", s_info.expander ? C_LISTEN : C_DIM);
+    snprintf(b, sizeof(b), "%u KB · PSRAM %u KB", s_info.ram_int_kb, s_info.ram_ps_kb);
+    row_info("RAM frei", b, C_TEXT);
+    if (s_bat_mv > 2500) snprintf(b, sizeof(b), "%d mV · %d %%", s_bat_mv, s_bat_pct); else snprintf(b, sizeof(b), "kein Akku am Display");
+    row_info("Akku", b, C_TEXT);
+    snprintf(b, sizeof(b), "%lld s", (long long)(s_now / 1000000));
+    row_info("Laufzeit", b, C_TEXT);
+    snprintf(b, sizeof(b), "%d ms", s_info.draw_ms);
+    row_info("Bildaufbau", b, C_TEXT);
+    grp_end();
+    sec("Funk-Modul (ESP32-C5)");
+    grp_begin();
+    snprintf(b, sizeof(b), "%s · %lu Zeilen", c->online ? "ok" : "KEINE", (unsigned long)c->lines);
+    row_info("Verbindung", b, c->online ? C_LISTEN : C_WARN);
+    row_info("Audio-Codec", !c->online ? "–" : c->codec_ok ? "WM8960 ok" : "nicht gefunden", c->codec_ok || !c->online ? C_TEXT : C_TALK);
+    snprintf(b, sizeof(b), "%.0f / %.0f dBFS", (double)c->board_db, (double)c->jack_db);
+    row_info("Mikrofon L / R", c->online ? b : "–", C_TEXT);
+    snprintf(b, sizeof(b), "%lu ms · %lu", (unsigned long)c->clips, (unsigned long)c->xruns);
+    row_info("Clip / Aussetzer", c->online ? b : "–", C_TEXT);
+    grp_end();
+    list_end();
+}
+
+// ---------------------------------------------------------------- WLAN-Liste und Server-Suche
+static link_ap_t s_aps[LINK_MAX_AP];
+static int s_naps;
+static char s_wifi_sel[33];
+static link_server_t s_srv[LINK_MAX_SRV];
+static int s_nsrv;
+
+static void busy_row(const char *text)
+{
+    s_area = (rect_t){ RX, s_ly, RW, 120 };
+    spinner(DISP_W / 2, s_ly + 40, 22, C_ACCENT);
+    gfx_text_box(&font_s, 0, s_ly + 78, DISP_W, ALIGN_CENTER, text, C_DIM);
+    s_ly += 120;
+}
+
+static void draw_wifi(void)
+{
+    draw_bar("WLAN wählen");
+    list_begin(CY + BAR_H, DISP_H - CY - BAR_H);
+    if (link_scan_busy()) {
+        busy_row("Suche WLAN-Netze ...");
+    } else {
+        s_naps = link_get_scan(s_aps, LINK_MAX_AP);
+        if (s_naps == 0) {
+            s_ly += 30;
+            gfx_text_box(&font_s, 0, s_ly, DISP_W, ALIGN_CENTER, "Kein Netz gefunden", C_DIM);
+            s_ly += 60;
+        } else {
+            grp_begin();
+        }
+        for (int i = 0; i < s_naps; i++) {
+            const link_ap_t *a = &s_aps[i];
+            const int h = 76;
+            const bool cur = s_c5.wifi && !strcmp(a->ssid, s_c5.ssid) && a->channel == s_c5.channel;
+            row_base(h, pressed(ID_AP + i));
+            if (gfx_visible(RX, s_ly, RW, h)) {
+                icon_wifi(RX + 40, s_ly + 52, 1.0f, rssi_bars(true, a->rssi), C_TEXT, C_SURF3);
+                gfx_text_fit(&font_s, RX + 76, s_ly + 10, RW - 76 - 70, ALIGN_LEFT, a->ssid, cur ? C_LISTEN : C_TEXT);
+                char b[40];
+                snprintf(b, sizeof(b), "%s · Kanal %d · %d dBm", a->channel > 14 ? "5 GHz" : "2,4 GHz", a->channel, a->rssi);
+                gfx_text(&font_xs, RX + 76, s_ly + 42, b, C_DIM);
+                if (cur) icon_check(RX + RW - 34, s_ly + h / 2, C_LISTEN);
+                else if (a->secure) icon_lock(RX + RW - 34, s_ly + h / 2 - 2, C_FAINT, true);
+            }
+            hit(ID_AP + i, RX, s_ly, RW, h, H_BTN);
+            row_next(h);
+        }
+        if (s_naps) grp_end();
+        row_button(ID_RESCAN, "Erneut suchen", C_SURF2, C_TEXT);
+    }
+    list_end();
+}
+
+static void draw_disc(void)
+{
+    draw_bar("Server suchen");
+    list_begin(CY + BAR_H, DISP_H - CY - BAR_H);
+    grp_begin();
+    row_value(ID_SRV_AUTO, "Automatisch", host_is_auto(s_cs.host) ? "aktiv" : "", C_LISTEN, true);
+    grp_end();
+    if (link_discover_busy()) {
+        busy_row("Suche NR_Com-Server ...");
+    } else {
+        s_nsrv = link_get_servers(s_srv, LINK_MAX_SRV);
+        if (s_nsrv == 0) {
+            s_ly += 20;
+            gfx_text_box(&font_s, 0, s_ly, DISP_W, ALIGN_CENTER, "Kein Server gefunden", C_DIM);
+            s_ly += 60;
+        } else {
+            sec("Gefunden");
+            grp_begin();
+        }
+        for (int i = 0; i < s_nsrv; i++) {
+            const link_server_t *v = &s_srv[i];
+            const int h = 76;
+            const bool cur = !strcmp(s_cs.host, v->ip) && s_cs.port == v->port;
+            row_base(h, pressed(ID_SRV + i));
+            if (gfx_visible(RX, s_ly, RW, h)) {
+                char b[80];
+                gfx_text_fit(&font_s, RX + 18, s_ly + 10, RW - 80, ALIGN_LEFT, v->name[0] ? v->name : v->ip, cur ? C_LISTEN : C_TEXT);
+                snprintf(b, sizeof(b), "%.15s:%d%s%.31s", v->ip, v->port, v->project[0] ? " · " : "", v->project);
+                gfx_text_fit(&font_xs, RX + 18, s_ly + 42, RW - 80, ALIGN_LEFT, b, C_DIM);
+                if (cur) icon_check(RX + RW - 34, s_ly + h / 2, C_LISTEN);
+                else icon_chevron(RX + RW - 26, s_ly + h / 2, C_FAINT, 1);
+            }
+            hit(ID_SRV + i, RX, s_ly, RW, h, H_BTN);
+            row_next(h);
+        }
+        if (s_nsrv) grp_end();
+        row_button(ID_REDISC, "Erneut suchen", C_SURF2, C_TEXT);
+    }
+    list_end();
+}
+
+// ---------------------------------------------------------------- Texteingabe mit Bildschirmtastatur
+enum { K_SHIFT = 1, K_BKSP, K_MODE, K_MODE2, K_SPACE, K_OK };
+enum { KB_FULL, KB_DIGITS };
+enum { TX_WIFI_PASS, TX_COM_HOST, TX_COM_PORT, TX_COM_PIN };
+typedef struct { short x, y, w, h; int code; } kbkey_t;
+
+#define KB_ROWS 4
+#define KB_PITCH 68
+#define KB_Y (DISP_H - KB_ROWS * KB_PITCH - 4)
+
+static struct {
+    char title[48];
+    char buf[65];
+    int  max, mode, target, layer;
+    bool shift;
+    screen_t back;
+    int  hot;                    // Index der beruehrten Taste, -1 = keine
+    int64_t t_hot, t_rep;
+} s_tx;
+static kbkey_t s_keys[44];
+static int s_nkeys;
+
+static void kb_add(int x, int row, int w, int code)
+{
+    s_keys[s_nkeys++] = (kbkey_t){ (short)x, (short)(KB_Y + row * KB_PITCH), (short)w, (short)KB_PITCH, code };
+}
+
+static void kb_build(void)
+{
+    s_nkeys = 0;
+    if (s_tx.mode == KB_DIGITS) {
+        for (int i = 0; i < 9; i++) kb_add((i % 3) * 160, i / 3, 160, '1' + i);
+        kb_add(0, 3, 160, K_BKSP);
+        kb_add(160, 3, 160, '0');
+        kb_add(320, 3, 160, K_OK);
+        return;
+    }
+    static const char *const L[3][3] = {
+        { "qwertzuiop", "asdfghjkl", "yxcvbnm" },
+        { "1234567890", "@#$_&-+()/", "*\"':;!?" },
+        { "~`|^=%{}[]", "<>\\,.:;!?'", "*\"&@#$%" },
+    };
+    const int ly = s_tx.layer;
+    for (int r = 0; r < 3; r++) {
+        const char *k = L[ly][r];
+        const int n = (int)strlen(k), x0 = r == 2 ? 72 : (DISP_W - n * 48) / 2;
+        if (r == 2) kb_add(0, 2, 72, ly == 0 ? K_SHIFT : K_MODE2);
+        for (int i = 0; i < n; i++) {
+            int ch = k[i];
+            if (ly == 0 && s_tx.shift) ch -= 32;
+            kb_add(x0 + i * 48, r, 48, ch);
+        }
+        if (r == 2) kb_add(408, 2, 72, K_BKSP);
+    }
+    kb_add(0, 3, 96, K_MODE);
+    kb_add(96, 3, 48, ly == 0 ? '-' : ',');
+    kb_add(144, 3, 192, K_SPACE);
+    kb_add(336, 3, 48, '.');
+    kb_add(384, 3, 96, K_OK);
+}
+
+static int kb_key_at(int x, int y)
+{
+    for (int i = 0; i < s_nkeys; i++) {
+        const kbkey_t *k = &s_keys[i];
+        if (x >= k->x && x < k->x + k->w && y >= k->y && y < k->y + k->h) return i;
+    }
+    return -1;
+}
+
+static void text_open(const char *title, const char *init, int max, int mode, int target, screen_t back)
+{
+    snprintf(s_tx.title, sizeof(s_tx.title), "%s", title);
+    snprintf(s_tx.buf, sizeof(s_tx.buf), "%s", init);
+    s_tx.max = max > 64 ? 64 : max;
+    s_tx.mode = mode;
+    s_tx.target = target;
+    s_tx.back = back;
+    s_tx.layer = 0;
+    s_tx.shift = false;
+    s_tx.hot = -1;
+    kb_build();
+    go(SCR_TEXT);
+}
+
+static void text_finish(bool ok)
+{
+    if (ok) {
+        char m[64];
+        switch (s_tx.target) {
+        case TX_WIFI_PASS:
+            link_wifi(s_wifi_sel, s_tx.buf);
+            snprintf(m, sizeof(m), "Verbinde mit %.30s", s_wifi_sel);
+            go(SCR_NET);
+            toast(m);
+            return;
+        case TX_COM_HOST: snprintf(s_cs.host, sizeof(s_cs.host), "%.47s", s_tx.buf[0] ? s_tx.buf : "auto"); break;
+        case TX_COM_PORT: s_cs.port = clampi(atoi(s_tx.buf), 1, 65535); break;
+        case TX_COM_PIN:  snprintf(s_cs.pin, sizeof(s_cs.pin), "%.15s", s_tx.buf); break;
+        }
+        cs_apply();
+        go(s_tx.back);
+        toast("Gespeichert");
+        return;
+    }
+    go(s_tx.back);
+}
+
+static void kb_inval_key(int i)
+{
+    if (i < 0 || i >= s_nkeys) return;
+    const kbkey_t *k = &s_keys[i];
+    gfx_invalidate(k->x - 20, k->y - 100, k->w + 40, k->h + 102);
+}
+
+static void kb_apply(int i)
+{
+    if (i < 0 || i >= s_nkeys) return;
+    const int code = s_keys[i].code;
+    size_t n = strlen(s_tx.buf);
+    switch (code) {
+    case K_OK: text_finish(true); return;
+    case K_SHIFT: s_tx.shift = !s_tx.shift; kb_build(); break;
+    case K_MODE: s_tx.layer = s_tx.layer == 0 ? 1 : 0; s_tx.shift = false; kb_build(); break;
+    case K_MODE2: s_tx.layer = s_tx.layer == 1 ? 2 : 1; kb_build(); break;
+    case K_BKSP:
+        while (n > 0 && ((uint8_t)s_tx.buf[n - 1] & 0xC0) == 0x80) n--;      // UTF-8-Folgebytes
+        if (n > 0) n--;
+        s_tx.buf[n] = 0;
+        break;
+    default:
+        if ((int)n < s_tx.max) {
+            s_tx.buf[n] = code == K_SPACE ? ' ' : (char)code;
+            s_tx.buf[n + 1] = 0;
+        }
+        if (s_tx.shift) { s_tx.shift = false; kb_build(); }
+        break;
+    }
+    inval_content();
+}
+
+static void draw_text(void)
+{
+    draw_bar(s_tx.title);
+    // Eingabefeld
+    const int fy = CY + BAR_H + 16, fh = 76;
+    if (gfx_visible(RX, fy, RW, fh + 40)) {
+        gfx_rrect_frame(RX, fy, RW, fh, 18, 2, C_ACCENT, C_SURF);
+        const int tw = gfx_text_width(&font_m, s_tx.buf), room = RW - 44;
+        const int tx = tw > room ? RX + 22 + room - tw : RX + 22;                // langer Text: das Ende zeigen
+        gfx_clip(RX + 14, fy, RW - 28, fh);
+        gfx_text(&font_m, tx, fy + (fh - font_m.line_h) / 2, s_tx.buf, C_TEXT);
+        if ((s_now / 500000) % 2 == 0) gfx_fill_rect(tx + tw + 3, fy + 20, 3, fh - 40, C_ACCENT);
+        gfx_clip_none();
+        char b[40];
+        snprintf(b, sizeof(b), "%d von %d Zeichen", (int)strlen(s_tx.buf), s_tx.max);
+        gfx_text_box(&font_xs, RX, fy + fh + 10, RW - 8, ALIGN_RIGHT, b, C_FAINT);
+        if (s_tx.target == TX_COM_HOST) gfx_text(&font_xs, RX + 8, fy + fh + 10, "leer = automatisch", C_FAINT);
+    }
+    anim(RX, fy, RW, fh);
+    // Tasten
+    for (int i = 0; i < s_nkeys; i++) {
+        const kbkey_t *k = &s_keys[i];
+        if (!gfx_visible(k->x, k->y, k->w, k->h)) continue;
+        const bool hot = i == s_tx.hot, ch = k->code > K_OK;
+        const int x = k->x + 3, y = k->y + 4, w = k->w - 6, h = k->h - 8, cx = x + w / 2, cy = y + h / 2;
+        color_t bg = ch ? C_SURF2 : C_SURF, fg = C_TEXT;
+        if (k->code == K_OK) { bg = C_ACCENT; fg = C_BLACK; }
+        if (k->code == K_SHIFT && s_tx.shift) { bg = C_TEXT; fg = C_BLACK; }
+        if (hot) bg = k->code == K_OK ? C_TEXT : C_SURF3;
+        gfx_rrect(x, y, w, h, 12, bg);
+        char t[8] = { 0 };
+        switch (k->code) {
+        case K_SHIFT:
+            gfx_line(cx, cy - 10, cx - 10, cy + 1, 3, fg);
+            gfx_line(cx, cy - 10, cx + 10, cy + 1, 3, fg);
+            gfx_line(cx, cy - 8, cx, cy + 11, 3, fg);
+            break;
+        case K_BKSP:
+            gfx_line(cx - 14, cy, cx + 12, cy, 3, fg);
+            gfx_line(cx - 14, cy, cx - 6, cy - 8, 3, fg);
+            gfx_line(cx - 14, cy, cx - 6, cy + 8, 3, fg);
+            break;
+        case K_MODE:  gfx_text_box(&font_xs, x, cy - font_xs.line_h / 2, w, ALIGN_CENTER, s_tx.layer == 0 ? "?123" : "ABC", fg); break;
+        case K_MODE2: gfx_text_box(&font_xs, x, cy - font_xs.line_h / 2, w, ALIGN_CENTER, s_tx.layer == 1 ? "=\\<" : "?123", fg); break;
+        case K_SPACE: gfx_rrect(cx - 40, cy + 8, 80, 4, 2, C_DIM); break;
+        case K_OK:    gfx_text_box(&font_m, x, cy - font_m.line_h / 2, w, ALIGN_CENTER, "OK", fg); break;
+        default:
+            t[0] = (char)k->code;
+            gfx_text_box(s_tx.mode == KB_DIGITS ? &font_l : &font_m, x,
+                         cy - (s_tx.mode == KB_DIGITS ? font_l.line_h : font_m.line_h) / 2, w, ALIGN_CENTER, t, fg);
+            break;
+        }
+    }
+    // beruehrte Taste gross ueber dem Finger
+    if (s_tx.hot >= 0 && s_tx.hot < s_nkeys && s_keys[s_tx.hot].code > K_OK && s_tx.mode != KB_DIGITS) {
+        const kbkey_t *k = &s_keys[s_tx.hot];
+        const int px = clampi(k->x + k->w / 2 - 40, 2, DISP_W - 82), py = k->y - 92;
+        char t[2] = { (char)k->code, 0 };
+        gfx_rrect(px - 2, py - 2, 84, 92, 18, C_BG);
+        gfx_rrect(px, py, 80, 88, 16, C_TEXT);
+        gfx_text_box(&font_xl, px, py + (88 - font_xl.line_h) / 2, 80, ALIGN_CENTER, t, C_BLACK);
+    }
+}
+
+// ---------------------------------------------------------------- Testbild, Touch-Test, Update
+static int s_tt_x = -1, s_tt_y = -1, s_tt_n;
+
+static void draw_test(void)
+{
+    static const color_t bars[8] = { RGB(255, 255, 255), RGB(255, 255, 0), RGB(0, 255, 255), RGB(0, 255, 0),
+                                     RGB(255, 0, 255), RGB(255, 0, 0), RGB(0, 0, 255), RGB(0, 0, 0) };
+    for (int i = 0; i < 8; i++) gfx_fill_rect(i * 60, 0, 60, 300, bars[i]);
+    for (int x = 0; x < DISP_W; x += 2) {                 // Verlaeufe: Rot, Gruen, Blau, Grau
+        const int v = x * 255 / (DISP_W - 1);
+        gfx_fill_rect(x, 300, 2, 50, RGB(v, 0, 0));
+        gfx_fill_rect(x, 350, 2, 50, RGB(0, v, 0));
+        gfx_fill_rect(x, 400, 2, 50, RGB(0, 0, v));
+        gfx_fill_rect(x, 450, 2, 50, RGB(v, v, v));
+    }
+    gfx_fill_rect(0, 500, DISP_W, 140, C_BLACK);
+    for (int x = 0; x < DISP_W; x += 4) gfx_fill_rect(x, 500, 2, 30, C_TEXT);     // feine Streifen
+    gfx_fill_rect(0, 0, DISP_W, 1, RGB(255, 0, 0));       // Rand: alle vier Kanten muessen sichtbar sein
+    gfx_fill_rect(0, DISP_H - 1, DISP_W, 1, RGB(255, 0, 0));
+    gfx_fill_rect(0, 0, 1, DISP_H, RGB(255, 0, 0));
+    gfx_fill_rect(DISP_W - 1, 0, 1, DISP_H, RGB(255, 0, 0));
+    gfx_text_box(&font_m, 0, 548, DISP_W, ALIGN_CENTER, "480 x 640 · oben ist hier", C_TEXT);
+    gfx_text_box(&font_s, 0, 590, DISP_W, ALIGN_CENTER, "Tippen: zurück", C_DIM);
+    s_area = (rect_t){ 0, 0, DISP_W, DISP_H };
+    hit(ID_ANY, 0, 0, DISP_W, DISP_H, H_BTN);
+}
+
+static void draw_touchtest(void)
+{
+    char b[48];
+    draw_bar("Touch-Test");
+    gfx_text_box(&font_s, 0, CY + BAR_H + 8, DISP_W, ALIGN_CENTER, "Display berühren: das Kreuz muss unter dem Finger sein", C_DIM);
+    for (int i = 0; i < 4; i++) {                         // Zielmarken in den Ecken
+        const int x = i & 1 ? DISP_W - 30 : 30, y = i & 2 ? DISP_H - 30 : CY + BAR_H + 70;
+        gfx_arc(x, y, 14, 2, 0, 360, C_FAINT);
+        gfx_circle(x, y, 3, C_FAINT);
+    }
+    if (s_tt_x >= 0) {
+        gfx_fill_rect(0, s_tt_y, DISP_W, 1, C_ACCENT);
+        gfx_fill_rect(s_tt_x, CY + BAR_H, 1, DISP_H, C_ACCENT);
+        gfx_arc(s_tt_x, s_tt_y, 22, 3, 0, 360, C_ACCENT);
+        snprintf(b, sizeof(b), "x %d   y %d", s_tt_x, s_tt_y);
+        gfx_text_box(&font_l, 0, 320, DISP_W, ALIGN_CENTER, b, C_TEXT);
+    }
+    snprintf(b, sizeof(b), "%d Berührungen", s_tt_n);
+    gfx_text_box(&font_s, 0, 370, DISP_W, ALIGN_CENTER, b, C_DIM);
+}
+
+static void draw_ota(void)
+{
+    const int p = ota_progress();
+    gfx_fill_rect(0, 0, DISP_W, DISP_H, C_BG);
+    gfx_text_box(&font_l, 0, 200, DISP_W, ALIGN_CENTER, p == -2 ? "Update fehlgeschlagen" : "Update läuft", p == -2 ? C_TALK : C_TEXT);
+    if (p >= 0) {
+        char b[16];
+        gfx_rrect(40, 280, DISP_W - 80, 20, 10, C_SURF2);
+        gfx_rrect(40, 280, clampi((DISP_W - 80) * p / 100, 20, DISP_W - 80), 20, 10, C_ACCENT);
+        snprintf(b, sizeof(b), "%d %%", p);
+        gfx_text_box(&font_xl, 0, 330, DISP_W, ALIGN_CENTER, b, C_TEXT);
+        gfx_text_box(&font_s, 0, 420, DISP_W, ALIGN_CENTER, "Nicht ausschalten.", C_DIM);
+        gfx_text_box(&font_s, 0, 450, DISP_W, ALIGN_CENTER, "Das Display startet danach neu.", C_DIM);
+    } else {
+        gfx_text_fit(&font_s, 20, 270, DISP_W - 40, ALIGN_CENTER, ota_message(), C_WARN);
+        s_area = (rect_t){ 0, 0, DISP_W, DISP_H };
+        button(ID_OTA_OK, DISP_W / 2 - 110, 340, 220, 68, "OK", &font_m, C_ACCENT, C_BLACK);
+    }
+}
+
+// ---------------------------------------------------------------- alles zeichnen
+static void draw(void)
+{
+    if (s_collect) { s_nhits = 0; s_nanim = 0; s_nmeter = 0; }
+    s_in_list = false;
+    s_area = (rect_t){ 0, 0, 0, 0 };
+    if (ota_progress() != -1) {
+        draw_ota();
+        s_collect = false;
+        return;
+    }
+    if (s_scr == SCR_TEST) {
+        draw_test();
+        s_collect = false;
+        return;
+    }
+    gfx_fill_rect(0, 0, DISP_W, DISP_H, C_BG);
+    switch (s_scr) {
+    case SCR_HOME:  draw_home(); break;
+    case SCR_AUDIO: draw_audio(); break;
+    case SCR_NET:   draw_net(); break;
+    case SCR_SYS:   draw_sys(); break;
+    case SCR_WIFI:  draw_wifi(); break;
+    case SCR_DISC:  draw_disc(); break;
+    case SCR_TEXT:  draw_text(); break;
+    case SCR_INFO:  draw_info(); break;
+    case SCR_TOUCH: draw_touchtest(); break;
+    default: break;
+    }
+    draw_status();
+    if (is_tab(s_scr)) draw_nav();
+    draw_toast();
+    s_collect = false;
+}
+
+// ---------------------------------------------------------------- Aktionen
+static void ch_talk_press(int i)
+{
+    if (i < 0 || i >= s_nch) return;
+    if (!s_ch[i].joined) { link_channel(i, "join", 0); s_ch[i].joined = true; }
+    const int on = s_c5.latch ? !s_ch[i].talk : 1;         // "umschalten": jeder Druck wechselt
+    link_channel(i, "talk", on);
+    s_ch[i].talk = on;
+}
+
+static void ch_talk_release(int i)
+{
+    if (i < 0 || i >= s_nch || s_c5.latch) return;
+    link_channel(i, "talk", 0);                            // "halten": loslassen beendet
+    s_ch[i].talk = false;
+}
+
+static void local_talk(bool press)
+{
+    if (s_c5.latch) { if (press) link_talk(!s_c5.talk); }
+    else link_talk(press);
+}
+
+static void slider_set(const hit_t *h, int x)
+{
+    const int x0 = h->r.x + h->pad, w = h->r.w - 2 * h->pad;
+    float f = (float)(x - x0) / (float)w;
+    f = f < 0 ? 0 : f > 1 ? 1 : f;
+    const int id = h->id;
+    if (id >= ID_CH_VOL && id < ID_CH_VOL + LINK_MAX_CH) {
+        const int i = id - ID_CH_VOL, v = ((int)(f * 100.0f + 2.5f)) / 5 * 5;
+        if (i < s_nch && v != s_ch[i].volume) {
+            s_ch[i].volume = v;
+            link_channel(i, "vol", v);
+            inval_rect(&h->area);
+        }
+    } else if (id >= ID_BP_SL && id < ID_BP_SL + BI_COUNT) {
+        const int i = id - ID_BP_SL;
+        const bp_item_t *it = &s_bp[i];
+        const int steps = (int)(f * (float)(it->max - it->min) / (float)it->step + 0.5f);
+        const int old = s_bp_val[i];
+        bp_set(i, it->min + steps * it->step);
+        if (old != s_bp_val[i]) inval_rect(&h->area);
+    } else if (id == ID_BRIGHT) {
+        const int v = clampi(5 + ((int)(f * 95.0f + 2.5f)) / 5 * 5, 5, 100);
+        if (v != s_set.brightness) {
+            s_set.brightness = v;
+            s_set_dirty = true;
+            plat_backlight(v);
+            inval_rect(&h->area);
+        }
+    }
+}
+
+static void open_com_text(int target)
+{
+    char b[24];
+    switch (target) {
+    case TX_COM_HOST:
+        text_open("Adresse des Servers", host_is_auto(s_cs.host) ? "" : s_cs.host, 47, KB_FULL, target, SCR_NET);
+        break;
+    case TX_COM_PORT:
+        snprintf(b, sizeof(b), "%d", s_cs.port);
+        text_open("Port", b, 5, KB_DIGITS, target, SCR_NET);
+        break;
+    default:
+        text_open("PIN", s_cs.pin, 15, KB_DIGITS, target, SCR_NET);
+        break;
+    }
+}
+
+static void click(const hit_t *h)
+{
+    const int id = h->id;
+    if (id >= ID_TAB && id < ID_TAB + 4) { if ((int)s_scr != id - ID_TAB) go((screen_t)(id - ID_TAB)); return; }
+    if (id >= ID_CH_LISTEN && id < ID_CH_LISTEN + LINK_MAX_CH) {
+        const int i = id - ID_CH_LISTEN;
+        if (i < s_nch) {
+            link_channel(i, s_ch[i].joined ? "leave" : "join", 0);
+            s_ch[i].joined = !s_ch[i].joined;
+            if (!s_ch[i].joined) s_ch[i].talk = false;
+        }
+        inval_rect(&h->area);
+        return;
+    }
+    if (id >= ID_BP_DEC && id < ID_BP_DEC + BI_COUNT) { bp_change(id - ID_BP_DEC, -1); inval_rect(&h->area); return; }
+    if (id >= ID_BP_INC && id < ID_BP_INC + BI_COUNT) { bp_change(id - ID_BP_INC, +1); inval_rect(&h->area); return; }
+    if (id >= ID_BP_CYC && id < ID_BP_CYC + BI_COUNT) { bp_change(id - ID_BP_CYC, +1); inval_rect(&h->area); return; }
+    if (id >= ID_BP_SEG && id < ID_BP_SEG + 4 * BI_COUNT) {
+        const int i = (id - ID_BP_SEG) / 4;
+        bp_set(i, s_bp[i].min + (id - ID_BP_SEG) % 4);
+        inval_rect(&h->area);
+        return;
+    }
+    if (id >= ID_AP && id < ID_AP + LINK_MAX_AP) {
+        const link_ap_t *a = &s_aps[id - ID_AP];
+        snprintf(s_wifi_sel, sizeof(s_wifi_sel), "%s", a->ssid);
+        if (a->secure) {
+            char t[48];
+            snprintf(t, sizeof(t), "Passwort für %.30s", a->ssid);
+            text_open(t, "", 63, KB_FULL, TX_WIFI_PASS, SCR_WIFI);
+        } else {
+            char m[64];
+            link_wifi(s_wifi_sel, "");
+            snprintf(m, sizeof(m), "Verbinde mit %.30s", s_wifi_sel);
+            go(SCR_NET);
+            toast(m);
+        }
+        return;
+    }
+    if (id >= ID_SRV && id < ID_SRV + LINK_MAX_SRV) {
+        const link_server_t *v = &s_srv[id - ID_SRV];
+        snprintf(s_cs.host, sizeof(s_cs.host), "%s", v->ip);
+        s_cs.port = v->port;
+        s_cs.on = 1;
+        cs_apply();
+        go(SCR_NET);
+        toast("Server gewählt");
+        return;
+    }
+    switch (id) {
+    case ID_LOCK:
+        if (!s_locked) { s_locked = true; inval_status(); toast("Gesperrt · Schloss halten"); }
+        break;
+    case ID_BACK:
+        if (s_scr == SCR_TEXT) text_finish(false);
+        else if (s_scr == SCR_WIFI || s_scr == SCR_DISC) go(SCR_NET);
+        else go(SCR_SYS);
+        break;
+    case ID_ANY: go(SCR_SYS); break;
+    case ID_PAGE: s_page = (s_page + 1) % ((s_nch + 3) / 4); inval_content(); break;
+    case ID_HERO:
+        if (!s_cs.on || s_c5.com_state == COM_ST_OFF) { s_cs.on = 1; cs_apply(); inval_content(); }
+        else if (s_c5.com_state == COM_ST_NOWIFI) { link_scan(); go(SCR_WIFI); }
+        else if (s_c5.com_state == COM_ST_PIN) open_com_text(TX_COM_PIN);
+        else go(SCR_NET);
+        break;
+    case ID_DIM: s_set.dim = (s_set.dim + 1) % 5; s_set_dirty = true; inval_rect(&h->area); break;
+    case ID_FLIP:
+        s_set.flip = !s_set.flip;
+        s_set_dirty = true;
+        plat_flip(s_set.flip);
+        gfx_invalidate_all();
+        break;
+    case ID_INFO: s_scroll[SCR_INFO] = 0; go(SCR_INFO); break;
+    case ID_TESTPAT: go(SCR_TEST); break;
+    case ID_TOUCHTEST: s_tt_x = -1; s_tt_n = 0; go(SCR_TOUCH); break;
+    case ID_WIFI_OPEN: case ID_RESCAN: s_scroll[SCR_WIFI] = 0; link_scan(); go(SCR_WIFI); break;
+    case ID_COM_FIND: case ID_REDISC: s_scroll[SCR_DISC] = 0; link_discover(); go(SCR_DISC); break;
+    case ID_COM_TOGGLE: s_cs.on = !s_cs.on; cs_apply(); inval_rect(&h->area); break;
+    case ID_COM_HOST: open_com_text(TX_COM_HOST); break;
+    case ID_COM_PORT: open_com_text(TX_COM_PORT); break;
+    case ID_COM_PIN:  open_com_text(TX_COM_PIN); break;
+    case ID_SRV_AUTO:
+        snprintf(s_cs.host, sizeof(s_cs.host), "auto");
+        s_cs.on = 1;
+        cs_apply();
+        go(SCR_NET);
+        toast("Server wird automatisch gesucht");
+        break;
+    case ID_OTA_OK: ota_clear_error(); gfx_invalidate_all(); break;
+    default: break;
+    }
+}
+
+static void press(const hit_t *h, bool down)
+{
+    const int id = h->id;
+    if (id >= ID_CH_TALK && id < ID_CH_TALK + LINK_MAX_CH) {
+        if (down) ch_talk_press(id - ID_CH_TALK); else ch_talk_release(id - ID_CH_TALK);
+    } else if (id == ID_LOCAL_TALK) {
+        local_talk(down);
+    }
+    inval_rect(&h->area);
+}
+
+// ---------------------------------------------------------------- Beruehrung
+static bool in_view(int y) { return y >= s_view.y && y < s_view.y + s_view.h; }
+static bool has_list(void) { return s_scr != SCR_HOME && s_scr != SCR_TEXT && s_scr != SCR_TEST && s_scr != SCR_TOUCH; }
+
+static void wake(void)
+{
+    s_last_input = s_now;
+    if (s_dimmed) {
+        s_dimmed = false;
+        plat_backlight(s_set.brightness);
+    }
+}
+
+void ui_touch(const touch_ev_t *ev)
+{
+    s_now = plat_now_us();
+    const int x = ev->x, y = ev->y;
+    if (ev->type == TP_DOWN) {
+        const bool was_dim = s_dimmed;
+        wake();
+        memset(&s_tp, 0, sizeof(s_tp));
+        s_tp.down = true;
+        s_tp.x0 = s_tp.x = x; s_tp.y0 = s_tp.y = s_tp.last_y = y;
+        s_tp.t0 = s_tp.t_last = s_now;
+        s_tp.h.id = ID_NONE;
+        s_vel = 0;
+        if (was_dim) { s_tp.swallowed = true; return; }    // die erste Beruehrung weckt nur auf
+        if (s_focus >= 0) { s_focus = -1; inval_content(); }
+        if (ota_progress() >= 0) { s_tp.swallowed = true; return; }
+        const hit_t *h = hit_find(x, y);
+        if (s_locked) {                                    // gesperrt: nur das Schloss reagiert (halten)
+            if (h && h->id == ID_LOCK) { s_tp.h = *h; inval_status(); }
+            else { s_tp.swallowed = true; toast("Gesperrt · Schloss halten"); }
+            return;
+        }
+        if (s_scr == SCR_TOUCH && y > CY + BAR_H) {
+            s_tt_x = x; s_tt_y = y; s_tt_n++;
+            inval_content();
+            return;
+        }
+        if (s_scr == SCR_TEXT && y >= KB_Y - 4) {
+            s_tx.hot = kb_key_at(x, y);
+            s_tx.t_hot = s_tx.t_rep = s_now;
+            kb_inval_key(s_tx.hot);
+            return;
+        }
+        if (h) {
+            s_tp.h = *h;
+            if (h->kind == H_PRESS) press(h, true);
+            else if (h->kind == H_REPEAT) { click(h); s_tp.t_rep = s_now + 400000; }
+            inval_rect(h->kind == H_BTN || h->kind == H_REPEAT ? &h->r : &h->area);
+        }
+        s_tp.scroll0 = s_scroll[s_scr];
+        return;
+    }
+    if (!s_tp.down) return;
+    s_last_input = s_now;
+    if (s_tp.swallowed) { if (ev->type == TP_UP) s_tp.down = false; return; }
+
+    if (s_scr == SCR_TOUCH && s_tp.h.id == ID_NONE) {
+        if (y > CY + BAR_H) { s_tt_x = x; s_tt_y = y; inval_content(); }
+        if (ev->type == TP_UP) s_tp.down = false;
+        return;
+    }
+    if (s_scr == SCR_TEXT && s_tp.h.id == ID_NONE && s_tp.y0 >= KB_Y - 4) {       // Tastatur: Finger darf wandern
+        const int k = ev->type == TP_UP ? s_tx.hot : kb_key_at(x, y);
+        if (ev->type == TP_UP) {
+            const int hot = s_tx.hot;
+            s_tx.hot = -1;
+            s_tp.down = false;
+            kb_inval_key(hot);
+            if (hot >= 0 && !(s_keys[hot].code == K_BKSP && s_now - s_tx.t_hot > 450000)) kb_apply(hot);
+        } else if (k != s_tx.hot) {
+            kb_inval_key(s_tx.hot);
+            s_tx.hot = k;
+            s_tx.t_hot = s_tx.t_rep = s_now;
+            kb_inval_key(k);
+        }
+        return;
+    }
+
+    const int dx = x - s_tp.x0, dy = y - s_tp.y0;
+    const hit_t *h = &s_tp.h;
+    if (ev->type == TP_MOVE) {
+        s_tp.x = x; s_tp.y = y;
+        if (s_locked) return;
+        if (s_tp.scrolling) {
+            const int64_t dt = s_now - s_tp.t_last;
+            if (dt > 0) s_vel = 0.6f * s_vel + 0.4f * (float)(s_tp.last_y - y) * 1e6f / (float)dt;
+            s_tp.last_y = y;
+            s_tp.t_last = s_now;
+            const int ns = clampi(s_tp.scroll0 - dy, 0, s_scroll_max);
+            if (ns != s_scroll[s_scr]) { s_scroll[s_scr] = ns; gfx_invalidate(0, s_view.y, DISP_W, s_view.h); }
+            return;
+        }
+        if (h->id != ID_NONE && h->kind == H_SLIDER) {
+            if (!s_tp.engaged) {
+                if (abs(dx) > 10 && abs(dx) >= abs(dy)) s_tp.engaged = true;
+                else if (h->scroll && abs(dy) > 14 && s_scroll_max > 0) { s_tp.scrolling = true; inval_rect(&h->area); return; }
+            }
+            if (s_tp.engaged) slider_set(h, x);
+            return;
+        }
+        if (h->id != ID_NONE && h->kind == H_PRESS) return;                        // TALK bleibt gehalten
+        // Liste rollen: Finger ist deutlich senkrecht gewandert
+        if (has_list() && in_view(s_tp.y0) && s_scroll_max > 0 && abs(dy) > 14 && abs(dy) > abs(dx)) {
+            s_tp.scrolling = true;
+            s_tp.scroll0 = s_scroll[s_scr] + dy;
+            s_tp.last_y = y;
+            s_tp.t_last = s_now;
+            if (h->id != ID_NONE) inval_rect(&h->r);
+            return;
+        }
+        if (h->id != ID_NONE && !s_tp.cancelled && (abs(dx) > 24 || abs(dy) > 24) &&
+            !(x >= h->r.x - 12 && x < h->r.x + h->r.w + 12 && y >= h->r.y - 12 && y < h->r.y + h->r.h + 12)) {
+            s_tp.cancelled = true;                                                 // vom Knopf heruntergerutscht
+            inval_rect(&h->r);
+        }
+        return;
+    }
+
+    // losgelassen
+    s_tp.down = false;
+    if (s_locked) { inval_status(); return; }
+    if (s_tp.scrolling) return;                                                    // Nachlauf in ui_step
+    if (s_scr == SCR_HOME && s_nch > 4 && abs(dx) > 70 && abs(dx) > 2 * abs(dy) &&
+        (h->id == ID_NONE || h->kind == H_BTN) && com_online()) {                  // wischen: naechste Seite
+        s_page = clampi(s_page + (dx < 0 ? 1 : -1), 0, (s_nch + 3) / 4 - 1);
+        inval_content();
+        return;
+    }
+    if (h->id == ID_NONE) return;
+    if (h->kind == H_PRESS) press(h, false);
+    else if (h->kind == H_SLIDER) {
+        if (!s_tp.engaged && abs(dx) < 10 && abs(dy) < 10) slider_set(h, x);       // antippen: dorthin springen
+        inval_rect(&h->area);
+    } else if (h->kind == H_BTN) {
+        inval_rect(&h->r);
+        if (!s_tp.cancelled) click(h);
+    } else {
+        inval_rect(&h->r);
+    }
+    if (s_set_dirty) { s_set_dirty = false; plat_settings_save(&s_set); }
+}
+
+// ---------------------------------------------------------------- Drehgeber und Tasten der Traegerplatine
+void ui_key(key_type_t type, int value)
+{
+    s_now = plat_now_us();
+    const bool was_dim = s_dimmed;
+    wake();
+    if (was_dim && (type == KEY_PWR || type == KEY_ENC1_PRESS || type == KEY_ENC2_PRESS)) return;
+    if (ota_progress() != -1) return;
+    char m[48];
+    switch (type) {
+    case KEY_ENC1_TURN:                                    // Kopfhoerer-Lautstaerke
+        bp_change(BI_VOL, value);
+        snprintf(m, sizeof(m), "Kopfhörer %d %%", s_bp_val[BI_VOL]);
+        toast(m);
+        if (s_scr == SCR_AUDIO) inval_content();
+        break;
+    case KEY_ENC1_PRESS:
+        if (s_scr != SCR_HOME) go(SCR_HOME);
+        break;
+    case KEY_ENC2_TURN:                                    // Kanal waehlen
+        if (!com_online() || s_nch == 0) break;
+        if (s_scr != SCR_HOME) go(SCR_HOME);
+        s_focus = clampi((s_focus < 0 ? 0 : s_focus + value), 0, s_nch - 1);
+        if (s_nch > 4) s_page = s_focus / 4;
+        inval_content();
+        break;
+    case KEY_ENC2_PRESS:                                   // Hoeren an/aus
+        if (s_focus >= 0 && s_focus < s_nch && com_online()) {
+            link_channel(s_focus, s_ch[s_focus].joined ? "leave" : "join", 0);
+            inval_content();
+        }
+        break;
+    case KEY_ENC2_LONG:                                    // Talk umschalten
+        if (s_focus >= 0 && s_focus < s_nch && com_online()) {
+            if (!s_ch[s_focus].joined) link_channel(s_focus, "join", 0);
+            link_channel(s_focus, "talk", !s_ch[s_focus].talk);
+            inval_content();
+        }
+        break;
+    case KEY_PWR:                                          // Touch sperren / entsperren
+        s_locked = !s_locked;
+        inval_status();
+        toast(s_locked ? "Touch gesperrt" : "Touch entsperrt");
+        break;
+    default: break;
+    }
+}
+
+// ---------------------------------------------------------------- regelmaessig
+static uint32_t fnv(uint32_t h, const void *p, size_t n)
+{
+    const uint8_t *b = p;
+    while (n--) { h ^= *b++; h *= 16777619u; }
+    return h;
+}
+#define FH(h, v) h = fnv(h, &(v), sizeof(v))
+
+static void poll(void)
+{
+    static uint32_t sig_status, sig_content;
+    static float mic_last, out_last, peak_last;
+    link_get(&s_c5);
+    ota_check_new_version(s_c5.online);
+    link_channel_t ch[LINK_MAX_CH];
+    memset(ch, 0, sizeof(ch));
+    const int n = link_get_channels(ch, LINK_MAX_CH, NULL);
+    const bool hold = s_tp.down && s_tp.h.id >= ID_CH_LISTEN && s_tp.h.id < ID_CH_VOL + LINK_MAX_CH;
+    if (!hold) { memcpy(s_ch, ch, sizeof(s_ch)); s_nch = n; }   // waehrend ein Kanal bedient wird, gilt die eigene Anzeige
+    bp_sync();
+    cs_sync();
+    const c5_state_t *c = &s_c5;
+    if (c->clips != s_last_clips) {
+        if (s_last_clips) s_clip_until = s_now + 1500000;
+        s_last_clips = c->clips;
+    }
+    // Statusleiste
+    uint32_t h = 2166136261u;
+    const int bars = rssi_bars(c->online && c->wifi, c->rssi);
+    FH(h, c->online); FH(h, c->wifi); FH(h, bars); FH(h, c->com_state); FH(h, s_bat_pct); FH(h, s_locked);
+    h = fnv(h, c->ssid, strlen(c->ssid));
+    if (h != sig_status) { sig_status = h; inval_status(); }
+    // Inhalt: alles, was sich selten aendert
+    h = 2166136261u;
+    const int rssi_q = c->rssi / 3, clip = s_now < s_clip_until;
+    FH(h, c->online); FH(h, c->have_settings); FH(h, c->talk); FH(h, c->codec_ok); FH(h, c->wifi); FH(h, rssi_q);
+    FH(h, c->channel); FH(h, c->band_5g); FH(h, c->com_state); FH(h, c->com_nch); FH(h, clip); FH(h, s_cs.on); FH(h, s_cs.port);
+    h = fnv(h, c->ip, strlen(c->ip)); h = fnv(h, c->ssid, strlen(c->ssid)); h = fnv(h, c->wifi_ssid, strlen(c->wifi_ssid));
+    h = fnv(h, c->com_ip, strlen(c->com_ip)); h = fnv(h, c->com_user, strlen(c->com_user));
+    h = fnv(h, c->com_msg, strlen(c->com_msg)); h = fnv(h, s_cs.host, strlen(s_cs.host)); h = fnv(h, s_cs.pin, strlen(s_cs.pin));
+    h = fnv(h, s_bp_val, sizeof(s_bp_val));
+    for (int i = 0; i < s_nch; i++) {
+        h = fnv(h, s_ch[i].name, strlen(s_ch[i].name));
+        FH(h, s_ch[i].joined); FH(h, s_ch[i].talk); FH(h, s_ch[i].volume); FH(h, s_ch[i].talkers);
+    }
+    if (s_scr == SCR_WIFI) { const bool b = link_scan_busy(); FH(h, b); }
+    if (s_scr == SCR_DISC) { const bool b = link_discover_busy(); FH(h, b); }
+    if (s_scr == SCR_INFO) { const int64_t t = s_now / 1000000; FH(h, t); FH(h, c->lines); }
+    if (h != sig_content) { sig_content = h; if (s_scr != SCR_TEXT && s_scr != SCR_TEST && s_scr != SCR_TOUCH) inval_content(); }
+    // Pegelanzeigen
+    const float mic = c->mic == 1 ? c->jack_db : c->board_db;
+    if (s_nmeter && (fabsf(mic - mic_last) > 0.7f || fabsf(c->out_db - out_last) > 0.7f || fabsf(c->peak_db - peak_last) > 0.7f)) {
+        mic_last = mic; out_last = c->out_db; peak_last = c->peak_db;
+        for (int i = 0; i < s_nmeter; i++) inval_rect(&s_meter[i]);
+        if (s_scr == SCR_AUDIO) gfx_invalidate(RX + RW - 200, s_meter[0].y - 44, 190, 36);   // Zahl ueber dem Balken
+    }
+}
+
+void ui_step(void)
+{
+    static int64_t t_link, t_bat = -10000000, t_anim, t_info, t_frame;
+    s_now = plat_now_us();
+    const int op = ota_progress();
+    if (op != s_ota_last) { s_ota_last = op; gfx_invalidate_all(); }
+    if (s_now - t_link >= 100000) { t_link = s_now; poll(); }
+    if (s_now - t_bat >= 2000000) {
+        t_bat = s_now;
+        s_bat_mv = battery_mv();
+        s_bat_pct = battery_percent();
+    }
+    if (s_now - t_info >= 1000000) { t_info = s_now; plat_info(&s_info); }
+    if (s_toast[0] && s_now > s_toast_until) {
+        s_toast[0] = 0;
+        gfx_invalidate(0, DISP_H - NAV_H - 80, DISP_W, 80);
+        gfx_invalidate(0, DISP_H - 90, DISP_W, 90);
+    }
+    // Schloss halten = entsperren
+    if (s_locked && s_tp.down && s_tp.h.id == ID_LOCK && s_now - s_tp.t0 > 700000) {
+        s_locked = false;
+        s_tp.swallowed = true;
+        inval_status();
+        toast("Entsperrt");
+    }
+    // Abdunkeln
+    const int dim_s = DIM_S[clampi(s_set.dim, 0, 4)];
+    if (dim_s && !s_dimmed && !s_tp.down && op == -1 && s_now - s_last_input > (int64_t)dim_s * 1000000) {
+        s_dimmed = true;
+        plat_backlight(s_set.brightness > 12 ? 4 : 2);
+    }
+    // gehaltene +/- Knoepfe und Loeschtaste wiederholen
+    if (s_tp.down && !s_tp.cancelled && !s_tp.scrolling && s_tp.h.kind == H_REPEAT && s_tp.h.id != ID_NONE && s_now >= s_tp.t_rep) {
+        s_tp.t_rep = s_now + 130000;
+        click(&s_tp.h);
+    }
+    if (s_scr == SCR_TEXT && s_tp.down && s_tx.hot >= 0 && s_keys[s_tx.hot].code == K_BKSP &&
+        s_now - s_tx.t_hot > 450000 && s_now - s_tx.t_rep > 110000) {
+        s_tx.t_rep = s_now;
+        kb_apply(s_tx.hot);
+    }
+    // Nachlauf beim Rollen
+    if (!s_tp.down && fabsf(s_vel) > 30.0f && s_now - t_frame >= 16000) {
+        const float dt = (float)(s_now - t_frame) / 1e6f;
+        const int ns = clampi(s_scroll[s_scr] + (int)(s_vel * (dt > 0.05f ? 0.05f : dt)), 0, s_scroll_max);
+        s_vel *= 0.90f;
+        if (ns == s_scroll[s_scr] && (ns == 0 || ns == s_scroll_max)) s_vel = 0;
+        if (ns != s_scroll[s_scr]) { s_scroll[s_scr] = ns; gfx_invalidate(0, s_view.y, DISP_W, s_view.h); }
+        t_frame = s_now;
+    } else if (s_tp.down || fabsf(s_vel) <= 30.0f) {
+        if (!s_tp.down) s_vel = 0;
+        t_frame = s_now;
+    }
+    if (s_scroll[s_scr] > s_scroll_max && !s_tp.down && has_list()) { s_scroll[s_scr] = s_scroll_max; inval_content(); }
+    // Wartekreise und Schreibmarke
+    if (s_nanim && s_now - t_anim >= 50000) {
+        t_anim = s_now;
+        for (int i = 0; i < s_nanim; i++) inval_rect(&s_anim[i]);
+    }
+    if (gfx_dirty()) {
+        s_collect = true;
+        gfx_render(draw);
+    }
+}
+
+void ui_init(void)
+{
+    s_now = plat_now_us();
+    s_last_input = s_now;
+    plat_settings_load(&s_set);
+    s_set.brightness = clampi(s_set.brightness, 5, 100);
+    s_set.dim = clampi(s_set.dim, 0, 4);
+    plat_flip(s_set.flip);
+    plat_info(&s_info);
+    s_view = (rect_t){ 0, CY, DISP_W, CH };
+    s_tx.hot = -1;
+    gfx_invalidate_all();
+    s_collect = true;
+    gfx_render(draw);
+    plat_backlight(s_set.brightness);
+}
+
+// ---------------------------------------------------------------- Konsole: status
+void ui_print_status(void)
+{
+    static const char *const scr_names[SCR_COUNT] = { "Kanäle", "Audio", "Netz", "System", "WLAN wählen", "Server suchen",
+                                                      "Texteingabe", "Info", "Testbild", "Touch-Test" };
+    c5_state_t c;
+    plat_info_t pi;
+    link_get(&c);
+    plat_info(&pi);
+    printf("\n=== NR Display 2.8B (ESP32-S3-Touch-LCD-2.8B) === Firmware %s, gebaut %s, Laufzeit %lld s\n", plat_version(),
+           plat_build(), (long long)(plat_now_us() / 1000000));
+    printf("Anzeige: Seite '%s', Helligkeit %d %%, %s%s%s, Akku %d mV (%d %%)\n", scr_names[s_scr], s_set.brightness,
+           s_set.flip ? "gedreht" : "normal", s_locked ? ", Touch gesperrt" : "", s_dimmed ? ", abgedunkelt" : "",
+           battery_mv(), battery_percent());
+    printf("Touch: %s, letzte Position %d/%d. Drehgeber-Platine (TCA9555): %s. Bildaufbau %d ms\n", pi.touch, s_tp.x, s_tp.y,
+           pi.expander ? "gefunden" : "nicht angeschlossen", pi.draw_ms);
+    printf("C5-Verbindung (UART): %s, %lu Zeilen empfangen\n", c.online ? "OK" : "KEINE (TXD->GP3, RXD<-GP2, GND?)",
+           (unsigned long)c.lines);
+    if (c.online) {
+        printf("C5: WLAN %s%s (%d dBm), Codec %s, Talk %s, Mic %.1f dBFS, Ausgang %.1f dBFS\n",
+               c.wifi ? "verbunden mit " : "nicht verbunden", c.wifi ? c.ssid : "", c.rssi, c.codec_ok ? "ok" : "FEHLT",
+               c.talk ? "AN" : "aus", (double)(c.mic == 1 ? c.jack_db : c.board_db), (double)c.out_db);
+        printf("Intercom: %s%s%s, Server %s, Benutzer '%s', %d Kanaele\n", com_state_text(c.com_state),
+               c.com_msg[0] ? " - " : "", c.com_msg, c.com_ip[0] ? c.com_ip : "-", c.com_user, c.com_nch);
+        link_channel_t ch[LINK_MAX_CH];
+        const int n = link_get_channels(ch, LINK_MAX_CH, NULL);
+        for (int i = 0; i < n; i++) {
+            printf("   %2d %-24s %s %s Lautst. %3d%s\n", i, ch[i].name, ch[i].joined ? "HOERT" : "aus  ",
+                   ch[i].talk ? "TALK" : "    ", ch[i].volume, ch[i].talkers ? "  (jemand spricht)" : "");
+        }
+    }
+    printf("RAM: intern frei %u KB, PSRAM frei %u KB\n\n", pi.ram_int_kb, pi.ram_ps_kb);
+}

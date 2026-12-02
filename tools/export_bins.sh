@@ -4,10 +4,14 @@
 #   <name>-app.bin allein                                           -> Update ueber WLAN
 #   <name>.bin (Komplett-Abbild ab 0x0)                            -> nur fuer das Flashen im Browser (setzt alles zurueck)
 # Aufruf nach "idf.py build" aus dem Repository-Wurzelordner:  sh tools/export_bins.sh
+# Nur einzelne Projekte:                                         sh tools/export_bins.sh display-28b
 set -e
+only=" $* "
 cd "$(dirname "$0")/../firmware"
-for spec in bodypack-c5:nr-bodypack-c5:nr_bodypack_c5 display-s3:nr-display-s3:nr_display_s3; do
+for spec in bodypack-c5:nr-bodypack-c5:nr_bodypack_c5 display-s3:nr-display-s3:nr_display_s3 \
+            display-28b:nr-display-28b:nr_display_28b; do
     dir=${spec%%:*}; rest=${spec#*:}; name=${rest%%:*}; app=${rest#*:}
+    [ $# -eq 0 ] || case "$only" in *" $dir "*) ;; *) continue ;; esac
     [ -f "$dir/build/$app.bin" ] || { echo "uebersprungen: $dir (nicht gebaut)"; continue; }
     # zuerst merge-bin (baut ggf. neu), danach die Einzeldateien aus demselben Stand kopieren
     (cd "$dir" && idf.py merge-bin -o "$name.bin" >/dev/null 2>&1 && cp "build/$name.bin" ../bin/)

@@ -2,7 +2,9 @@
 """Erzeugt geglaettete 4-Bit-Schriften (C-Arrays) fuer die Display-Firmware.
 
 Aufruf: python tools/gen_font.py firmware/display-s3/main/fonts.c
-Benoetigt Pillow und die Schrift DejaVu Sans (Bitstream-Vera-Lizenz, frei nutzbar).
+        python tools/gen_font.py --28b firmware/display-28b/main/fonts.c
+Benoetigt Pillow und die Schrift DejaVu Sans (Bitstream-Vera-Lizenz, frei nutzbar),
+fuer --28b die Schrift Inter (SIL Open Font License; Debian/Ubuntu: Paket fonts-inter).
 """
 import sys
 from PIL import Image, ImageDraw, ImageFont
@@ -15,6 +17,17 @@ FONTS = [  # (C-Name, Datei, Pixelgroesse)
     ("font_xl", "DejaVuSans-Bold.ttf", 44),
 ]
 CHARS = [chr(c) for c in range(32, 127)] + list("ÄÖÜäöüß°µ±·…")
+
+# Display 2,8" (480 x 640, rund 286 dpi): groessere Schriften, Inter
+FONT_DIR_28B = "/usr/share/fonts/opentype/inter/"
+FONTS_28B = [
+    ("font_xs", "Inter-Medium.otf", 18),
+    ("font_s",  "Inter-Medium.otf", 22),
+    ("font_m",  "Inter-SemiBold.otf", 26),
+    ("font_l",  "Inter-SemiBold.otf", 34),
+    ("font_xl", "InterDisplay-Bold.otf", 52),
+]
+CHARS_28B = CHARS + list("–€")
 
 
 def render(name, path, size):
@@ -54,9 +67,16 @@ def render(name, path, size):
 
 
 def main():
-    dst = sys.argv[1] if len(sys.argv) > 1 else "fonts.c"
+    global FONT_DIR, FONTS, CHARS
+    args = sys.argv[1:]
+    note = "DejaVu Sans (Bitstream Vera License)"
+    if args and args[0] == "--28b":
+        args = args[1:]
+        FONT_DIR, FONTS, CHARS = FONT_DIR_28B, FONTS_28B, CHARS_28B
+        note = "Inter (SIL Open Font License 1.1, rsms.me/inter)"
+    dst = args[0] if args else "fonts.c"
     parts = ["// Automatisch erzeugt mit tools/gen_font.py - nicht von Hand aendern.",
-             "// Schrift: DejaVu Sans (Bitstream Vera License), 4 Bit Graustufen.",
+             f"// Schrift: {note}, 4 Bit Graustufen.",
              '#include "fonts.h"', ""]
     for name, path, size in FONTS:
         code, n = render(name, path, size)

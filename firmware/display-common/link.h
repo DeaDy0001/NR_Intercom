@@ -4,8 +4,9 @@
 #include "esp_err.h"
 
 // UART-Verbindung zum ESP32-C5 (Funk + Audio), Protokoll siehe firmware/bodypack-c5/main/link.h
-//   S3 GPIO4  = TX  ->  C5 GP3 (RX)
-//   S3 GPIO10 = RX  <-  C5 GP2 (TX)
+// Gemeinsam fuer beide Displays (Pins je Projekt in Kconfig: CONFIG_NRD_LINK_TX / _RX):
+//   AMOLED 1,91" (display-s3):   GPIO4  = TX -> C5 GP3,   GPIO10 = RX <- C5 GP2
+//   LCD 2,8" (display-28b):      TXD (GPIO43) -> C5 GP3,  RXD (GPIO44) <- C5 GP2
 //   GND gemeinsam
 
 typedef struct {

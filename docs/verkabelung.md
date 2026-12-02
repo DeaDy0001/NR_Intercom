@@ -3,6 +3,7 @@
 > **Hinweis (neuer Stand):** Diese Seite beschreibt den **ersten Aufbau** (WM8960 direkt am ESP32-S3).
 > Inzwischen übernimmt ein **ESP32-C5-Zero** Funk und Audio, der WM8960 hängt am C5, und der S3 macht nur noch Display und Drehgeber.
 > Aktuelle Verdrahtungspläne: [C5 + WM8960 + Tasten](img/verkabelung-c5-wm8960.png) · [S3 + Drehgeber](img/verkabelung-s3-drehgeber.png).
+> **Großes Display (ESP32-S3-Touch-LCD-2.8B):** [Display 2,8″ + C5](img/verkabelung-lcd28-c5.png), alle Pins in [firmware/display-28b](../firmware/display-28b/README.md).
 > Die Hinweise zu PSRAM-Pins, Display-Reset (GPIO17) und MCLK gelten weiterhin.
 
 Stand: Prüfung des Schaltplans `img/bodypack-schaltplan-original.png`.

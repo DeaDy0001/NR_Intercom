@@ -1,0 +1,248 @@
+// PC-Vorschau der Touch-Oberflaeche: dieselbe ui.c / gfx.c / fonts.c wie auf dem Display,
+// Bodypack (C5) und Touch werden hier nachgestellt. Schreibt Bilder (PPM) in den angegebenen Ordner.
+//
+//   sh sim/build.sh          -> baut und erzeugt sim/out/*.png
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "gfx.h"
+#include "ui.h"
+#include "plat.h"
+#include "link.h"
+#include "ota.h"
+#include "battery.h"
+
+static uint16_t fb[DISP_W * DISP_H];
+static int64_t now_us = 5000000;
+static c5_state_t st;
+static link_channel_t chs[LINK_MAX_CH];
+static int nch;
+static uint32_t gen;
+static link_ap_t aps[LINK_MAX_AP];
+static int naps;
+static bool scanning, discovering;
+static link_server_t srvs[LINK_MAX_SRV];
+static int nsrv;
+static int ota_pct = -1, bat_mv = 3920;
+static const char *outdir = ".";
+
+// ---- Display
+void display_blit(const uint16_t *src, int stride, int x, int y, int w, int h)
+{
+    for (int r = 0; r < h; r++) memcpy(fb + (y + r) * DISP_W + x, src + r * stride, (size_t)w * 2);
+}
+
+static void shot(const char *name)
+{
+    char p[256];
+    snprintf(p, sizeof(p), "%s/%s.ppm", outdir, name);
+    FILE *f = fopen(p, "wb");
+    if (!f) { perror(p); exit(1); }
+    fprintf(f, "P6\n%d %d\n255\n", DISP_W, DISP_H);
+    for (int i = 0; i < DISP_W * DISP_H; i++) {
+        const uint16_t c = fb[i];
+        const uint8_t px[3] = { (uint8_t)(((c >> 11) & 31) * 255 / 31), (uint8_t)(((c >> 5) & 63) * 255 / 63), (uint8_t)((c & 31) * 255 / 31) };
+        fwrite(px, 1, 3, f);
+    }
+    fclose(f);
+}
+
+// ---- Plattform
+int64_t plat_now_us(void) { return now_us; }
+void plat_settings_load(ui_settings_t *s) { (void)s; }
+void plat_settings_save(const ui_settings_t *s) { (void)s; }
+void plat_backlight(int percent) { (void)percent; }
+void plat_flip(bool flip) { (void)flip; }
+const char *plat_version(void) { return "28b-vorschau"; }
+const char *plat_build(void) { return "PC-Vorschau"; }
+void plat_info(plat_info_t *o)
+{
+    memset(o, 0, sizeof(*o));
+    o->ram_int_kb = 212; o->ram_ps_kb = 6480; o->draw_ms = 24;
+    snprintf(o->touch, sizeof(o->touch), "GT911 480x640");
+}
+bool battery_init(void) { return true; }
+int battery_mv(void) { return bat_mv; }
+int battery_percent(void) { return bat_mv < 2500 ? -1 : 74; }
+int ota_progress(void) { return ota_pct; }
+const char *ota_message(void) { return "WLAN nicht erreichbar (S3 kann nur 2,4 GHz)"; }
+void ota_clear_error(void) { ota_pct = -1; }
+void ota_check_new_version(bool c5_online) { (void)c5_online; }
+void ota_start(const char *u, const char *s, const char *p) { (void)u; (void)s; (void)p; }
+
+// ---- Bodypack (C5) nachgestellt
+esp_err_t link_init(void) { return ESP_OK; }
+void link_get(c5_state_t *o) { *o = st; }
+void link_set(const char *name, int v)
+{
+    printf("  -> SET %s %d\n", name, v);
+    if (!strcmp(name, "vol")) st.vol = v; else if (!strcmp(name, "pga")) st.pga = v; else if (!strcmp(name, "boost")) st.boost = v;
+    else if (!strcmp(name, "latch")) st.latch = v; else if (!strcmp(name, "side")) st.side = v; else if (!strcmp(name, "gate")) st.gate = v;
+    else if (!strcmp(name, "mic")) st.mic = v; else if (!strcmp(name, "rxgain")) st.rxgain = v; else if (!strcmp(name, "band")) st.band = v;
+}
+void link_talk(bool on) { printf("  -> TALK %d\n", on); st.talk = on; }
+int link_get_channels(link_channel_t *o, int max, uint32_t *g)
+{
+    const int n = nch < max ? nch : max;
+    memcpy(o, chs, (size_t)n * sizeof(*o));
+    if (g) *g = gen;
+    return n;
+}
+void link_channel(int i, const char *cmd, int v)
+{
+    printf("  -> CH %d %s %d\n", i, cmd, v);
+    if (i < 0 || i >= nch) return;
+    if (!strcmp(cmd, "join")) chs[i].joined = true;
+    else if (!strcmp(cmd, "leave")) { chs[i].joined = false; chs[i].talk = false; }
+    else if (!strcmp(cmd, "talk")) chs[i].talk = v;
+    else if (!strcmp(cmd, "vol")) chs[i].volume = v;
+    gen++;
+}
+void link_scan(void) { printf("  -> SCAN\n"); scanning = true; }
+bool link_scan_busy(void) { return scanning; }
+int link_get_scan(link_ap_t *o, int max) { const int n = naps < max ? naps : max; memcpy(o, aps, (size_t)n * sizeof(*o)); return scanning ? 0 : n; }
+void link_wifi(const char *s, const char *p) { printf("  -> WIFI '%s' '%s'\n", s, p); }
+void link_com(bool on, int port, const char *host, const char *pin)
+{
+    printf("  -> COM %d %d '%s' '%s'\n", on, port, host, pin);
+    st.com_on = on; st.com_port = port;
+    snprintf(st.com_host, sizeof(st.com_host), "%s", host);
+    snprintf(st.com_pin, sizeof(st.com_pin), "%s", pin);
+}
+void link_discover(void) { printf("  -> DISC\n"); discovering = true; }
+bool link_discover_busy(void) { return discovering; }
+int link_get_servers(link_server_t *o, int max) { const int n = nsrv < max ? nsrv : max; memcpy(o, srvs, (size_t)n * sizeof(*o)); return discovering ? 0 : n; }
+
+// ---- Bedienung nachstellen
+static void run(int ms)
+{
+    for (int t = 0; t < ms; t += 10) { now_us += 10000; ui_step(); }
+}
+
+static void tp(touch_type_t t, int x, int y)
+{
+    const touch_ev_t e = { t, x, y };
+    ui_touch(&e);
+}
+
+static void tap(int x, int y)
+{
+    tp(TP_DOWN, x, y); run(60); tp(TP_UP, x, y); run(160);
+}
+
+static void drag(int x0, int y0, int x1, int y1)
+{
+    tp(TP_DOWN, x0, y0); run(20);
+    for (int i = 1; i <= 12; i++) { tp(TP_MOVE, x0 + (x1 - x0) * i / 12, y0 + (y1 - y0) * i / 12); run(20); }
+    run(200);
+    tp(TP_UP, x1, y1); run(900);
+}
+
+static void add_ch(const char *name, bool joined, bool talk, int vol, int talkers)
+{
+    link_channel_t *c = &chs[nch++];
+    snprintf(c->name, sizeof(c->name), "%s", name);
+    c->joined = joined; c->talk = talk; c->volume = vol; c->talkers = talkers;
+    gen++;
+}
+
+static void add_ap(const char *ssid, int rssi, int chn, bool sec)
+{
+    link_ap_t *a = &aps[naps++];
+    snprintf(a->ssid, sizeof(a->ssid), "%s", ssid);
+    a->rssi = rssi; a->channel = chn; a->secure = sec;
+}
+
+static void type(const char *s)                 // nur Kleinbuchstaben der ersten Ebene
+{
+    static const char *rows[3] = { "qwertzuiop", "asdfghjkl", "yxcvbnm" };
+    for (; *s; s++) {
+        for (int r = 0; r < 3; r++) {
+            const char *p = strchr(rows[r], *s);
+            if (!p) continue;
+            const int n = (int)strlen(rows[r]), x0 = r == 2 ? 72 : (DISP_W - n * 48) / 2;
+            tap(x0 + (int)(p - rows[r]) * 48 + 24, DISP_H - 4 * 68 - 4 + r * 68 + 34);
+        }
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1) outdir = argv[1];
+    memset(&st, 0, sizeof(st));
+    st.online = st.have_settings = true;
+    st.mode = 3; st.mic = 1; st.pga = 12; st.boost = 2; st.vol = 65; st.side = 20; st.gate = -46; st.kbps = 48; st.frame = 10; st.jb = 40;
+    st.rxgain = 6; st.codec_ok = true; st.wifi = true; st.rssi = -57; st.channel = 44; st.band_5g = true;
+    st.jack_db = -23; st.board_db = -60; st.peak_db = -11; st.out_db = -19; st.gate_gain_db = 0; st.lines = 18234;
+    snprintf(st.ip, sizeof(st.ip), "192.168.10.57");
+    snprintf(st.ssid, sizeof(st.ssid), "NETROCK-Stage");
+    snprintf(st.wifi_ssid, sizeof(st.wifi_ssid), "NETROCK-Stage");
+    st.com_on = 1; st.com_port = 3002; st.com_state = COM_ST_ONLINE; st.com_nch = 4;
+    snprintf(st.com_host, sizeof(st.com_host), "auto");
+    snprintf(st.com_pin, sizeof(st.com_pin), "4711");
+    snprintf(st.com_ip, sizeof(st.com_ip), "192.168.10.20");
+    snprintf(st.com_user, sizeof(st.com_user), "Michael");
+    add_ch("Regie", true, false, 80, 0);
+    add_ch("Bühne", true, true, 70, 0);
+    add_ch("Licht", true, false, 55, 1);
+    add_ch("Ton", false, false, 60, 0);
+    add_ap("NETROCK-Stage", -57, 44, true);
+    add_ap("NETROCK-Stage", -63, 6, true);
+    add_ap("Venue-Guest", -71, 11, false);
+    add_ap("Produktion 5G mit langem Namen", -78, 100, true);
+    add_ap("FOH", -84, 1, true);
+    snprintf(srvs[0].ip, 16, "192.168.10.20"); srvs[0].port = 3002; snprintf(srvs[0].name, 24, "NR_Com Regie"); snprintf(srvs[0].project, 32, "Sommerfest");
+    snprintf(srvs[1].ip, 16, "192.168.10.31"); srvs[1].port = 3002; snprintf(srvs[1].name, 24, "NR_Com Backup"); snprintf(srvs[1].project, 32, "Probe");
+    nsrv = 2;
+
+    ui_init();
+    run(300);
+    shot("01-kanaele");
+
+    tp(TP_DOWN, 120, 480); run(120);              // TALK auf "Licht" halten
+    shot("02-talk-gehalten");
+    tp(TP_UP, 120, 480); run(200);
+
+    nch = 2; gen++; st.com_nch = 2; run(300);
+    shot("03-zwei-kanaele");
+    nch = 4;
+    add_ch("Kamera", true, false, 60, 0); add_ch("Video", false, false, 60, 0); add_ch("Inspizienz", true, false, 90, 2);
+    run(300);
+    drag(400, 105, 100, 112);
+    shot("04-seite-2");
+    nch = 4; gen++; run(300);
+
+    tap(180, 600); shot("05-audio");
+    drag(240, 480, 240, 140); shot("06-audio-unten");
+    tap(300, 600); shot("07-netz");
+    drag(240, 480, 240, 100); shot("08-netz-unten");
+    drag(240, 200, 240, 500);
+    tap(240, 314);                                  // WLAN waehlen
+    shot("09-wlan-suche");
+    scanning = false; run(300); shot("10-wlan-liste");
+    tap(240, 180);                                  // erstes Netz -> Passwort
+    type("geheim"); tp(TP_DOWN, 300, DISP_H - 4 * 68 - 4 + 34); run(80);
+    shot("11-tastatur");
+    tp(TP_UP, 300, DISP_H - 4 * 68 - 4 + 34); run(100);
+    tap(48, DISP_H - 40); shot("12-tastatur-zeichen");
+    tap(40, 84); run(100); tap(40, 84); run(100);   // zurueck, zurueck
+    tap(420, 600); shot("13-system");
+    drag(240, 480, 240, 80); shot("14-system-unten");
+    tap(240, 373); shot("15-info");
+    tap(40, 84);
+    tap(60, 600);
+
+    st.com_state = COM_ST_SEARCH; run(300); shot("16-suche-server");
+    st.wifi = false; st.com_state = COM_ST_NOWIFI; run(300); shot("17-kein-wlan");
+    st.online = false; bat_mv = 0; run(2600); shot("18-bodypack-fehlt");
+    st.online = true; st.wifi = true; st.com_state = COM_ST_ONLINE; bat_mv = 3920; run(2600);
+
+    tap(336, 26); run(200); shot("19-gesperrt");
+    tp(TP_DOWN, 336, 26); run(900); tp(TP_UP, 336, 26); run(2600);
+    tap(300, 600); drag(240, 480, 240, 100); tap(240, 470);     // Port -> Zifferntasten
+    shot("20-ziffern");
+    tap(40, 84); tap(60, 600);
+    ota_pct = 42; run(200); shot("21-update");
+    ota_pct = -1; run(200);
+    return 0;
+}

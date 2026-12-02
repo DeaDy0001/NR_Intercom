@@ -1,0 +1,58 @@
+// Verbindung der Oberflaeche (ui.c) zum ESP32-S3
+#include <stdio.h>
+#include <string.h>
+#include "plat.h"
+#include "board.h"
+#include "keys.h"
+#include "nvs.h"
+#include "esp_timer.h"
+#include "esp_app_desc.h"
+#include "esp_heap_caps.h"
+
+volatile int g_draw_ms;          // laengster Durchlauf der Oberflaeche in der letzten Sekunde (main.c)
+
+int64_t plat_now_us(void) { return esp_timer_get_time(); }
+
+void plat_settings_load(ui_settings_t *s)
+{
+    nvs_handle_t h;
+    if (nvs_open("nrd28", NVS_READONLY, &h) != ESP_OK) return;
+    uint8_t v;
+    if (nvs_get_u8(h, "bright", &v) == ESP_OK) s->brightness = v;
+    if (nvs_get_u8(h, "flip", &v) == ESP_OK) s->flip = v;
+    if (nvs_get_u8(h, "dim", &v) == ESP_OK) s->dim = v;
+    nvs_close(h);
+}
+
+void plat_settings_save(const ui_settings_t *s)
+{
+    nvs_handle_t h;
+    if (nvs_open("nrd28", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_u8(h, "bright", (uint8_t)s->brightness);
+    nvs_set_u8(h, "flip", s->flip);
+    nvs_set_u8(h, "dim", (uint8_t)s->dim);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+void plat_backlight(int percent) { board_backlight(percent); }
+void plat_flip(bool flip) { board_set_flip(flip); }
+const char *plat_version(void) { return esp_app_get_description()->version; }
+
+const char *plat_build(void)
+{
+    static char b[40];
+    const esp_app_desc_t *d = esp_app_get_description();
+    snprintf(b, sizeof(b), "%s %s", d->date, d->time);
+    return b;
+}
+
+void plat_info(plat_info_t *o)
+{
+    memset(o, 0, sizeof(*o));
+    o->ram_int_kb = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
+    o->ram_ps_kb = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+    snprintf(o->touch, sizeof(o->touch), "%s", board_touch_name());
+    o->expander = keys_present();
+    o->draw_ms = g_draw_ms;
+}

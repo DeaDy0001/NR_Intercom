@@ -1,0 +1,26 @@
+# NR_Intercom Bodypack - Display Waveshare ESP32-S3-Touch-LCD-2.8B (ESP32-S3R8, 16 MB Flash, 8 MB PSRAM)
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+# Zwei Programmbereiche (Update ueber WLAN) + Ruecksprung, wenn die neue Version nicht startet
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Update vom PC im LAN per HTTP (ohne TLS)
+CONFIG_ESP_HTTPS_OTA_ALLOW_HTTP=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# 8 MB Octal-PSRAM: dort liegt der Bildspeicher des RGB-Displays
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+# Programm aus dem PSRAM ausfuehren: dann bleibt das Bild auch stabil, waehrend in den Flash geschrieben wird
+# (Einstellungen speichern, Update). Empfehlung von Espressif fuer RGB-Displays am ESP32-S3.
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+# Falls das Bild doch einmal verrutscht, faengt es sich beim naechsten Bild von selbst
+CONFIG_LCD_RGB_RESTART_IN_VSYNC=y
+
+# Konsole ueber USB (die UART-Pins TXD/RXD gehen zum ESP32-C5)
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_FREERTOS_HZ=1000

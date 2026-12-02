@@ -1,0 +1,58 @@
+menu "NR Display 2.8B"
+
+    menu "Verbindung zum ESP32-C5"
+        config NRD_LINK_TX
+            int "UART TX (Stiftleiste TXD -> C5 GP3)"
+            default 43
+        config NRD_LINK_RX
+            int "UART RX (Stiftleiste RXD <- C5 GP2)"
+            default 44
+    endmenu
+
+    menu "Display"
+        config NRD_LCD_PCLK_MHZ
+            int "Pixeltakt in MHz (20 = 55 Bilder/s, Waveshare-Beispiel: 30)"
+            range 10 30
+            default 20
+        config NRD_BL_FREQ_HZ
+            int "PWM-Frequenz des Hintergrundlichts"
+            range 200 40000
+            default 4000
+        config NRD_BL_INVERT
+            bool "Hintergrundlicht invertiert (0 % = hell)"
+            default n
+    endmenu
+
+    menu "Touch (falls Achsen vertauscht oder gespiegelt sind)"
+        config NRD_TOUCH_SWAP_XY
+            bool "X und Y tauschen"
+            default n
+        config NRD_TOUCH_MIRROR_X
+            bool "X spiegeln"
+            default n
+        config NRD_TOUCH_MIRROR_Y
+            bool "Y spiegeln"
+            default n
+    endmenu
+
+    menu "Traegerplatine: Drehgeber ueber TCA9555 (U16)"
+        config NRD_EXP_ADDR
+            hex "I2C-Adresse"
+            default 0x27
+        config NRD_EXP_INT_GPIO
+            int "INT-Leitung"
+            default 4
+        config NRD_ENC_STEPS_PER_DETENT
+            int "Zaehlschritte pro Rastung"
+            range 1 4
+            default 4
+        config NRD_ENC_INVERT
+            bool "Drehrichtung umkehren"
+            default n
+    endmenu
+
+    config NRD_BAT_ADC_GPIO
+        int "Akkuspannung des Display-Boards (Teiler 1:3, nur ohne Traegerplatine)"
+        default 4
+
+endmenu

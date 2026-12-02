@@ -45,42 +45,50 @@ BOARDS = {
     # force: Register + Maske der Flash-Modus-Anforderung ('download'), die einen Reset ueberlebt
     "c5": {"chip": "esp32c5", "name": "nr-bodypack-c5", "boot": "0x2000", "title": "Bodypack ESP32-C5 (Funk/Audio)",
            "force": ("0x600B1034", "0x60000000")},     # LP_AON_SYS_CFG_REG, LP_AON_FORCE_DOWNLOAD_BOOT
-    "s3": {"chip": "esp32s3", "name": "nr-display-s3", "boot": "0x0", "title": "Display ESP32-S3",
+    "s3": {"chip": "esp32s3", "name": "nr-display-s3", "boot": "0x0", "title": "Display AMOLED 1,91\" (ESP32-S3)",
            "force": ("0x6000812C", "0x1")},            # RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT
+    # Das grosse Display (Waveshare ESP32-S3-Touch-LCD-2.8B). Im Bodypack sitzt es an derselben Stelle wie das
+    # AMOLED: ueber WLAN laeuft sein Update deshalb unter "s3", die Version beginnt mit "28b-".
+    "lcd": {"chip": "esp32s3", "name": "nr-display-28b", "boot": "0x0", "title": "Display 2,8\" Touch (ESP32-S3-Touch-LCD-2.8B)",
+            "force": ("0x6000812C", "0x1"), "ota": "s3", "ver_prefix": "28b-"},
 }
+DISPLAYS = ("s3", "lcd")
 CTRL_Q, CTRL_C, CTRL_R = "\x11", "\x03", "\x12"
 
 HELP = """
-  Befehle (c5 = Bodypack/Funk-Audio, s3 = Display):
+  Befehle (c5 = Bodypack/Funk-Audio, lcd = Display 2,8" Touch, s3 = altes AMOLED-Display 1,91"):
 
     c5 update        Firmware holen (git pull) und den C5 flashen
     s3 update        dasselbe fuer den S3
-    update           git pull, dann C5 und S3 flashen
-    c5 flash         nur flashen (ohne git pull), ebenso: s3 flash
+    lcd update       dasselbe fuer das 2,8"-Display (ESP32-S3-Touch-LCD-2.8B)
+    update           git pull, dann C5 und das Display flashen (welches: siehe 'display')
+    c5 flash         nur flashen (ohne git pull), ebenso: s3 flash, lcd flash
+    display          zeigt/waehlt das Display fuer 'update', 'wlan' und 'status':  display lcd  |  display s3
+                     (wird von 'lcd flash' bzw. 's3 flash' automatisch gesetzt)
     pull             nur die neueste Firmware holen (git pull)
 
     c5 monitor       Konsole des C5 (Log mitlesen, Befehle tippen). Zurueck mit Strg+Q
-    s3 monitor       Log des S3. Zurueck mit Strg+Q
-    c5 reset         C5 neu starten, ebenso: s3 reset
+    s3 monitor       Log des S3. Zurueck mit Strg+Q  (ebenso: lcd monitor)
+    c5 reset         C5 neu starten, ebenso: s3 reset, lcd reset
     c5 rescue        Board bleibt nach dem Flashen dunkel (haengt im Flash-Modus)? Das holt es raus.
                      Alternativ: USB-Kabel 3 s abziehen und wieder anstecken.
 
     status           ALLES auf einen Blick: Firmware-Stand am PC, Ports, Zustand von C5 und S3
-    c5 status        nur der C5 (WLAN, Audio, RTP, CPU, RAM, Intercom), ebenso: s3 status
+    c5 status        nur der C5 (WLAN, Audio, RTP, CPU, RAM, Intercom), ebenso: s3 status, lcd status
     c5 <befehl>      einen Befehl am C5 ausfuehren und die Antwort zeigen, z. B.
                      c5 com    c5 help    c5 rxgain 18    c5 com find    (am S3: s3 help, s3 status)
 
     Ueber WLAN (ohne USB-Kabel, Bodypack muss im WLAN sein):
     devices          Bodypacks im Netzwerk suchen (Name, IP, Firmware C5/S3)
     c5 wlan          Firmware holen (git pull) und den C5 ueber WLAN aktualisieren
-    s3 wlan          dasselbe fuer den S3 (der S3 braucht ein 2,4-GHz-WLAN)
-    wlan             git pull, dann S3 und C5 ueber WLAN
+    s3 wlan          dasselbe fuer den S3 (der S3 braucht ein 2,4-GHz-WLAN), ebenso: lcd wlan
+    wlan             git pull, dann Display und C5 ueber WLAN
     code <code>      Update-Code festlegen (Standard nrintercom, am C5: otacode <code>)
     Einmalig vorher per USB: 'update' (neue Speicheraufteilung mit zwei Programmbereichen).
     Windows-Firewall: Python beim ersten Mal fuer "Private Netzwerke" erlauben.
 
     ports            angeschlossene COM-Ports anzeigen
-    c5 port COM6     COM-Port fuer den C5 festlegen, ebenso: s3 port COM5
+    c5 port COM6     COM-Port fuer den C5 festlegen, ebenso: s3 port COM5, lcd port COM7
     help             diese Hilfe
     exit             beenden
 
@@ -119,6 +127,17 @@ def save_port(board, port):
         pass
 
 
+def display_kind():
+    """Welches Display 'update', 'wlan' und 'status' meinen: 's3' (AMOLED) oder 'lcd' (2,8 Zoll)."""
+    d = load_ports().get("_display", "s3")
+    return d if d in DISPLAYS else "s3"
+
+
+def set_display(kind):
+    if load_ports().get("_display") != kind:
+        save_port("_display", kind)
+
+
 def norm_port(p):
     p = p.strip()
     return "COM" + p if IS_WIN and p.isdigit() else p
@@ -130,7 +149,7 @@ def show_ports():
     if not ports:
         warn("  keine seriellen Geraete gefunden (USB-Kabel? Board eingesteckt?)")
     for p in ports:
-        who = [b.upper() for b, d in saved.items() if d == p.device]
+        who = [b.upper() for b, d in saved.items() if d == p.device and not b.startswith("_")]
         mark = f"   <- {', '.join(who)}" if who else ""
         print(f"  {p.device:8s} {p.description}{mark}")
 
@@ -269,6 +288,8 @@ def flash(board):
             run(115200, no_reset, None, ["write-mem" if major >= 5 else "write_mem", b["force"][0], "0", b["force"][1]])
     if ok:
         info(f"  {board.upper()} fertig geflasht, startet neu. Einstellungen bleiben erhalten.")
+        if board in DISPLAYS:
+            set_display(board)
         return True
     warn("  FLASHEN FEHLGESCHLAGEN. Monitor der Arduino IDE / ein zweites Fenster offen?")
     warn("  Notfalls von Hand: BOOT halten, kurz RESET druecken, BOOT loslassen, dann nochmal 'flash'.")
@@ -542,17 +563,24 @@ def ota_one(dev, board):
         warn(f"  Datei fehlt: {path}  -> zuerst 'pull'")
         return False
     ip = dev["ip"]
+    okey = b.get("ota", board)                 # Name des Boards im Bodypack (beide Displays heissen dort "s3")
+    if board in DISPLAYS and dev.get("s3"):    # nie die Firmware des anderen Displays einspielen
+        is_28b = str(dev.get("s3")).startswith("28b-")
+        if is_28b != (board == "lcd"):
+            warn(f"  {dev.get('name')}: darin steckt das {'2,8-Zoll-Display' if is_28b else 'AMOLED-Display'} "
+                 f"(Firmware {dev.get('s3')}) -> bitte '{'lcd' if is_28b else 's3'} wlan' benutzen.")
+            return False
     try:
         start_http()
     except OSError as e:
         warn(f"  Datei-Server auf Port {HTTP_PORT} startet nicht: {e}")
         return False
     url = f"http://{pc_ip_towards(ip)}:{HTTP_PORT}/{fn}"
-    info(f"  {dev.get('name')} ({ip}): {board.upper()} {dev.get(board) or '?'} -> {bin_version(path)}")
+    info(f"  {dev.get('name')} ({ip}): {board.upper()} {dev.get(okey) or '?'} -> {bin_version(path)}")
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.settimeout(1.0)
-    s.sendto(f"NRBP_OTA {get_code()} {board} {url}".encode(), (ip, OTA_PORT))
-    end = time.time() + (180 if board == "s3" else 120)
+    s.sendto(f"NRBP_OTA {get_code()} {okey} {url}".encode(), (ip, OTA_PORT))
+    end = time.time() + (180 if okey == "s3" else 120)
     last = -1
     ok = False
     while time.time() < end:
@@ -590,8 +618,8 @@ def ota_one(dev, board):
     for _ in range(40):
         time.sleep(1.5)
         for d in discover(1.0):
-            if d.get("mac") == dev.get("mac") and (board == "c5" or d.get("s3")):
-                if board == "s3" and d.get("s3") == dev.get("s3") and time.time() - t_done < 15:
+            if d.get("mac") == dev.get("mac") and (okey == "c5" or d.get("s3")):
+                if okey == "s3" and d.get("s3") == dev.get("s3") and time.time() - t_done < 15:
                     continue          # S3 meldet die neue Version erst einige Sekunden nach seinem Neustart
                 info(f"  {d.get('name')}: C5 {d.get('c5')}, S3 {d.get('s3') or '?'}  - fertig.")
                 return True
@@ -623,7 +651,7 @@ def overview():
                   f"{os.path.getsize(p) // 1024} KB")
     info("  ===== Ports =====")
     show_ports()
-    for board in ("c5", "s3"):
+    for board in ("c5", display_kind()):
         info(f"  ===== {BOARDS[board]['title']} =====")
         run_command(board, "status", 3, ask=False)
 
@@ -651,8 +679,14 @@ def handle(line):
         show_devices()
     elif cmd == "wlan" or (cmd == "update" and len(parts) > 1 and parts[1].lower() == "wlan"):
         pull_then("ota-all")
-    elif cmd == "ota-all":              # intern: S3 zuerst (der C5 reicht dessen Fortschritt weiter), dann C5
-        ota(["s3", "c5"])
+    elif cmd == "ota-all":              # intern: Display zuerst (der C5 reicht dessen Fortschritt weiter), dann C5
+        ota([display_kind(), "c5"])
+    elif cmd == "display":
+        if len(parts) > 1 and parts[1].lower() in DISPLAYS:
+            set_display(parts[1].lower())
+        elif len(parts) > 1:
+            warn("  bitte 'display lcd' (2,8 Zoll Touch) oder 'display s3' (AMOLED 1,91 Zoll)")
+        info(f"  Display fuer 'update', 'wlan' und 'status': {display_kind()} = {BOARDS[display_kind()]['title']}")
     elif cmd == "code":
         if len(parts) < 2:
             print(f"  Update-Code: {get_code()}")
@@ -669,7 +703,7 @@ def handle(line):
         pull_then("flash-all")
     elif cmd == "flash-all":            # intern: nach dem Neustart von 'update'
         flash("c5")
-        flash("s3")
+        flash(display_kind())
     elif cmd in BOARDS:
         board = cmd
         sub = parts[1].lower() if len(parts) > 1 else "help"
