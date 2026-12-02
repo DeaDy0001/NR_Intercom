@@ -13,7 +13,8 @@ typedef struct {
 typedef struct {
     unsigned ram_int_kb, ram_ps_kb;
     char     touch[24];      // z. B. "GT911 480x640"
-    bool     expander;       // TCA9555 der Traegerplatine gefunden (Drehgeber)
+    bool     expander;       // TCA9555 gefunden (Traegerplatine oder Modul)
+    char     keys[28];       // Drehgeber: "TCA9555 an 0x27", "1 direkt (GP4/GP0)" oder "nicht angeschlossen"
     int      draw_ms;        // Dauer des letzten ganzen Bildaufbaus
 } plat_info_t;
 

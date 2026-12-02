@@ -14,5 +14,10 @@ typedef struct { key_type_t type; int value; } key_ev_t;
 extern QueueHandle_t g_key_q;
 
 bool keys_init(void);            // true = TCA9555 gefunden
+// Testaufbau ohne TCA9555: EIN Drehgeber direkt am Display, CLK an Pin 19 (GP4), DT an Pin 18 (GP0).
+// Sein Taster haengt am C5 (GP7), der ihn ueber die UART meldet. Der Drehgeber arbeitet wie der rechte.
+bool keys_probe_direct(int (*read_gp4_mv)(void));   // KY-040-Pull-up an GP4? (Akku-Teiler liefert hoechstens 4,3 V)
+bool keys_init_direct(void);
 bool keys_present(void);
+const char *keys_mode(void);     // fuer Info und Konsole
 void keys_raw(int *enc1, int *enc2, unsigned *port);

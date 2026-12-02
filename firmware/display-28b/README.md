@@ -29,9 +29,28 @@ Es sind nur **drei Drähte** zwischen Display und C5. Die Namen stehen auf der R
 - Vom alten AMOLED-Display umstecken: GPIO4 → **TXD**, GPIO10 → **RXD**, GND → **GND**. Am C5 bleibt alles, wie es ist.
 - Beide Boards bekommen Strom über ihr eigenes USB-Kabel. Keine 5-V- oder 3,3-V-Leitung dazwischen legen.
 - WM8960 und die vier Tasten bleiben am C5 (Plan: [verkabelung-c5-wm8960.png](../../docs/img/verkabelung-c5-wm8960.png)).
-- **Drehgeber:** Am 2,8-Zoll-Board ist kein GPIO mehr frei (das Display belegt 21 Pins). Die Drehgeber hängen deshalb,
-  genau wie U16 auf der Trägerplatine, an einem **TCA9555-Modul** am I2C-Bus des Displays
-  (Plan: [schaltplan-testaufbau.svg](../../docs/img/schaltplan-testaufbau.svg)):
+- **Ein Drehgeber (Testaufbau):** Am 2,8-Zoll-Board sind nur noch Pin 18 (GP0) und Pin 19 (GP4) frei. Das reicht
+  zum Drehen eines Drehgebers. Sein Taster geht an den letzten freien Pin des C5 (GP7), der C5 meldet ihn über die UART
+  ans Display (Plan: [schaltplan-testaufbau.svg](../../docs/img/schaltplan-testaufbau.svg)):
+
+  | KY-040 | Anschluss |
+  |---|---|
+  | CLK | Display Pin 19 (GP4) |
+  | DT | Display Pin 18 (GP0) |
+  | + | Display Pin 23 (3V3), **nicht 5 V** |
+  | GND | Display Pin 24 (GND) |
+  | SW | C5 **GP7** |
+
+  - Die Firmware erkennt den Drehgeber beim Start von selbst: Der 10-kΩ-Pull-up des KY-040 hebt GP4 auf etwa 3 V,
+    ohne Drehgeber liegt dort höchstens 1,4 V (Akku-Teiler). Die Akkumessung am Display ist dann aus.
+  - Er arbeitet wie der **rechte** Drehgeber (siehe [Bedienung](#bedienung-mit-den-drehgebern)).
+  - Beim Einschalten in einer Rastung lassen: GP0 ist der BOOT-Pin und muss beim Start hoch sein. In der Rastung hält
+    ihn der KY-040 hoch.
+  - Der C5 braucht dafür auch die neue Firmware (`c5 flash`).
+  - Ob er erkannt wurde: **System → Info und Status → Drehgeber** zeigt „1 direkt (GP4/GP0)“, ebenso `lcd status`.
+
+- **Zwei Drehgeber (optional, mit TCA9555-Modul):** genau wie U16 auf der Trägerplatine, am I2C-Bus des Displays.
+  Dann den direkten Drehgeber von GP4/GP0 und GP7 abziehen.
 
   | TCA9555-Modul | Anschluss |
   |---|---|
@@ -42,14 +61,13 @@ Es sind nur **drei Drähte** zwischen Display und C5. Die Namen stehen auf der R
   | P00 / P01 / P02 | Drehgeber 1 (links) CLK / DT / SW |
   | P03 / P04 / P05 | Drehgeber 2 (rechts) CLK / DT / SW |
   | P06 | optional Taster nach GND (wie die Ein/Aus-Taste: Touch sperren) |
-  | Drehgeber + / GND | 3V3 / GND (Steckbrett-Schienen von Pin 23 / 24) |
+  | Drehgeber + / GND | 3V3 / GND |
 
   - **Adresse nie 0x20**: Dort sitzt der Portbaustein des Displays, das Display startet dann nicht. Viele Module stehen
     ab Werk auf 0x20 (Lötbrücken oder Jumper A0–A2). Die Firmware sucht 0x21–0x27.
   - Der Pull-up an INT ist nötig, weil GP4 auf dem Display-Board 100 kΩ nach GND hat (Akkumessung).
     Die Trägerplatine hat dafür R60.
-  - Ohne das Modul läuft alles per Touch. Ob es gefunden wurde, steht unter **System → Info und Status → Drehgeber**
-    und in `lcd status`.
+- Ohne Drehgeber läuft alles per Touch.
 
 ### Alle Pins des Display-Boards
 
@@ -171,14 +189,15 @@ Adresse, Port, PIN.
 
 ### Bedienung mit den Drehgebern
 
-Alles, was per Touch geht, geht auch mit den Drehgebern (Trägerplatine oder TCA9555-Modul im Testaufbau).
+Alles, was per Touch geht, geht auch mit den Drehgebern. Mit **einem** Drehgeber (Testaufbau) arbeitet er wie der
+rechte: Zurück geht dann mit langem Drücken oder über die Zurück-Taste oben links, die Lautstärke über die Seite Audio.
 Die Touch-Sperre gilt nur für den Touch, die Drehgeber bleiben bedienbar.
 
 | | drehen | drücken | lang drücken |
 |---|---|---|---|
 | **links** | Kopfhörer-Lautstärke (überall) | eine Ebene zurück (bis zur Kanalübersicht) | nächster Bereich: Kanäle → Audio → Netz → System |
-| **rechts**, Kanäle | Kanal hervorheben (mit Teilnehmerliste) | Hören an/aus | Talk umschalten |
-| **rechts**, sonst | blauer Rahmen wandert über Knöpfe, Regler und Zeilen, die Liste rollt mit | antippen | |
+| **rechts**, Kanäle | Kanal hervorheben (mit Teilnehmerliste), nach dem letzten Kanal weiter auf die Leiste unten (Audio, Netz, System) | Hören an/aus bzw. Bereich öffnen | Talk umschalten |
+| **rechts**, sonst | blauer Rahmen wandert über Knöpfe, Regler und Zeilen, die Liste rollt mit | antippen | zurück |
 | **rechts**, Regler | (nach dem Drücken, gelber Rahmen) Wert ändern | fertig | |
 | **rechts**, Tastatur | Taste wählen | Taste tippen | OK |
 | **Ein/Aus** kurz | | Touch sperren / entsperren | |
@@ -194,7 +213,7 @@ Der Rahmen erscheint beim ersten Drehen und verschwindet, sobald man das Display
 | `main/board.c` | Portbaustein, Display-Start (ST7701S über 3-Draht-SPI, dann RGB-Ausgang), Touch GT911, Hintergrundlicht |
 | `main/gfx.c` | Zeichnen mit geglätteten Kanten und Schriften. Gezeichnet wird in 32 Zeilen hohen Streifen im internen RAM, nur geänderte Bereiche |
 | `main/ui.c` | die ganze Oberfläche. Kennt kein ESP-IDF und läuft deshalb auch am PC |
-| `main/keys.c` | Drehgeber und Ein/Aus-Taste über den TCA9555 (Trägerplatine U16 bzw. Modul im Testaufbau) |
+| `main/keys.c` | Drehgeber und Ein/Aus-Taste: TCA9555 (Trägerplatine U16 bzw. Modul) oder ein Drehgeber direkt an GP4/GP0 mit Taster über den C5 |
 | `main/fonts.c` | Schrift Inter in fünf Größen, erzeugt mit `tools/gen_font.py --28b` |
 | `../display-common/` | UART-Protokoll zum C5 (`link.c`) und Update über WLAN (`ota.c`), gemeinsam mit der AMOLED-Firmware |
 
@@ -204,7 +223,7 @@ Der Rahmen erscheint beim ersten Drehen und verschwindet, sobald man das Display
 sh firmware/display-28b/sim/build.sh
 ```
 
-baut `ui.c`, `gfx.c` und `fonts.c` mit gcc, stellt Bodypack und Finger nach und schreibt 34 Bilder nach
+baut `ui.c`, `gfx.c` und `fonts.c` mit gcc, stellt Bodypack und Finger nach und schreibt 37 Bilder nach
 `firmware/display-28b/sim/out`. So lässt sich jede Änderung an der Oberfläche ohne Board ansehen (braucht gcc und Python mit Pillow).
 
 ### Selbst bauen

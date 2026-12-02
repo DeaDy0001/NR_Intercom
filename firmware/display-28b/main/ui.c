@@ -10,7 +10,9 @@
 // Drehgeber (Traegerplatine bzw. TCA9555-Modul im Testaufbau), ueberall gleich:
 //   links  drehen = Kopfhoerer-Lautstaerke, druecken = zurueck, lang = naechster Bereich der Leiste unten
 //   rechts drehen = auswaehlen (Kanal bzw. blauer Rahmen), druecken = antippen / Hoeren an-aus,
-//          lang = Talk (Kanaele) bzw. OK (Tastatur). Bei Reglern: druecken = aendern (gelber Rahmen), druecken = fertig.
+//          lang = Talk (Kanaele), OK (Tastatur), sonst zurueck. Bei Reglern: druecken = aendern (gelber Rahmen),
+//          druecken = fertig. Kanaele: nach dem letzten Kanal geht es auf die Leiste unten (Audio, Netz, System).
+//   Mit nur einem Drehgeber (Testaufbau) arbeitet er wie der rechte.
 //
 // Die Datei kennt kein ESP-IDF (siehe plat.h) und laeuft unveraendert in der PC-Vorschau (sim/).
 
@@ -1189,7 +1191,7 @@ static void draw_info(void)
     row_info("Firmware", plat_version(), C_TEXT);
     row_info("Gebaut", plat_build(), C_TEXT);
     row_info("Touch", s_info.touch, C_TEXT);
-    row_info("Drehgeber", s_info.expander ? "TCA9555 gefunden" : "nicht angeschlossen", s_info.expander ? C_LISTEN : C_DIM);
+    row_info("Drehgeber", s_info.keys[0] ? s_info.keys : "nicht angeschlossen", s_info.keys[0] == 'n' ? C_DIM : C_LISTEN);
     snprintf(b, sizeof(b), "%u KB · PSRAM %u KB", s_info.ram_int_kb, s_info.ram_ps_kb);
     row_info("RAM frei", b, C_TEXT);
     if (s_bat_mv > 2500) snprintf(b, sizeof(b), "%d mV · %d %%", s_bat_mv, s_bat_pct); else snprintf(b, sizeof(b), "kein Akku am Display");
@@ -1596,6 +1598,7 @@ static void frame(int x, int y, int w, int h, int r, float t, color_t c)   // nu
 }
 
 static bool kf_uses_channels(void) { return s_scr == SCR_HOME && com_online(); }   // dort waehlt er Kanaele
+static bool kf_on_tab(void) { return s_kf_show && s_kf_id > ID_TAB && s_kf_id < ID_TAB + 4; }  // Rahmen auf der Leiste
 
 static const hit_t *nav_find(int id, int *idx)
 {
@@ -1619,7 +1622,7 @@ static void draw_kfocus(void)
         }
         return;
     }
-    if (kf_uses_channels()) return;                // Kanaele: blauer Rand der Kachel bzw. Teilnehmeransicht
+    if (kf_uses_channels() && !kf_on_tab()) return;   // Kanaele: blauer Rand der Kachel bzw. Teilnehmeransicht
     if (s_collect && !nav_find(s_kf_id, NULL)) {   // nichts (mehr) ausgewaehlt: erste Flaeche ausser "zurueck"
         s_kf_id = 0;
         for (int i = 0; i < s_nnav; i++) if (s_nav[i].id != ID_BACK) { s_kf_id = s_nav[i].id; break; }
@@ -2118,9 +2121,26 @@ void ui_key(key_type_t type, int value)
             s_kf_show = true;
             kb_inval_key(old);
             kb_inval_key(s_kf_key);
-        } else if (kf_uses_channels()) {                   // Kanaele: Kanal hervorheben
-            if (s_nch == 0) break;
-            set_focus(clampi((s_focus < 0 ? 0 : s_focus + value), 0, s_nch - 1));
+        } else if (kf_uses_channels()) {                   // Kanaele: Kanal hervorheben, danach die Leiste unten
+            const int nav_y = DISP_H - NAV_H;
+            if (kf_on_tab()) {
+                const int t = s_kf_id - ID_TAB + value;
+                gfx_invalidate(0, nav_y, DISP_W, NAV_H);
+                if (t >= 1) { s_kf_id = ID_TAB + clampi(t, 1, 3); break; }
+                s_kf_show = false;                         // zurueck auf den letzten Kanal
+                s_kf_id = 0;
+                if (s_nch) set_focus(s_nch - 1);
+                break;
+            }
+            const int f = s_focus < 0 ? (value > 0 ? 0 : -1) : s_focus + value;
+            if (f >= s_nch || (s_nch == 0 && value > 0)) {  // nach dem letzten Kanal: Audio
+                set_focus(-1);
+                s_kf_show = true;
+                s_kf_id = ID_TAB + 1;
+                gfx_invalidate(0, nav_y, DISP_W, NAV_H);
+                break;
+            }
+            if (s_nch) set_focus(clampi(f, 0, s_nch - 1));
         } else if (s_kf_edit) {                            // Regler veraendern
             const hit_t *h = nav_find(s_kf_id, NULL);
             if (h) slider_step(h, value); else s_kf_edit = false;
@@ -2137,6 +2157,9 @@ void ui_key(key_type_t type, int value)
             } else {
                 s_kf_show = true; s_kf_key = 0; kb_inval_key(0);
             }
+        } else if (kf_uses_channels() && kf_on_tab()) {    // Bereich wechseln
+            go((screen_t)(s_kf_id - ID_TAB));
+            s_kf_show = true;
         } else if (kf_uses_channels()) {                   // Hoeren an/aus
             if (s_focus >= 0 && s_focus < s_nch) {
                 link_channel(s_focus, s_ch[s_focus].joined ? "leave" : "join", 0);
@@ -2160,11 +2183,15 @@ void ui_key(key_type_t type, int value)
         break;
     case KEY_ENC2_LONG:
         if (s_scr == SCR_TEXT) { text_finish(true); break; }       // Tastatur: OK
-        if (kf_uses_channels() && s_focus >= 0 && s_focus < s_nch) {   // Talk umschalten
-            if (!s_ch[s_focus].joined) link_channel(s_focus, "join", 0);
-            link_channel(s_focus, "talk", !s_ch[s_focus].talk);
-            inval_content();
+        if (kf_uses_channels()) {
+            if (s_focus >= 0 && s_focus < s_nch) {         // Talk umschalten
+                if (!s_ch[s_focus].joined) link_channel(s_focus, "join", 0);
+                link_channel(s_focus, "talk", !s_ch[s_focus].talk);
+                inval_content();
+            }
+            break;
         }
+        key_back();                                        // sonst: zurueck (wichtig mit nur einem Drehgeber)
         break;
     case KEY_PWR:                                          // Touch sperren / entsperren
         s_locked = !s_locked;
@@ -2338,8 +2365,8 @@ void ui_print_status(void)
     printf("Anzeige: Seite '%s', Helligkeit %d %%, %s%s%s, Akku %d mV (%d %%)\n", scr_names[s_scr], s_set.brightness,
            s_set.flip ? "gedreht" : "normal", s_locked ? ", Touch gesperrt" : "", s_dimmed ? ", abgedunkelt" : "",
            battery_mv(), battery_percent());
-    printf("Touch: %s, letzte Position %d/%d. Drehgeber-Platine (TCA9555): %s. Bildaufbau %d ms\n", pi.touch, s_tp.x, s_tp.y,
-           pi.expander ? "gefunden" : "nicht angeschlossen", pi.draw_ms);
+    printf("Touch: %s, letzte Position %d/%d. Drehgeber: %s. Bildaufbau %d ms\n", pi.touch, s_tp.x, s_tp.y,
+           pi.keys, pi.draw_ms);
     printf("C5-Verbindung (UART): %s, %lu Zeilen empfangen\n", c.online ? "OK" : "KEINE (TXD->GP3, RXD<-GP2, GND?)",
            (unsigned long)c.lines);
     if (c.online) {

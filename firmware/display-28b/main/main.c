@@ -98,7 +98,13 @@ void app_main(void)
     err = board_init();
     if (err != ESP_OK) ESP_LOGE(TAG, "Display-Board nicht bereit (%s) - Konsole bleibt erreichbar", esp_err_to_name(err));
     const bool exp = err == ESP_OK && keys_init();
-    if (!exp && !battery_init()) ESP_LOGW(TAG, "Akku-Messung nicht verfuegbar");
+    if (!exp) {
+        if (!battery_init()) ESP_LOGW(TAG, "Akku-Messung nicht verfuegbar");
+        else if (err == ESP_OK && keys_probe_direct(battery_mv)) {    // Testaufbau: Drehgeber an GP4/GP0
+            battery_deinit();
+            keys_init_direct();
+        }
+    }
     if (link_init() != ESP_OK) ESP_LOGW(TAG, "Verbindung zum C5 nicht verfuegbar");
     if (err == ESP_OK) xTaskCreatePinnedToCore(ui_task, "ui", 8192, NULL, 5, NULL, 1);
 

@@ -9,6 +9,7 @@
 //            CH <i> join|leave|talk|vol <wert>   Kanal bedienen (i = Position in der Kanalliste)
 //            CHSEL <i>           Kanal am Display hervorgehoben (-1 = keiner): dessen Teilnehmer mitschicken
 //            CHGET, SCAN, WIFI, COM, DISC   Kanalliste, WLAN-Suche, WLAN setzen, Server setzen, Server suchen
+// C5 -> S3:  K 1 / K 0           Taster des Drehgebers (GP7) gedrueckt / losgelassen
 // C5 -> S3:  S name=wert ...     Einstellungen (nach GET, nach jeder Aenderung und alle 5 s)
 //            L name=wert ...     Live-Werte alle 100 ms (Pegel, WLAN, Talk, Codec)
 //            N st=.. nch=..      Intercom-Status (1 Hz)

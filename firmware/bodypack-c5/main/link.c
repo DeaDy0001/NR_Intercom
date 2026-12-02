@@ -236,6 +236,12 @@ static bool apply(const char *k, int v)
     return true;
 }
 
+// Taster des Drehgebers am Display: "K 1" gedrueckt, "K 0" losgelassen
+void link_send_key(bool down)
+{
+    send_line(down ? "K 1\n" : "K 0\n");
+}
+
 void link_s3_ota(const char *url)
 {
     char u[420], ss[68], pw[132], b[640];

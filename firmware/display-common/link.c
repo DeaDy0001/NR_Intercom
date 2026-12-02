@@ -28,6 +28,7 @@ static link_member_t s_mem[LINK_MAX_MEM], s_mem_new[LINK_MAX_MEM];
 static int s_nmem = -1;                  // -1 = fuer den gewaehlten Kanal noch nichts empfangen
 static bool s_mem_ok;                    // der Server liefert Teilnehmer
 static int s_sel = -1;                   // am Display hervorgehobener Kanal
+static void (*s_key_cb)(bool down);
 static link_server_t s_srv[LINK_MAX_SRV];
 static int s_nsrv, s_nsrv_new;
 static bool s_discovering;
@@ -151,6 +152,11 @@ static void handle_line(char *line)
         hex_dec(s, ssid, sizeof(ssid));
         hex_dec(p, pass, sizeof(pass));
         ota_start(url, ssid, pass);
+        return;
+    }
+    if (line[0] == 'K' && line[1] == ' ') {             // Drehgeber-Taster am C5
+        s_last_rx = esp_timer_get_time();
+        if (s_key_cb) s_key_cb(line[2] == '1');
         return;
     }
     // Intercom-Status, Kanalliste, WLAN-Suche
@@ -346,6 +352,11 @@ void link_channel(int idx, const char *cmd, int value)
         s_ch_gen++;
     }
     xSemaphoreGive(s_lock);
+}
+
+void link_on_key(void (*cb)(bool down))
+{
+    s_key_cb = cb;
 }
 
 void link_select(int idx)

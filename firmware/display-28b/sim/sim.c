@@ -63,6 +63,7 @@ void plat_info(plat_info_t *o)
     memset(o, 0, sizeof(*o));
     o->ram_int_kb = 212; o->ram_ps_kb = 6480; o->draw_ms = 24;
     snprintf(o->touch, sizeof(o->touch), "GT911 480x640");
+    snprintf(o->keys, sizeof(o->keys), "1 direkt (GP4/GP0)");
 }
 bool battery_init(void) { return true; }
 int battery_mv(void) { return bat_mv; }
@@ -293,6 +294,11 @@ int main(int argc, char **argv)
     shot("33-drehgeber-zurueck");
     ui_key(KEY_ENC2_TURN, 1); run(300);
     shot("34-drehgeber-kanal");
+    // ein Drehgeber: nach dem letzten Kanal auf die Leiste, lang = zurueck
+    for (int i = 0; i < 4; i++) { ui_key(KEY_ENC2_TURN, 1); run(60); }
+    run(200); shot("35-ein-drehgeber-leiste");
+    ui_key(KEY_ENC2_PRESS, 1); run(300); shot("36-ein-drehgeber-audio");
+    ui_key(KEY_ENC2_LONG, 1); run(300); shot("37-ein-drehgeber-lang-zurueck");
     tap(60, 80); run(200);
     ota_pct = 42; run(200); shot("21-update");
     ota_pct = -1; run(200);

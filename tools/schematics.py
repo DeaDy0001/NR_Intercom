@@ -258,13 +258,13 @@ class Svg:
 # Variante A: Testaufbau
 # =====================================================================================
 def testaufbau():
-    s = Svg(2620, 1680, "NR Bodypack · Variante A: Testaufbau mit Modulen",
+    s = Svg(2620, 1600, "NR Bodypack · Variante A: Testaufbau mit Modulen",
             "Jede Linie = ein Steckkabel. Pin-Nummern wie auf den Platinen (Display: Stiftleiste 2 × 12 wie im "
             "EasyEDA-Symbol, C5-Zero: Draufsicht, USB oben). Standard-Pins der Firmware.")
     U = "used"
     # ---------------- Display: Waveshare ESP32-S3-Touch-LCD-2.8B, Stiftleiste 2 x 12 auf der Rueckseite
-    inner = [("24", "GND", U), ("23", "3V3", U), ("22", "SDA (GP15)", U), ("21", "SCL (GP7)", U),
-             ("20", "GP16 Touch-INT", "bad"), ("19", "GP4 ← INT", U), ("18", "GP0 BOOT", "bad"),
+    inner = [("24", "GND", U), ("23", "3V3", U), ("22", "SDA (GP15)", "free"), ("21", "SCL (GP7)", "free"),
+             ("20", "GP16 Touch-INT", "bad"), ("19", "GP4 ← CLK", U), ("18", "GP0 ← DT", U),
              ("17", "D+ USB", "bad"), ("16", "D− USB", "bad"), ("15", "GND", "free"), ("14", "VCC", "free"),
              ("13", "5V", "free")]
     outer = [("1", "GND", U), ("2", "3V3", "free"), ("3", "TXD (GP43)", U), ("4", "RXD (GP44)", U),
@@ -283,38 +283,20 @@ def testaufbau():
         "• Hintergrundlicht GPIO6",
         "• PSRAM GP33–37 (im Chip)",
         "",
-        "→ Kein GPIO frei für die Drehgeber.",
-        "\u00a0\u00a0Sie hängen deshalb wie auf der",
-        "\u00a0\u00a0Trägerplatine an einem TCA9555",
-        "\u00a0\u00a0am I2C-Bus (unten).",
+        "→ Frei sind nur Pin 18 (GP0) und",
+        "\u00a0\u00a0Pin 19 (GP4): genug zum Drehen",
+        "\u00a0\u00a0EINES Drehgebers. Sein Taster",
+        "\u00a0\u00a0geht an den C5 (GP7), der ihn",
+        "\u00a0\u00a0über die UART weitermeldet.",
     ], "Display-Board", size=14)
 
-    # ---------------- Drehgeber ueber TCA9555-Modul (wie U16 auf der Traegerplatine)
-    tca = [("GND", "", "GND", U), ("VCC", "", "VCC 3V3", U), ("SDA", "", "SDA", U), ("SCL", "", "SCL", U),
-           ("INT", "", "INT", U), ("g1", "", "", "gap"),
-           ("P00", "", "P00", U), ("P01", "", "P01", U), ("P02", "", "P02", U), ("g2", "", "", "gap"), ("g3", "", "", "gap"),
-           ("P03", "", "P03", U), ("P04", "", "P04", U), ("P05", "", "P05", U), ("g4", "", "", "gap"), ("P06", "", "P06", U)]
-    s.module("T", 40, 930, 250, "TCA9555-Modul", "I2C-Portbaustein · wie U16", [], tca, pitch=40, top=64)
-    s.note(55, 1225, ["A0, A1, A2 auf 3V3", "→ Adresse 0x27", "(nie 0x20!)", "",
-                      "INT: 10 kΩ nach", "3V3, falls auf dem", "Modul keiner ist", "(wie R60)"], size=13)
-    for pin, tp, lane, col in (("S3.P24", "T.GND", 330, C["gnd"]), ("S3.P23", "T.VCC", 345, C["pwr"]),
-                               ("S3.P22", "T.SDA", 360, C["i2c"]), ("S3.P21", "T.SCL", 375, C["i2c"]),
-                               ("S3.P19", "T.INT", 390, C["i2c"])):
-        s.wire(pin, tp, [(lane, s.p(pin)[1]), (lane, s.p(tp)[1])], col)
-    for key, y, lab, col in (("E1", 1170, "Drehgeber 1 · links", C["enc"]), ("E2", 1370, "Drehgeber 2 · rechts", C["enc2"])):
-        s.module(key, 600, y, 220, "KY-040", lab, [("CLK", "", "CLK", U), ("DT", "", "DT", U), ("SW", "", "SW", U)],
-                 [("+", "", "+", U), ("GND", "", "GND", U)], pitch=40, top=64)
-        s.pwr(*s.p(f"{key}.+"), "3V3")
-        s.gnd(*s.p(f"{key}.GND"))
-    n = 1
-    for key, pins, col in (("E1", ("P00", "P01", "P02"), C["enc"]), ("E2", ("P03", "P04", "P05"), C["enc2"])):
-        for pin, sig, txt in zip(pins, ("CLK", "DT", "SW"), ("A", "B", "Taster")):
-            s.wire(f"T.{pin}", f"{key}.{sig}", [], col, label=f"ENC{n} {txt}", at=(445, s.p(f"T.{pin}")[1]))
-        n += 1
-    a, b = s.button(400, s.p("T.P06")[1], "Ein/Aus (optional)", "below")
-    s.wire("T.P06", a, [], C["btn"], label="PWR", at=(360, s.p("T.P06")[1]))
-    s.wire(b, (560, b[1]), [], C["gnd"])
-    s.gnd(560, b[1])
+    # ---------------- ein Drehgeber direkt (Testaufbau ohne TCA9555)
+    s.module("E1", 70, 930, 190, "KY-040", "Drehgeber (wie der rechte)", [],
+             [("GND", "", "GND", U), ("+", "", "+", U), ("CLK", "", "CLK", U), ("DT", "", "DT", U), ("SW", "", "SW", U)],
+             pitch=40, top=64)
+    for pin, ep, lane, col, lab in (("S3.P24", "E1.GND", 330, C["gnd"], "GND"), ("S3.P23", "E1.+", 345, C["pwr"], "3V3"),
+                                    ("S3.P19", "E1.CLK", 360, C["enc"], "CLK"), ("S3.P18", "E1.DT", 375, C["enc"], "DT")):
+        s.wire(pin, ep, [(lane, s.p(pin)[1]), (lane, s.p(ep)[1])], col)
 
     # ---------------- ESP32-C5-Zero
     c5l = [("5V", "", "5V", "free"), ("GND", "", "GND", U), ("3V3", "", "3V3", U), ("GP0", "", "GP0", U),
@@ -322,8 +304,13 @@ def testaufbau():
            ("GP5", "", "GP5", U)]
     c5r = [("GP11", "", "GP11", U), ("GP12", "", "GP12", U), ("GP13", "", "GP13 USB", "free"),
            ("GP14", "", "GP14 USB", "free"), ("GP10", "", "GP10", U), ("GP9", "", "GP9", U), ("GP8", "", "GP8", U),
-           ("GP7", "", "GP7", "free"), ("GP6", "", "GP6", U)]
+           ("GP7", "", "GP7 ← SW", U), ("GP6", "", "GP6", U)]
     s.module("C5", 1250, 330, 220, "ESP32-C5-Zero", "Funk + Audio · IPEX-Antenne", c5l, c5r, pitch=50, top=60)
+    sw = s.p("E1.SW")
+    s.wire("E1.SW", "C5.GP7", [(1610, sw[1]), (1610, s.p("C5.GP7")[1])], C["enc"],
+           label="SW → C5 GP7 (meldet den Taster über die UART ans Display)", at=(800, sw[1]))
+    s.text(1625, 1015, "kreuzt, ohne", 12, C["enc"], family=SANS)
+    s.text(1625, 1030, "Verbindung", 12, C["enc"], family=SANS)
     # ---------------- WM8960
     wm = [(1, "VCC 3V3", U), (2, "GND", U), (3, "SDA", U), (4, "SCL", U), (5, "CLK", U), (6, "WS", U),
           (7, "RXSDA", U), (8, "RXMCLK", "nc"), (9, "VCC 3V3", "free"), (10, "GND", "free"), (11, "NC", "nc"),
@@ -407,21 +394,17 @@ def testaufbau():
         "\u00a0\u00a0RXMCLK/TXMCLK NICHT anschließen.",
         "• UART über Kreuz, 115200 Baud: Display TXD (Pin 3) → C5 GP3,",
         "\u00a0\u00a0C5 GP2 → Display RXD (Pin 4).",
-        "• Drehgeber über ein TCA9555-Modul, genau wie U16 auf der Trägerplatine:",
-        "\u00a0\u00a0GND / VCC / SDA / SCL an Display-Pin 24 / 23 / 22 / 21, INT an Pin 19 (GP4).",
-        "• Adresse am Modul auf 0x27 (A0–A2 auf 3V3). Nie 0x20, dort sitzt der",
-        "\u00a0\u00a0Portbaustein des Displays. Die Firmware sucht 0x21–0x27.",
-        "• INT braucht 10 kΩ nach 3V3: GP4 hat auf dem Display-Board 100 kΩ nach GND",
-        "\u00a0\u00a0(Akkumessung), der interne Pull-up allein reicht nicht.",
-        "• 3V3- und GND-Symbole: Steckbrett-Schienen, gespeist von Display-Pin 23 / 24.",
-        "\u00a0\u00a0KY-040 an 3,3 V, nicht an 5 V.",
-        "• Ohne TCA9555 läuft alles per Touch, die Firmware erkennt das Modul von selbst.",
-        "• Rot beschriftete Display-Pins frei lassen (PSRAM, Touch-INT, BOOT, USB).",
+        "• Ein Drehgeber: CLK → Display Pin 19 (GP4), DT → Pin 18 (GP0), + → Pin 23, GND → Pin 24,",
+        "\u00a0\u00a0SW → C5 GP7. Die Firmware erkennt ihn beim Start am Pull-up des KY-040 auf GP4.",
+        "• KY-040 an 3,3 V, nicht an 5 V. Beim Einschalten in einer Rastung lassen (GP0 = BOOT muss hoch sein).",
+        "• Zwei Drehgeber gehen nur mit einem TCA9555-Modul an SDA/SCL (wie U16 auf der Trägerplatine),",
+        "\u00a0\u00a0siehe firmware/display-28b/README.md. Ohne Drehgeber läuft alles per Touch.",
+        "• Rot beschriftete Display-Pins frei lassen (PSRAM, Touch-INT, USB).",
         "• Firmware: firmware/display-28b (lcd flash), firmware/bodypack-c5 (c5 flash).",
     ], "Hinweise", size=15)
-    s.legend(1950, 940, [(C["pwr"], "3,3 V"), (C["gnd"], "GND"), (C["i2c"], "I2C (Codec bzw. TCA9555) + INT"),
+    s.legend(1950, 940, [(C["pwr"], "3,3 V"), (C["gnd"], "GND"), (C["i2c"], "I2C Codec-Steuerung"),
                          (C["i2s"], "I2S-Takte (WM8960 → C5)"), (C["i2sd"], "I2S-Daten"), (C["btn"], "Tasten"),
-                         (C["enc"], "Drehgeber 1"), (C["enc2"], "Drehgeber 2"), (C["uart"], "UART Display ↔ C5")], size=14)
+                         (C["enc"], "Drehgeber"), (C["uart"], "UART Display ↔ C5")], size=14)
     s.cross(2330, 1260)
     s.text(2350, 1260, "= nicht anschließen", 14, "#333", family=SANS)
     s.dot(2330, 1290)

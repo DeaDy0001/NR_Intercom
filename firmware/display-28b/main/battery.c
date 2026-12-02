@@ -33,6 +33,15 @@ bool battery_init(void)
     return true;
 }
 
+void battery_deinit(void)
+{
+    if (!s_ok) return;
+    s_ok = false;
+    if (s_cali) { adc_cali_delete_scheme_curve_fitting(s_cali); s_cali = NULL; }
+    adc_oneshot_del_unit(s_adc);
+    s_adc = NULL;
+}
+
 int battery_mv(void)
 {
     if (!s_ok) return -1;

@@ -272,16 +272,16 @@ def s3_encoders(path):
 
 
 def lcd28_c5(path):
-    s = Sheet(2000, 1180, "Verkabelung Testaufbau: Display ESP32-S3-Touch-LCD-2.8B  +  ESP32-C5-Zero",
-              "Nur drei Drähte. Namen wie auf den Platinen aufgedruckt. Firmware: firmware/display-28b und firmware/bodypack-c5.")
+    s = Sheet(2000, 1480, "Verkabelung Testaufbau: Display ESP32-S3-Touch-LCD-2.8B  +  ESP32-C5-Zero  +  1 Drehgeber",
+              "Drei Drähte zum C5, dazu ein Drehgeber. Namen wie auf den Platinen aufgedruckt. Firmware: firmware/display-28b und firmware/bodypack-c5.")
     U = "used"
     row_a = [("GND1", 1, "GND", U), ("3V3a", 2, "3V3", "free"), ("TXD", 3, "TXD (GP43)", U), ("RXD", 4, "RXD (GP44)", U),
              ("GP37", 5, "GP37 PSRAM", "bad"), ("GP36", 6, "GP36 PSRAM", "bad"), ("GP35", 7, "GP35 PSRAM", "bad"),
              ("GP34", 8, "GP34 PSRAM", "bad"), ("GP33", 9, "GP33 PSRAM", "bad"), ("GND10", 10, "GND", "free"),
              ("BAT", 11, "BAT", "free"), ("5Va", 12, "5V", "free")]
-    row_b = [("GND24", 24, "GND", "free"), ("3V3b", 23, "3V3", "free"), ("SDA", 22, "SDA (GP15)", "free"),
-             ("SCL", 21, "SCL (GP7)", "free"), ("GP16", 20, "GP16 Touch", "bad"), ("GP4", 19, "GP4 Akku", "bad"),
-             ("GP0", 18, "GP0 BOOT", "bad"), ("DP", 17, "D+ USB", "bad"), ("DN", 16, "D− USB", "bad"),
+    row_b = [("GND24", 24, "GND", U), ("3V3b", 23, "3V3", U), ("SDA", 22, "SDA (GP15)", "free"),
+             ("SCL", 21, "SCL (GP7)", "free"), ("GP16", 20, "GP16 Touch", "bad"), ("GP4", 19, "GP4 ← CLK", U),
+             ("GP0", 18, "GP0 ← DT", U), ("DP", 17, "D+ USB", "bad"), ("DN", 16, "D− USB", "bad"),
              ("GND15", 15, "GND", "free"), ("VCC", 14, "VCC", "free"), ("5Vb", 13, "5V", "free")]
     s.module("LCD", "ESP32-S3-Touch-LCD-2.8B", "Stiftleiste 2 × 12 auf der Rückseite", 330, 170, 420, row_b, row_a,
              pitch=50, top=80)
@@ -290,8 +290,11 @@ def lcd28_c5(path):
                ("GP3", "", "GP3 (RX)", U), ("GP4", "", "GP4", U), ("GP5", "", "GP5", U)]
     c5_right = [("GP11", "", "GP11", U), ("GP12", "", "GP12", U), ("GP13", "", "GP13 USB", "free"),
                 ("GP14", "", "GP14 USB", "free"), ("GP10", "", "GP10", U), ("GP9", "", "GP9", U),
-                ("GP8", "", "GP8", U), ("GP7", "", "GP7", "free"), ("GP6", "", "GP6", U)]
+                ("GP8", "", "GP8", U), ("GP7", "", "GP7 ← SW", U), ("GP6", "", "GP6", U)]
     s.module("C5", "ESP32-C5-Zero", "Draufsicht, USB oben", 1300, 220, 240, c5_left, c5_right, pitch=50, top=80)
+    s.module("E", "Drehgeber", "KY-040", 40, 880, 150, [],
+             [("GND", "", "GND", U), ("+", "", "+", U), ("CLK", "", "CLK", U), ("DT", "", "DT", U), ("SW", "", "SW", U)],
+             pitch=40, top=70)
     p = s.pins
     tx, rx, g = p["LCD.TXD"], p["LCD.RXD"], p["LCD.GND1"]
     s.wire("LCD.TXD", "C5.GP3", [(1090, tx[1]), (1090, p["C5.GP3"][1])], COL["i2s"], "TXD → GP3",
@@ -300,18 +303,24 @@ def lcd28_c5(path):
            (930, rx[1]))
     s.wire("LCD.GND1", "C5.GND", [(1140, g[1]), (1140, p["C5.GND"][1])], COL["gnd"], "GND",
            (930, g[1]))
-    s.d.text((p["C5.GP11"][0] + 30, p["C5.GP9"][1]), "WM8960 und Tasten\nbleiben wie bisher\n(siehe verkabelung-c5-wm8960.png)",
+    for lp, ep, lane, col in (("LCD.GND24", "E.GND", 235, COL["gnd"]), ("LCD.3V3b", "E.+", 250, COL["pwr"]),
+                              ("LCD.GP4", "E.CLK", 265, COL["enc"]), ("LCD.GP0", "E.DT", 280, COL["enc"])):
+        s.wire(lp, ep, [(lane, p[lp][1]), (lane, p[ep][1])], col)
+    s.wire("E.SW", "C5.GP7", [(1590, p["E.SW"][1]), (1590, p["C5.GP7"][1])], COL["enc"],
+           "SW → C5 GP7 (der C5 meldet den Taster über die UART ans Display)", (900, p["E.SW"][1]))
+    s.d.text((p["C5.GP11"][0] + 60, p["C5.GP9"][1]), "WM8960 und Tasten\nbleiben wie bisher\n(siehe verkabelung-c5-wm8960.png)",
              font=F["note"], fill=(90, 90, 90), anchor="lm")
-    s.note(60, 860, [
+    s.note(60, 1200, [
         "• Beide Boards hängen an ihrem eigenen USB-Kabel (Strom + Flashen + Konsole). Keine 5-V- oder 3V3-Leitung dazwischen.",
         "• Gekreuzt: TXD des Displays geht auf GP3 (Empfang) des C5, RXD des Displays kommt von GP2 (Senden) des C5.",
         "• Die Drähte vom alten AMOLED-Display (GPIO4 → GP3, GPIO10 ← GP2, GND) einfach auf TXD / RXD / GND umstecken.",
-        "• Rot beschriftete Pins frei lassen: GP33–37 gehören dem PSRAM, GP16 dem Touch, GP4 der Akkumessung, GP0 = BOOT, D+/D− = USB.",
-        "• Die Drehgeber hängen über ein TCA9555-Modul an SDA / SCL (wie U16 auf der Trägerplatine), siehe schaltplan-testaufbau.svg.",
-        "  Ohne das Modul wird nur über den Touch bedient; die Firmware erkennt es von selbst.",
+        "• Drehgeber: CLK → Pin 19 (GP4), DT → Pin 18 (GP0), + → Pin 23 (3V3), GND → Pin 24, SW → C5 GP7. KY-040 an 3,3 V, nicht an 5 V.",
+        "  Die Firmware erkennt ihn beim Start von selbst. Er arbeitet wie der rechte Drehgeber der Trägerplatine.",
+        "• Rot beschriftete Pins frei lassen: GP33–37 gehören dem PSRAM, GP16 dem Touch, D+/D− = USB.",
+        "• Zwei Drehgeber gehen nur mit einem TCA9555-Modul an SDA / SCL (wie U16), siehe firmware/display-28b/README.md.",
     ], "Hinweise")
-    s.legend(1400, 880, [(COL["i2s"], "Display → C5 (Befehle)"), (COL["i2s2"], "C5 → Display (Status, Kanäle, Pegel)"),
-                         (COL["gnd"], "GND")])
+    s.legend(1640, 820, [(COL["i2s"], "Display → C5 (Befehle)"), (COL["i2s2"], "C5 → Display (Status, Kanäle, Pegel)"),
+                         (COL["gnd"], "GND"), (COL["pwr"], "3,3 V"), (COL["enc"], "Drehgeber")])
     s.save(path)
 
 

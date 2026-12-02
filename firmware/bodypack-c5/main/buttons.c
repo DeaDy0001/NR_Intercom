@@ -18,6 +18,10 @@ static const int s_pins[4] = {
 };
 
 void console_print_status(void);   // console_cmds.c
+void link_send_key(bool down);     // link.c: Drehgeber-Taster an das Display melden
+#if CONFIG_NRB_PIN_ENC_SW >= 0 && CONFIG_NRB_PIN_ENC_SW == CONFIG_NRB_PIN_LED
+#error "Drehgeber-Taster und LED auf demselben Pin (Traegerplatine: GP7 = LED, dort NRB_PIN_ENC_SW = -1)"
+#endif
 
 static void on_press(int idx)
 {
@@ -72,6 +76,8 @@ static void buttons_task(void *arg)
 {
     uint8_t hist[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
     bool pressed[4] = { false };
+    uint8_t enc_hist = 0xFF;
+    bool enc_down = false;
     uint32_t tick = 0;
     while (1) {
         for (int i = 0; i < 4; i++) {
@@ -84,6 +90,12 @@ static void buttons_task(void *arg)
                 on_release(i);
             }
         }
+#if CONFIG_NRB_PIN_ENC_SW >= 0
+        // Taster des Drehgebers am Display (Testaufbau: am Display ist kein Pin dafuer frei)
+        enc_hist = (enc_hist << 1) | (gpio_get_level(CONFIG_NRB_PIN_ENC_SW) & 1);
+        if (!enc_down && (enc_hist & 0x0F) == 0x00) { enc_down = true; link_send_key(true); }
+        else if (enc_down && (enc_hist & 0x0F) == 0x0F) { enc_down = false; link_send_key(false); }
+#endif
         if (tick % 4 == 0) update_led(tick);
         tick++;
         vTaskDelay(pdMS_TO_TICKS(5));
@@ -94,6 +106,9 @@ esp_err_t buttons_init(void)
 {
     uint64_t mask = 0;
     for (int i = 0; i < 4; i++) mask |= 1ULL << s_pins[i];
+#if CONFIG_NRB_PIN_ENC_SW >= 0
+    mask |= 1ULL << CONFIG_NRB_PIN_ENC_SW;
+#endif
     gpio_config_t io = {
         .pin_bit_mask = mask,
         .mode = GPIO_MODE_INPUT,

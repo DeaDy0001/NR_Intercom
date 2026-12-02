@@ -53,6 +53,7 @@ void plat_info(plat_info_t *o)
     o->ram_int_kb = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
     o->ram_ps_kb = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
     snprintf(o->touch, sizeof(o->touch), "%s", board_touch_name());
-    o->expander = keys_present();
+    o->expander = keys_present() && keys_mode()[0] == 'T';
+    snprintf(o->keys, sizeof(o->keys), "%s", keys_mode());
     o->draw_ms = g_draw_ms;
 }

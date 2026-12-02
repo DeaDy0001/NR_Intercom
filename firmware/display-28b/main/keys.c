@@ -2,6 +2,10 @@
 #include "board.h"
 #include "sdkconfig.h"
 #include "driver/gpio.h"
+#include "driver/pulse_cnt.h"
+#include "link.h"
+#include <stdio.h>
+#include <stdlib.h>
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
@@ -15,8 +19,10 @@ static SemaphoreHandle_t s_sem;
 static bool s_present;
 static volatile int s_cnt[2];
 static volatile unsigned s_port;
+static char s_mode[28] = "nicht angeschlossen";
 
 bool keys_present(void) { return s_present; }
+const char *keys_mode(void) { return s_mode; }
 
 void keys_raw(int *e1, int *e2, unsigned *port)
 {
@@ -112,6 +118,83 @@ bool keys_init(void)
     gpio_isr_handler_add(CONFIG_NRD_EXP_INT_GPIO, on_int, NULL);
     xTaskCreate(keys_task, "keys", 3072, NULL, 7, NULL);
     s_present = true;
+    snprintf(s_mode, sizeof(s_mode), "TCA9555 an 0x%02X", addr);
     ESP_LOGI(TAG, "Drehgeber: TCA9555 an 0x%02X, INT an GPIO%d", addr, CONFIG_NRD_EXP_INT_GPIO);
+    return true;
+}
+
+// ---------------------------------------------------------------- Testaufbau: ein Drehgeber direkt
+#define DIR_CLK 4                 // Stiftleiste Pin 19
+#define DIR_DT  0                 // Stiftleiste Pin 18 (BOOT: der KY-040 haelt ihn in Ruhe hoch)
+
+static pcnt_unit_handle_t s_pcnt;
+static volatile bool s_rsw;       // Taster am C5 gedrueckt (aus der UART)
+
+static void on_remote_key(bool down) { s_rsw = down; }
+
+bool keys_probe_direct(int (*read_gp4_mv)(void))
+{
+    // GP4 hat auf dem Board 200 k vom Akku und 100 k nach GND: ohne Drehgeber hoechstens ca. 1,4 V am Pin
+    // (gemessen x3 = 4,3 V). Der 10-k-Pull-up des KY-040 hebt ihn auf ca. 3 V (x3 = 9 V).
+    for (int i = 0; i < 10; i++) {
+        if (read_gp4_mv() > 6000) return true;
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return false;
+}
+
+static void direct_task(void *arg)
+{
+    int last = 0, acc = 0;
+    bool down = false, long_sent = false;
+    int64_t t_down = 0;
+    while (1) {
+        int cnt = 0;
+        pcnt_unit_get_count(s_pcnt, &cnt);
+        int d = cnt - last;
+        last = cnt;
+        if (abs(cnt) > 8000) { pcnt_unit_clear_count(s_pcnt); last = 0; }
+#if CONFIG_NRD_ENC_INVERT
+        d = -d;
+#endif
+        s_cnt[1] += d;
+        acc += d;
+        const int steps = acc / CONFIG_NRD_ENC_STEPS_PER_DETENT;
+        if (steps) { acc -= steps * CONFIG_NRD_ENC_STEPS_PER_DETENT; send(KEY_ENC2_TURN, steps); }
+        // Taster (am C5 entprellt): kurz = druecken, ab 600 ms = lang
+        const int64_t now = esp_timer_get_time();
+        const bool sw = s_rsw;
+        if (sw && !down) { down = true; long_sent = false; t_down = now; }
+        else if (sw && !long_sent && now - t_down > 600000) { long_sent = true; send(KEY_ENC2_LONG, 1); }
+        else if (!sw && down) { down = false; if (!long_sent) send(KEY_ENC2_PRESS, 1); }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+}
+
+bool keys_init_direct(void)
+{
+    if (!g_key_q) g_key_q = xQueueCreate(16, sizeof(key_ev_t));
+    pcnt_unit_config_t ucfg = { .high_limit = 10000, .low_limit = -10000 };
+    if (pcnt_new_unit(&ucfg, &s_pcnt) != ESP_OK) return false;
+    pcnt_glitch_filter_config_t filt = { .max_glitch_ns = 1000 };
+    pcnt_unit_set_glitch_filter(s_pcnt, &filt);
+    pcnt_chan_config_t ca_cfg = { .edge_gpio_num = DIR_CLK, .level_gpio_num = DIR_DT };
+    pcnt_chan_config_t cb_cfg = { .edge_gpio_num = DIR_DT, .level_gpio_num = DIR_CLK };
+    pcnt_channel_handle_t ca, cb;
+    if (pcnt_new_channel(s_pcnt, &ca_cfg, &ca) != ESP_OK || pcnt_new_channel(s_pcnt, &cb_cfg, &cb) != ESP_OK) return false;
+    pcnt_channel_set_edge_action(ca, PCNT_CHANNEL_EDGE_ACTION_DECREASE, PCNT_CHANNEL_EDGE_ACTION_INCREASE);
+    pcnt_channel_set_level_action(ca, PCNT_CHANNEL_LEVEL_ACTION_KEEP, PCNT_CHANNEL_LEVEL_ACTION_INVERSE);
+    pcnt_channel_set_edge_action(cb, PCNT_CHANNEL_EDGE_ACTION_INCREASE, PCNT_CHANNEL_EDGE_ACTION_DECREASE);
+    pcnt_channel_set_level_action(cb, PCNT_CHANNEL_LEVEL_ACTION_KEEP, PCNT_CHANNEL_LEVEL_ACTION_INVERSE);
+    pcnt_unit_enable(s_pcnt);
+    pcnt_unit_clear_count(s_pcnt);
+    pcnt_unit_start(s_pcnt);
+    gpio_pullup_en(DIR_CLK);
+    gpio_pullup_en(DIR_DT);
+    link_on_key(on_remote_key);
+    xTaskCreate(direct_task, "keys_dir", 3072, NULL, 7, NULL);
+    s_present = true;
+    snprintf(s_mode, sizeof(s_mode), "1 direkt (GP4/GP0)");
+    ESP_LOGI(TAG, "Drehgeber direkt: CLK GPIO%d, DT GPIO%d, Taster am C5 (GP7 ueber UART)", DIR_CLK, DIR_DT);
     return true;
 }

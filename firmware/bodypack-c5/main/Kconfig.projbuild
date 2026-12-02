@@ -31,6 +31,12 @@ menu "NR Bodypack"
         config NRB_PIN_BTN4
             int "Taste 4"
             default 11
+        config NRB_PIN_ENC_SW
+            int "Taster des Drehgebers am 2,8-Zoll-Display (wird ueber die UART weitergemeldet, -1 = aus)"
+            default 7
+            help
+                Nur im Testaufbau: dort ist am Display-Board kein Pin fuer den Taster frei.
+                Auf der Traegerplatine ist GP7 die LED-Leitung -> dort -1 einstellen.
         config NRB_PIN_LINK_TX
             int "UART zum S3-Display: TX (-> S3 GPIO10)"
             default 2

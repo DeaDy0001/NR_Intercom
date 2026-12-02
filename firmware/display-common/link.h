@@ -78,6 +78,8 @@ int       link_get_channels(link_channel_t *out, int max, uint32_t *gen);   // g
 void      link_channel(int idx, const char *cmd, int value);              // join | leave | talk | vol
 // Teilnehmerliste: der C5 schickt sie nur fuer den am Display hervorgehobenen Kanal.
 void      link_select(int idx);                                           // -1 = kein Kanal hervorgehoben
+// Taster des Drehgebers, der im Testaufbau am C5 haengt (GP7): der C5 meldet "K 1" / "K 0"
+void      link_on_key(void (*cb)(bool down));
 // Liefert die Zahl der Teilnehmer, -1 = Liste noch nicht da. *supported = false: der Server liefert keine.
 int       link_get_members(link_member_t *out, int max, bool *supported);
 void      link_scan(void);                                                // WLAN-Suche am C5 starten
