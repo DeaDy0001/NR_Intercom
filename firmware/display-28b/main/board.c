@@ -28,6 +28,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 
 static const char *TAG = "board";
 
@@ -53,7 +54,13 @@ static i2c_master_bus_handle_t s_bus;
 static i2c_master_dev_handle_t s_tca, s_gt;
 static uint8_t s_tca_out = TCA_LCD_RST | TCA_TP_RST | TCA_LCD_CS | TCA_SD_CS;
 static esp_lcd_panel_handle_t s_panel;
-static uint16_t *s_fb;
+// Zwei Bildspeicher im PSRAM: einer wird angezeigt, in den anderen wird gezeichnet. Umgeschaltet wird am
+// Bildanfang (sonst sieht man beim Rollen halb alte, halb neue Bilder = Streifen).
+static uint16_t *s_fbs[2];
+static uint16_t *s_fb;                   // der Speicher, in den gerade gezeichnet wird (nicht sichtbar)
+static int s_draw = 1;                   // Index von s_fb
+static int s_dx0 = DISP_W, s_dy0 = DISP_H, s_dx1 = -1, s_dy1 = -1;   // geaenderter Bereich (Speicher-Koordinaten)
+static SemaphoreHandle_t s_vsync;
 static bool s_flip;
 static bool s_touch_ok;
 static int s_tp_w = DISP_W, s_tp_h = DISP_H;
@@ -242,9 +249,19 @@ int board_touch_read(int *x, int *y)
 }
 
 // ---------------------------------------------------------------- Bild
+static void mark(int x0, int y0, int x1, int y1)          // einschliesslich x1/y1
+{
+    if (x0 < s_dx0) s_dx0 = x0;
+    if (y0 < s_dy0) s_dy0 = y0;
+    if (x1 > s_dx1) s_dx1 = x1;
+    if (y1 > s_dy1) s_dy1 = y1;
+}
+
 void display_blit(const uint16_t *src, int stride, int x, int y, int w, int h)
 {
-    if (!s_fb) return;
+    if (!s_fb || w <= 0 || h <= 0) return;
+    if (!s_flip) mark(x, y, x + w - 1, y + h - 1);
+    else mark(DISP_W - x - w, DISP_H - y - h, DISP_W - 1 - x, DISP_H - 1 - y);
     if (!s_flip) {
         for (int r = 0; r < h; r++) memcpy(s_fb + (y + r) * DISP_W + x, src + r * stride, (size_t)w * 2);
     } else {                                            // um 180 Grad gedreht: Zeilen und Spalten rueckwaerts
@@ -254,6 +271,30 @@ void display_blit(const uint16_t *src, int stride, int x, int y, int w, int h)
             for (int i = 0; i < w; i++) *d-- = *s++;
         }
     }
+}
+
+// Vom Treiber aufgerufen, wenn er mit dem Auslesen eines Bildes fertig ist und den naechsten Speicher waehlt
+static bool IRAM_ATTR on_frame(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t *ed, void *ctx)
+{
+    BaseType_t hp = pdFALSE;
+    xSemaphoreGiveFromISR(s_vsync, &hp);
+    return hp == pdTRUE;
+}
+
+// Fertig gezeichnetes Bild zeigen: am naechsten Bildanfang umschalten, dann den geaenderten Bereich in den
+// anderen Speicher uebernehmen, damit beide gleich sind und dort weitergezeichnet werden kann.
+void display_present(void)
+{
+    if (!s_panel || s_dx1 < 0) return;
+    esp_lcd_panel_draw_bitmap(s_panel, 0, 0, DISP_W, DISP_H, s_fb);      // Treiber schaltet beim naechsten Bild um
+    xSemaphoreTake(s_vsync, 0);                    // alte Meldung verwerfen
+    xSemaphoreTake(s_vsync, pdMS_TO_TICKS(60));    // ab jetzt liest er den neuen Speicher
+    uint16_t *shown = s_fb, *next = s_fbs[s_draw ^ 1];
+    const int w = s_dx1 - s_dx0 + 1;
+    for (int y = s_dy0; y <= s_dy1; y++) memcpy(next + y * DISP_W + s_dx0, shown + y * DISP_W + s_dx0, (size_t)w * 2);
+    s_draw ^= 1;
+    s_fb = next;
+    s_dx0 = DISP_W; s_dy0 = DISP_H; s_dx1 = -1; s_dy1 = -1;
 }
 
 void board_set_flip(bool flip) { s_flip = flip; }
@@ -316,7 +357,7 @@ esp_err_t board_init(void)
         },
         .data_width = 16,
         .bits_per_pixel = 16,
-        .num_fbs = 1,
+        .num_fbs = 2,
         .bounce_buffer_size_px = 10 * DISP_W,           // Zwischenpuffer im internen RAM, Bild selbst liegt im PSRAM
         .dma_burst_size = 64,
         .hsync_gpio_num = PIN_HSYNC, .vsync_gpio_num = PIN_VSYNC, .de_gpio_num = PIN_DE, .pclk_gpio_num = PIN_PCLK,
@@ -329,9 +370,17 @@ esp_err_t board_init(void)
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(s_panel), TAG, "RGB-Panel");
     tca_set(TCA_LCD_CS, true);                          // CS erst nach dem Start des Bildausgangs loslassen (wie Waveshare)
     void *fb = NULL;
-    ESP_RETURN_ON_ERROR(esp_lcd_rgb_panel_get_frame_buffer(s_panel, 1, &fb), TAG, "Bildspeicher");
-    s_fb = fb;
-    memset(s_fb, 0, DISP_W * DISP_H * 2);
+    void *fb1 = NULL;
+    ESP_RETURN_ON_ERROR(esp_lcd_rgb_panel_get_frame_buffer(s_panel, 2, &fb, &fb1), TAG, "Bildspeicher");
+    s_fbs[0] = fb;
+    s_fbs[1] = fb1;
+    memset(s_fbs[0], 0, DISP_W * DISP_H * 2);
+    memset(s_fbs[1], 0, DISP_W * DISP_H * 2);
+    s_draw = 1;                                   // angezeigt wird zuerst Speicher 0
+    s_fb = s_fbs[1];
+    s_vsync = xSemaphoreCreateBinary();
+    const esp_lcd_rgb_panel_event_callbacks_t cbs = { .on_frame_buf_complete = on_frame };
+    ESP_RETURN_ON_ERROR(esp_lcd_rgb_panel_register_event_callbacks(s_panel, &cbs, NULL), TAG, "Bild-Meldung");
     ESP_LOGI(TAG, "Display ST7701S 480x640, Pixeltakt %d MHz, Bildspeicher im PSRAM", CONFIG_NRD_LCD_PCLK_MHZ);
     return ESP_OK;
 }

@@ -35,6 +35,8 @@ void display_blit(const uint16_t *src, int stride, int x, int y, int w, int h)
     for (int r = 0; r < h; r++) memcpy(fb + (y + r) * DISP_W + x, src + r * stride, (size_t)w * 2);
 }
 
+void display_present(void) {}
+
 static void shot(const char *name)
 {
     char p[256];

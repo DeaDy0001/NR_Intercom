@@ -42,5 +42,7 @@ int  gfx_text_width(const font_t *f, const char *utf8);
 void gfx_text_box(const font_t *f, int x, int y, int w, align_t a, const char *utf8, color_t c);
 void gfx_text_fit(const font_t *f, int x, int y, int w, align_t a, const char *utf8, color_t c);   // kuerzt mit "…"
 
-// vom Board bzw. von der PC-Vorschau bereitgestellt: Rechteck aus dem Streifen zum Display kopieren
+// vom Board bzw. von der PC-Vorschau bereitgestellt: Rechteck aus dem Streifen in den (unsichtbaren) Bildspeicher
+// kopieren, und nach allen Streifen das fertige Bild zeigen
 void display_blit(const uint16_t *src, int stride, int x, int y, int w, int h);
+void display_present(void);

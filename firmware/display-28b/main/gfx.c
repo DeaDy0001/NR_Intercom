@@ -2,7 +2,7 @@
 #include <math.h>
 #include "gfx.h"
 
-#define BAND_H    32
+#define BAND_H    64
 #define MAX_DIRTY 6
 
 static uint16_t s_band[DISP_W * BAND_H];
@@ -103,6 +103,7 @@ void gfx_render(void (*draw)(void))
     }
     s_bx0 = s_by0 = s_bx1 = s_by1 = 0;
     gfx_clip_none();
+    if (n) display_present();
 }
 
 // ---------------------------------------------------------------- Grundfunktionen
