@@ -40,12 +40,27 @@ typedef struct {
 
 #define LINK_MAX_CH   16
 #define LINK_MAX_AP   16
+#define LINK_MAX_MEM  20
+
+// Zustand eines Teilnehmers (wie COM_MEM_* im C5 und "flags" im Device-Gateway)
+#define MEM_SPEAKING  1    // spricht gerade in diesem Kanal
+#define MEM_MIC_MUTED 2    // Mikrofon in diesem Kanal zu
+#define MEM_HS_MUTED  4    // Headset stumm
+#define MEM_ME        8    // dieses Geraet
+#define MEM_DEVICE    16   // Bodypack / Geraet
+
+typedef struct {
+    char    name[24];
+    uint8_t flags;
+} link_member_t;
 
 typedef struct {
     char name[24];
     bool joined, talk;
     int  volume;           // 0..100
     int  talkers;          // andere, die gerade sprechen
+    int  members;          // Teilnehmer im Kanal (0, wenn der Server keine Liste liefert)
+    char speaker[24];      // wer gerade spricht (erster anderer), leer = niemand oder unbekannt
 } link_channel_t;
 
 typedef struct {
@@ -62,6 +77,10 @@ void      link_set(const char *name, int value);   // Einstellung am C5 setzen
 void      link_talk(bool on);
 int       link_get_channels(link_channel_t *out, int max, uint32_t *gen);   // gen aendert sich mit jeder neuen Liste
 void      link_channel(int idx, const char *cmd, int value);              // join | leave | talk | vol
+// Teilnehmerliste: der C5 schickt sie nur fuer den am Display hervorgehobenen Kanal.
+void      link_select(int idx);                                           // -1 = kein Kanal hervorgehoben
+// Liefert die Zahl der Teilnehmer, -1 = Liste noch nicht da. *supported = false: Server zu alt.
+int       link_get_members(link_member_t *out, int max, bool *supported);
 void      link_scan(void);                                                // WLAN-Suche am C5 starten
 bool      link_scan_busy(void);
 int       link_get_scan(link_ap_t *out, int max);

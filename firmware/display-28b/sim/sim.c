@@ -24,6 +24,9 @@ static bool scanning, discovering;
 static link_server_t srvs[LINK_MAX_SRV];
 static int nsrv;
 static int ota_pct = -1, bat_mv = 3920;
+static link_member_t mems[LINK_MAX_MEM];
+static int nmem = 0, sel = -1;
+static bool mem_ok = true;
 static const char *outdir = ".";
 
 // ---- Display
@@ -97,6 +100,19 @@ void link_channel(int i, const char *cmd, int v)
     else if (!strcmp(cmd, "talk")) chs[i].talk = v;
     else if (!strcmp(cmd, "vol")) chs[i].volume = v;
     gen++;
+}
+void link_select(int idx) { printf("  -> CHSEL %d\n", idx); sel = idx; }
+int link_get_members(link_member_t *o, int max, bool *ok)
+{
+    const int n = nmem < max ? nmem : max;
+    if (n > 0) memcpy(o, mems, (size_t)n * sizeof(*o));
+    if (ok) *ok = mem_ok;
+    return n;
+}
+static void add_mem(const char *name, int flags)
+{
+    snprintf(mems[nmem].name, sizeof(mems[nmem].name), "%s", name);
+    mems[nmem++].flags = (uint8_t)flags;
 }
 void link_scan(void) { printf("  -> SCAN\n"); scanning = true; }
 bool link_scan_busy(void) { return scanning; }
@@ -242,6 +258,18 @@ int main(int argc, char **argv)
     tap(300, 600); drag(240, 480, 240, 100); tap(240, 470);     // Port -> Zifferntasten
     shot("20-ziffern");
     tap(40, 84); tap(60, 600);
+    // Kanal hervorheben: Teilnehmerliste
+    snprintf(chs[0].speaker, sizeof(chs[0].speaker), "Anna"); chs[0].talkers = 1;
+    snprintf(chs[2].speaker, sizeof(chs[2].speaker), "Bernhard"); gen++;
+    run(300); shot("22-kacheln-sprecher");
+    add_mem("Anna", MEM_SPEAKING); add_mem("Bernhard", MEM_MIC_MUTED); add_mem("Bodypack 1", MEM_ME | MEM_MIC_MUTED | MEM_DEVICE);
+    add_mem("Christoph (Licht)", MEM_MIC_MUTED | MEM_HS_MUTED); add_mem("Daniela", 0); add_mem("Emil", MEM_MIC_MUTED);
+    add_mem("Franziska Kamera 2", MEM_HS_MUTED | MEM_MIC_MUTED); add_mem("Gregor", MEM_MIC_MUTED); add_mem("Hannah", MEM_MIC_MUTED);
+    tap(100, 100); run(300); shot("23-teilnehmer");
+    mems[4].flags = MEM_SPEAKING; run(300); shot("24-teilnehmer-zwei-sprechen");
+    drag(240, 500, 240, 380); shot("25-teilnehmer-gerollt");
+    mem_ok = false; nmem = 0; tap(442, 80); run(300); shot("26-teilnehmer-alter-server");
+    mem_ok = true; tap(60, 80); run(300);
     ota_pct = 42; run(200); shot("21-update");
     ota_pct = -1; run(200);
     return 0;

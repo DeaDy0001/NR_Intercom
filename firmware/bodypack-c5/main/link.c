@@ -25,6 +25,8 @@ volatile int g_cpu_load = -1;   // CPU-Last in % (aus der Laufzeit des Idle-Task
 static int64_t s_save_at;       // 0 = nichts zu speichern
 static bool    s_send_settings = true;
 static bool    s_send_channels = true;
+static int     s_sel = -1;              // am Display hervorgehobener Kanal: dessen Teilnehmer gehen mit
+static bool    s_send_members;
 static bool    s_do_scan;
 static bool    s_do_disc;
 
@@ -98,14 +100,33 @@ static void send_channels(void)
     com_status_t st;
     com_get_status(&st);
     int n = com_get_channels(ch, COM_MAX_CH);
-    char b[120], name[2 * COM_NAME_LEN + 2];
+    char b[180], name[2 * COM_NAME_LEN + 2], spk[2 * COM_NAME_LEN + 2];
     for (int i = 0; i < n; i++) {
         hex_enc(ch[i].name, name, sizeof(name));
-        snprintf(b, sizeof(b), "C i=%d j=%d t=%d v=%d a=%d n=%s\n", i, ch[i].joined, ch[i].talk, ch[i].volume,
-                 ch[i].talkers, name);
+        hex_enc(ch[i].speaker, spk, sizeof(spk));
+        // m = Zahl der Teilnehmer, s = wer gerade spricht (erster anderer), beides nur mit neuem Server
+        snprintf(b, sizeof(b), "C i=%d j=%d t=%d v=%d a=%d m=%d n=%s s=%s\n", i, ch[i].joined, ch[i].talk,
+                 ch[i].volume, ch[i].talkers, ch[i].nmem, name, spk);
         send_line(b);
     }
     snprintf(b, sizeof(b), "CE n=%d rev=%lu\n", n, (unsigned long)st.rev);
+    send_line(b);
+}
+
+// Teilnehmer des am Display hervorgehobenen Kanals: "M c=<Kanal> i=<Nr> f=<Zustand> n=<Name hex>", dann "ME"
+static void send_members(void)
+{
+    static com_member_t mem[COM_MAX_MEM];
+    if (s_sel < 0) return;
+    bool supported = false;
+    const int n = com_get_members(s_sel, mem, COM_MAX_MEM, &supported);
+    char b[96], name[2 * COM_NAME_LEN + 2];
+    for (int i = 0; i < n; i++) {
+        hex_enc(mem[i].name, name, sizeof(name));
+        snprintf(b, sizeof(b), "M c=%d i=%d f=%d n=%s\n", s_sel, i, mem[i].flags, name);
+        send_line(b);
+    }
+    snprintf(b, sizeof(b), "ME c=%d n=%d ok=%d\n", s_sel, n, supported);
     send_line(b);
 }
 
@@ -242,6 +263,11 @@ static void handle_line(char *line)
             else if (!strcmp(c, "talk")) com_talk(idx, val);
             else if (!strcmp(c, "vol")) com_volume(idx, val);
         }
+    } else if (!strcmp(cmd, "CHSEL")) {                  // CHSEL <index>: Kanal am Display hervorgehoben, -1 = keiner
+        char *a = strtok(NULL, " \r\n");
+        s_sel = a ? atoi(a) : -1;
+        if (s_sel >= COM_MAX_CH) s_sel = -1;
+        s_send_members = true;
     } else if (!strcmp(cmd, "CHGET")) {
         s_send_channels = true;
     } else if (!strcmp(cmd, "DISC")) {
@@ -333,7 +359,12 @@ static void link_task(void *arg)
             last_ch = now;
             send_com();
             send_channels();
+            send_members();
+            s_send_members = false;
             last_com = now;
+        } else if (s_send_members) {
+            s_send_members = false;
+            send_members();
         } else if (now - last_com > 1000000) {
             last_com = now;
             send_com();

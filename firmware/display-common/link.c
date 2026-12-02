@@ -24,6 +24,10 @@ static uint32_t s_ch_gen;
 static link_ap_t s_ap[LINK_MAX_AP];
 static int s_nap, s_nap_new;
 static bool s_scanning;
+static link_member_t s_mem[LINK_MAX_MEM], s_mem_new[LINK_MAX_MEM];
+static int s_nmem = -1;                  // -1 = fuer den gewaehlten Kanal noch nichts empfangen
+static bool s_mem_ok;                    // der Server liefert Teilnehmer
+static int s_sel = -1;                   // am Display hervorgehobener Kanal
 static link_server_t s_srv[LINK_MAX_SRV];
 static int s_nsrv, s_nsrv_new;
 static bool s_discovering;
@@ -170,8 +174,30 @@ static void handle_line(char *line)
         c->talk = kvi(line, "t", 0);
         c->volume = kvi(line, "v", 100);
         c->talkers = kvi(line, "a", 0);
+        c->members = kvi(line, "m", 0);
         c->name[0] = 0;
         kvhex(line, "n", c->name, sizeof(c->name));
+        c->speaker[0] = 0;
+        kvhex(line, "s", c->speaker, sizeof(c->speaker));
+        return;
+    }
+    if (line[0] == 'M' && line[1] == ' ') {             // ein Teilnehmer des hervorgehobenen Kanals
+        int i = kvi(line, "i", -1);
+        if (i < 0 || i >= LINK_MAX_MEM || kvi(line, "c", -1) != s_sel) return;
+        s_mem_new[i].flags = (uint8_t)kvi(line, "f", 0);
+        s_mem_new[i].name[0] = 0;
+        kvhex(line, "n", s_mem_new[i].name, sizeof(s_mem_new[i].name));
+        return;
+    }
+    if (line[0] == 'M' && line[1] == 'E') {             // Teilnehmerliste vollstaendig -> uebernehmen
+        if (kvi(line, "c", -1) != s_sel) return;
+        int n = kvi(line, "n", 0);
+        if (n > LINK_MAX_MEM) n = LINK_MAX_MEM;
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        memcpy(s_mem, s_mem_new, sizeof(s_mem));
+        s_nmem = n;
+        s_mem_ok = kvi(line, "ok", 0);
+        xSemaphoreGive(s_lock);
         return;
     }
     if (line[0] == 'C' && line[1] == 'E') {             // Liste vollstaendig -> uebernehmen
@@ -261,6 +287,13 @@ static void link_task(void *arg)
             snprintf(v, sizeof(v), "V ver=%s\n", esp_app_get_description()->version);
             send(v);
         }
+        static int64_t last_sel;
+        if (s_sel >= 0 && now - last_sel > 3000000) {     // Auswahl auffrischen (z. B. nach einem Neustart des C5)
+            last_sel = now;
+            char b[24];
+            snprintf(b, sizeof(b), "CHSEL %d\n", s_sel);
+            send(b);
+        }
         if (!s_st.have_settings && now - last_get > 1000000) {
             last_get = now;
             send("GET\n");
@@ -314,6 +347,28 @@ void link_channel(int idx, const char *cmd, int value)
         s_ch_gen++;
     }
     xSemaphoreGive(s_lock);
+}
+
+void link_select(int idx)
+{
+    if (idx == s_sel) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_sel = idx;
+    s_nmem = -1;
+    xSemaphoreGive(s_lock);
+    char b[24];
+    snprintf(b, sizeof(b), "CHSEL %d\n", idx);
+    send(b);
+}
+
+int link_get_members(link_member_t *out, int max, bool *supported)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int n = s_nmem < max ? s_nmem : max;
+    if (n > 0) memcpy(out, s_mem, (size_t)n * sizeof(link_member_t));
+    if (supported) *supported = s_mem_ok;
+    xSemaphoreGive(s_lock);
+    return n;
 }
 
 void link_discover(void)

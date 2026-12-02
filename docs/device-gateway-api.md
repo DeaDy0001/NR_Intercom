@@ -70,7 +70,7 @@ Antwort `200`:
 
 Fehler: `401 {"error":"pin"}` (falsche PIN), `503 {"error":"no-project"}` (kein aktives Projekt).
 
-### `GET /device/v1/state?token=…&since=<rev>&wait=<ms>`
+### `GET /device/v1/state?token=…&since=<rev>&wait=<ms>[&members=1]`
 Long-Poll. Ist `rev` auf dem Server ungleich `since`, kommt die Antwort sofort. Sonst wartet der Server bis zu
 `wait` ms (höchstens 5000) auf eine Änderung und antwortet dann (ggf. mit unveränderter `rev`).
 ```json
@@ -88,6 +88,38 @@ Long-Poll. Ist `rev` auf dem Server ungleich `since`, kommt die Antwort sofort. 
 - `volume`: Kanal-Lautstärke 0…100 (= `channel_volume` × 100).
 - `talkers`: Anzahl der **anderen** Benutzer, die gerade in diesem Kanal sprechen (für eine Aktivitätsanzeige; 0, wenn unbekannt).
 - `rev` erhöht sich bei jeder Änderung, die das Gerät betrifft (Kanalliste, eigene Zustände, `talkers`).
+
+#### Teilnehmer je Kanal (`&members=1`)
+Mit `members=1` bekommt **jeder** Kanal zusätzlich die Liste seiner Teilnehmer. Ohne den Parameter bleibt die Antwort
+wie oben (ältere Geräte haben nur einen kleinen Empfangspuffer).
+```json
+{ "id": 3, "name": "Regie", "color": "#ef4444", "joined": true, "talk": false, "volume": 80, "talkers": 1,
+  "members": [
+    { "name": "Anna",       "flags": 1  },
+    { "name": "Bernhard",   "flags": 2  },
+    { "name": "Bodypack 1", "flags": 26 },
+    { "name": "Christoph",  "flags": 6  }
+  ] }
+```
+- `members`: alle Benutzer, die gerade **in diesem Kanal** sind (dieselben, die der Browser in der Benutzerliste des
+  Kanals zeigt), **einschließlich des Geräts selbst**. Auch für Kanäle, in denen das Gerät nicht ist.
+  Nach Namen sortiert (ohne Groß/Klein), damit die Liste am Display nicht springt. Höchstens 20 Einträge je Kanal.
+- `name`: Anzeigename wie im Browser.
+- `flags`: Summe aus
+
+  | Wert | Bedeutung | Quelle im Server |
+  |---|---|---|
+  | 1 | **spricht** gerade in diesem Kanal (grüner Punkt) | dieselbe Bedingung wie der Sprechpunkt im Browser (`user-speaking-in-channel`) |
+  | 2 | **Mikrofon zu** in diesem Kanal | `setChannelMicMute` / `userMicMuteChanged` |
+  | 4 | **Headset stumm** in diesem Kanal | `setChannelHeadsetMute` / `userHeadsetMuteChanged` |
+  | 8 | das ist das abfragende Gerät selbst | |
+  | 16 | Gerät (Bodypack), kein Browser | |
+
+- **`rev` erhöht sich auch bei jeder Änderung in `members`** (jemand kommt oder geht, beginnt oder hört auf zu sprechen,
+  schaltet Mikrofon oder Headset stumm), und ein wartender Long-Poll wird dann **sofort** beantwortet.
+  Davon hängt ab, wie schnell der Sprechpunkt am Bodypack erscheint. Der Server darf Änderungen bündeln
+  (höchstens etwa 10 Antworten pro Sekunde je Gerät).
+- Das Gerät zeigt je Kanal an, wer spricht, und für den am Display hervorgehobenen Kanal die ganze Liste.
 
 Fehler: `401` → Sitzung unbekannt oder abgelaufen, das Gerät meldet sich neu an.
 

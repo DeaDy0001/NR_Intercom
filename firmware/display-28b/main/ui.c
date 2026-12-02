@@ -1,7 +1,8 @@
 // NR_Intercom Bodypack - Touch-Oberflaeche fuer das Waveshare ESP32-S3-Touch-LCD-2.8B (480 x 640 hochkant)
 //
 // Vier Bereiche in der Leiste unten:
-//   Kanäle   Kacheln je Intercom-Kanal: Hören an/aus, Lautstärke, grosse TALK-Taste
+//   Kanäle   Kacheln je Intercom-Kanal: Hören an/aus, Lautstärke, grosse TALK-Taste.
+//            Auf den Namen tippen hebt den Kanal hervor: Teilnehmerliste mit Sprechpunkt und Mute-Symbolen
 //   Audio    Kopfhörer, Mikrofon (mit Pegelanzeige), Mithörton, Talk-Verhalten
 //   Netz     WLAN wählen (mit Tastatur fürs Passwort), Intercom-Server
 //   System   Helligkeit, Abdunkeln, Funk/Codec, Info, Testbild, Touch-Test
@@ -48,10 +49,11 @@ typedef enum { SCR_HOME, SCR_AUDIO, SCR_NET, SCR_SYS,          // die vier Berei
 
 enum {
     ID_NONE, ID_TAB, ID_LOCK = ID_TAB + 4, ID_BACK, ID_HERO, ID_LOCAL_TALK, ID_PAGE,
+    ID_FOCUS_BACK, ID_FOCUS_PREV, ID_FOCUS_NEXT,
     ID_BRIGHT, ID_DIM, ID_FLIP, ID_INFO, ID_TESTPAT, ID_TOUCHTEST,
     ID_WIFI_OPEN, ID_COM_TOGGLE, ID_COM_FIND, ID_COM_HOST, ID_COM_PORT, ID_COM_PIN,
     ID_RESCAN, ID_REDISC, ID_SRV_AUTO, ID_OTA_OK, ID_ANY,
-    ID_CH_LISTEN = 100, ID_CH_TALK = 120, ID_CH_VOL = 140,
+    ID_CH_LISTEN = 100, ID_CH_TALK = 120, ID_CH_VOL = 140, ID_CH_SEL = 160,
     ID_BP_DEC = 200, ID_BP_INC = 220, ID_BP_SL = 240, ID_BP_CYC = 260, ID_BP_SEG = 280,   // SEG: + 4 * Eintrag + Wert
     ID_AP = 400, ID_SRV = 420,
 };
@@ -64,7 +66,14 @@ static bool s_set_dirty;
 static c5_state_t s_c5;
 static link_channel_t s_ch[LINK_MAX_CH];
 static int s_nch;
-static int s_page, s_focus = -1;
+static int s_page;
+static int s_focus = -1;                              // hervorgehobener Kanal: Ansicht mit Teilnehmerliste
+static link_member_t s_mem[LINK_MAX_MEM];
+static int s_nmem = -1;                               // -1 = Liste noch nicht da
+static bool s_mem_ok;                                 // der Server liefert Teilnehmer
+static uint32_t s_sig_content;                        // Pruefsumme des angezeigten Zustands (poll)
+static int64_t s_focus_t;                             // seit wann der Kanal hervorgehoben ist
+#define MEM_WAIT_US 3000000                           // so lange auf die Teilnehmerliste warten
 static int s_bat_mv = -1, s_bat_pct = -1;
 static int s_scroll[SCR_COUNT], s_scroll_max;
 static float s_vel;                                   // Nachlauf beim Rollen (Pixel/s)
@@ -101,6 +110,20 @@ static void go(screen_t s)
     s_scr = s;
     s_vel = 0;
     gfx_invalidate_all();
+}
+
+static void set_focus(int i)                          // Kanal hervorheben (-1 = zurueck zur Uebersicht)
+{
+    if (i == s_focus) return;
+    s_focus = i;
+    s_nmem = -1;
+    s_focus_t = s_now;
+    s_sig_content = 0;                                // die Liste des neuen Kanals in jedem Fall neu zeichnen
+    s_scroll[SCR_HOME] = 0;
+    s_vel = 0;
+    if (i >= 0 && i / 4 != s_page) s_page = i / 4;
+    link_select(i);
+    gfx_invalidate(0, CY, DISP_W, CH);
 }
 
 // ---------------------------------------------------------------- Bedienflaechen (werden beim Zeichnen gesammelt)
@@ -326,6 +349,30 @@ static void icon_headphone(int cx, int cy, color_t c)
     gfx_arc(cx, cy + 2, 10.5f, 2.8f, 180, 360, c);
     gfx_rrect(cx - 14, cy + 1, 7, 12, 3, c);
     gfx_rrect(cx + 7, cy + 1, 7, 12, 3, c);
+}
+
+// kleine Fassungen fuer die Teilnehmerliste; off = durchgestrichen (stumm)
+static void icon_mic_small(int cx, int cy, color_t c, bool off)
+{
+    gfx_line(cx, cy - 7, cx, cy - 1, 7, c);
+    gfx_arc(cx, cy - 1, 7.5f, 2.0f, 0, 180, c);
+    gfx_line(cx, cy + 7, cx, cy + 10, 2.0f, c);
+    gfx_line(cx - 4, cy + 10, cx + 4, cy + 10, 2.0f, c);
+    if (off) gfx_line(cx - 9, cy - 9, cx + 9, cy + 10, 2.6f, C_TALK);
+}
+
+static void icon_headphone_small(int cx, int cy, color_t c, bool off)
+{
+    gfx_arc(cx, cy + 1, 8, 2.2f, 180, 360, c);
+    gfx_rrect(cx - 11, cy, 6, 9, 2, c);
+    gfx_rrect(cx + 5, cy, 6, 9, 2, c);
+    if (off) gfx_line(cx - 10, cy - 9, cx + 10, cy + 10, 2.6f, C_TALK);
+}
+
+static void speak_dot(int cx, int cy)                 // gruener Sprechpunkt
+{
+    gfx_arc(cx, cy, 10, 2, 0, 360, C_LISTEN);
+    gfx_circle(cx, cy, 6, C_LISTEN);
 }
 
 static void icon_lock(int cx, int cy, color_t c, bool locked)
@@ -751,12 +798,20 @@ static void tile(int i, int x, int y, int w, int h)
         const color_t bg = talk ? C_TALK_BG : C_SURF;
         const color_t br = talk ? C_TALK : s_focus == i ? C_ACCENT : on ? C_LISTEN : C_LINE;
         gfx_rrect_frame(x, y, w, h, 22, s_focus == i ? 3 : 2, br, bg);
-        // Name, daneben: jemand spricht
-        gfx_text_fit(&font_m, x + 16, y + 12, w - 32 - (c->talkers > 0 ? 30 : 0), ALIGN_LEFT, c->name, on ? C_TEXT : C_DIM);
-        if (c->talkers > 0) {
-            gfx_circle(x + w - 28, y + 28, 9, C_WARN);
-            gfx_arc(x + w - 28, y + 28, 13, 2, 0, 360, C_WARN);
+        // Name (antippen = hervorheben), daneben: wer gerade spricht
+        if (pressed(ID_CH_SEL + i)) gfx_rrect(x + 6, y + 6, w - 12, 42, 14, C_SURF2);
+        int sw = 0;
+        if (c->speaker[0]) {
+            sw = gfx_text_width(&font_xs, c->speaker);
+            if (sw > w / 2 - 30) sw = w / 2 - 30;
+            gfx_text_fit(&font_xs, x + w - 14 - sw, y + 17, sw, ALIGN_RIGHT, c->speaker, C_LISTEN);
+            speak_dot(x + w - 14 - sw - 16, y + 28);
+            sw += 36;
+        } else if (c->talkers > 0) {
+            speak_dot(x + w - 26, y + 28);
+            sw = 28;
         }
+        gfx_text_fit(&font_m, x + 16, y + 12, w - 32 - sw, ALIGN_LEFT, c->name, on ? C_TEXT : C_DIM);
         // Hören an/aus
         const int px = x + 12, py = y + 52, pw = 108, ph = 46;
         if (on) gfx_rrect(px, py, pw, ph, 23, pressed(ID_CH_LISTEN + i) ? C_TEXT : C_LISTEN);
@@ -776,9 +831,143 @@ static void tile(int i, int x, int y, int w, int h)
         icon_mic(tx + 10, by + bh / 2 - 3, tf);
         gfx_text(&font_l, tx + 36, by + (bh - font_l.line_h) / 2, "TALK", tf);
     }
-    hit(ID_CH_LISTEN + i, x, y, w, 102, H_BTN);
+    hit(ID_CH_SEL + i, x, y, w, 102, H_BTN);
+    hit(ID_CH_LISTEN + i, x, y + 46, 136, 56, H_BTN);
     hit_ex(ID_CH_VOL + i, x, y + 100, w, 44, H_SLIDER, 26);
     hit(ID_CH_TALK + i, x + 4, y + 144, w - 8, h - 146, H_PRESS);
+}
+
+// Hervorgehobener Kanal: oben die Bedienung, darunter alle Teilnehmer untereinander
+static void draw_focus(void)
+{
+    const int i = s_focus;
+    const link_channel_t *c = &s_ch[i];
+    const bool talk = c->talk, on = c->joined;
+    char b[96];
+
+    // Leiste: zurueck zur Uebersicht, Kanal x von n, vor / zurueck
+    int y = CY + 6;
+    s_area = (rect_t){ 0, y, DISP_W, 44 };
+    if (gfx_visible(0, y, DISP_W, 44)) {
+        gfx_rrect(RX, y, 116, 44, 22, pressed(ID_FOCUS_BACK) ? C_SURF3 : C_SURF2);
+        icon_chevron(RX + 22, y + 22, C_TEXT, -1);
+        gfx_text(&font_xs, RX + 40, y + 11, "Alle", C_TEXT);
+        if (s_nch > 1) {
+            snprintf(b, sizeof(b), "Kanal %d von %d", i + 1, s_nch);
+            gfx_text_box(&font_xs, 140, y + 11, 200, ALIGN_CENTER, b, C_DIM);
+            gfx_rrect(352, y, 54, 44, 22, pressed(ID_FOCUS_PREV) ? C_SURF3 : C_SURF2);
+            icon_chevron(378, y + 22, i > 0 ? C_TEXT : C_FAINT, -1);
+            gfx_rrect(414, y, 54, 44, 22, pressed(ID_FOCUS_NEXT) ? C_SURF3 : C_SURF2);
+            icon_chevron(442, y + 22, i < s_nch - 1 ? C_TEXT : C_FAINT, 1);
+        }
+    }
+    hit(ID_FOCUS_BACK, 0, y - 6, 140, 56, H_BTN);
+    if (s_nch > 1) {
+        hit(ID_FOCUS_PREV, 344, y - 6, 66, 56, H_BTN);
+        hit(ID_FOCUS_NEXT, 410, y - 6, 70, 56, H_BTN);
+    }
+
+    // Karte des Kanals
+    y = CY + 56;
+    const int x = RX, w = RW, h = 170;
+    s_area = (rect_t){ x, y, w, h };
+    if (gfx_visible(x, y, w, h)) {
+        const color_t bg = talk ? C_TALK_BG : C_SURF;
+        gfx_rrect_frame(x, y, w, h, 22, 3, talk ? C_TALK : C_ACCENT, bg);
+        // wer spricht gerade: alle Namen aus der Teilnehmerliste, sonst der eine aus der Kanalliste
+        b[0] = 0;
+        for (int k = 0; k < s_nmem; k++) {
+            if (!(s_mem[k].flags & MEM_SPEAKING) || (s_mem[k].flags & MEM_ME)) continue;
+            const size_t l = strlen(b);
+            snprintf(b + l, sizeof(b) - l, "%s%.23s", l ? ", " : "", s_mem[k].name);
+        }
+        if (!b[0] && c->speaker[0]) snprintf(b, sizeof(b), "%.23s", c->speaker);
+        int sw = 0;
+        if (b[0]) {
+            sw = gfx_text_width(&font_s, b);
+            if (sw > 220) sw = 220;
+            gfx_text_fit(&font_s, x + w - 16 - sw, y + 15, sw, ALIGN_RIGHT, b, C_LISTEN);
+            speak_dot(x + w - 16 - sw - 18, y + 28);
+            sw += 40;
+        } else if (c->talkers > 0) {
+            speak_dot(x + w - 28, y + 28);
+            sw = 30;
+        }
+        gfx_text_fit(&font_m, x + 16, y + 12, w - 32 - sw, ALIGN_LEFT, c->name, on ? C_TEXT : C_DIM);
+        // Hoeren, Lautstaerke
+        const int px = x + 12, py = y + 50, pw = 108, ph = 46;
+        if (on) gfx_rrect(px, py, pw, ph, 23, pressed(ID_CH_LISTEN + i) ? C_TEXT : C_LISTEN);
+        else gfx_rrect_frame(px, py, pw, ph, 23, 2, C_FAINT, pressed(ID_CH_LISTEN + i) ? C_SURF3 : bg);
+        icon_headphone(px + 30, py + 21, on ? C_BLACK : C_DIM);
+        gfx_text(&font_xs, px + 54, py + 12, on ? "AN" : "AUS", on ? C_BLACK : C_DIM);
+        slider_draw(x + 152, py + 23, w - 152 - 86, (float)c->volume / 100.0f, on ? C_TEXT : C_FAINT, pressed(ID_CH_VOL + i));
+        snprintf(b, sizeof(b), "%d", c->volume);
+        gfx_text_box(&font_m, x + w - 16 - 60, py + 6, 60, ALIGN_RIGHT, b, on ? C_TEXT : C_FAINT);
+        // TALK
+        const int by = y + 104, bh = h - 104 - 10;
+        const color_t tf = talk || on ? C_TEXT : C_DIM;
+        gfx_rrect(x + 10, by, w - 20, bh, 18, talk ? C_TALK : pressed(ID_CH_TALK + i) ? C_SURF3 : C_SURF2);
+        const int tw = gfx_text_width(&font_l, "TALK"), tx = x + (w - tw - 36) / 2;
+        icon_mic(tx + 10, by + bh / 2 - 3, tf);
+        gfx_text(&font_l, tx + 36, by + (bh - font_l.line_h) / 2, "TALK", tf);
+    }
+    hit(ID_CH_LISTEN + i, x, y + 44, 132, 58, H_BTN);
+    hit_ex(ID_CH_VOL + i, x + 126, y + 46, w - 126 - 60, 54, H_SLIDER, 26);
+    hit(ID_CH_TALK + i, x + 4, y + 100, w - 8, h - 102, H_PRESS);
+
+    // Teilnehmer
+    y += h + 8;
+    const int mh = CY + CH - 8 - y;
+    s_area = (rect_t){ x, y, w, mh };
+    if (gfx_visible(x, y, w, mh)) {
+        gfx_rrect(x, y, w, mh, 22, C_SURF);
+        gfx_text(&font_xs, x + 18, y + 9, "Teilnehmer", C_DIM);
+        if (s_nmem >= 0 && s_mem_ok) {
+            snprintf(b, sizeof(b), "%d", s_nmem);
+            gfx_text_box(&font_xs, x + w - 18 - 80, y + 9, 80, ALIGN_RIGHT, b, C_DIM);
+        }
+    }
+    const int ly = y + 36, lh = mh - 36 - 10, rh = 37;
+    if (s_nmem < 0 && s_now - s_focus_t < MEM_WAIT_US) {
+        spinner(DISP_W / 2, ly + lh / 2 - 14, 18, C_ACCENT);
+        gfx_text_box(&font_xs, 0, ly + lh / 2 + 18, DISP_W, ALIGN_CENTER, "Teilnehmer werden geladen", C_DIM);
+        s_scroll_max = 0;
+        return;
+    }
+    if (s_nmem < 0 || !s_mem_ok) {                        // C5 antwortet nicht darauf bzw. Server liefert nichts
+        gfx_text_box(&font_s, 0, ly + lh / 2 - 34, DISP_W, ALIGN_CENTER, "Keine Teilnehmerliste", C_TEXT);
+        gfx_text_box(&font_xs, 0, ly + lh / 2 + 2, DISP_W, ALIGN_CENTER,
+                     s_nmem < 0 ? "Das Funk-Modul (C5) schickt sie nicht" : "Der NR_Com-Server liefert sie noch nicht", C_DIM);
+        gfx_text_box(&font_xs, 0, ly + lh / 2 + 26, DISP_W, ALIGN_CENTER,
+                     s_nmem < 0 ? "(C5-Firmware aktualisieren)" : "(Update des Servers nötig)", C_DIM);
+        s_scroll_max = 0;
+        return;
+    }
+    if (s_nmem == 0) {
+        gfx_text_box(&font_s, 0, ly + lh / 2 - 14, DISP_W, ALIGN_CENTER, "Niemand im Kanal", C_DIM);
+        s_scroll_max = 0;
+        return;
+    }
+    list_begin(ly, lh);
+    s_ly = ly - s_scroll[SCR_HOME];
+    for (int k = 0; k < s_nmem; k++) {
+        const link_member_t *m = &s_mem[k];
+        if (gfx_visible(x, s_ly, w, rh)) {
+            const bool sp = m->flags & MEM_SPEAKING, me = m->flags & MEM_ME;
+            if (k) gfx_fill_rect(x + 18, s_ly, w - 36, 1, C_LINE);
+            if (sp) speak_dot(x + 28, s_ly + rh / 2);
+            else gfx_circle(x + 28, s_ly + rh / 2, 4, C_SURF3);
+            snprintf(b, sizeof(b), "%.23s%s", m->name, me ? " (du)" : "");
+            gfx_text_fit(&font_s, x + 50, s_ly + (rh - font_s.line_h) / 2, w - 50 - 92, ALIGN_LEFT, b,
+                         sp ? C_TEXT : me ? C_ACCENT : C_DIM);
+            const bool mm = m->flags & MEM_MIC_MUTED, hm = m->flags & MEM_HS_MUTED;
+            icon_mic_small(x + w - 66, s_ly + rh / 2 - 1, mm ? C_FAINT : sp ? C_LISTEN : C_TEXT, mm);
+            if (hm) icon_headphone_small(x + w - 30, s_ly + rh / 2 - 1, C_FAINT, true);
+        }
+        s_ly += rh;
+    }
+    s_ly -= 10;                                           // list_end rechnet 10 Pixel Rand dazu
+    list_end();
 }
 
 static void home_offline(void)
@@ -846,6 +1035,7 @@ static void home_offline(void)
 static void draw_home(void)
 {
     if (!com_online()) { home_offline(); return; }
+    if (s_focus >= 0 && s_focus < s_nch) { draw_focus(); return; }
     const int n = s_nch;
     if (n == 0) {
         gfx_text_box(&font_l, 0, CY + 190, DISP_W, ALIGN_CENTER, "Keine Kanäle", C_TEXT);
@@ -1478,7 +1668,12 @@ static void open_com_text(int target)
 static void click(const hit_t *h)
 {
     const int id = h->id;
-    if (id >= ID_TAB && id < ID_TAB + 4) { if ((int)s_scr != id - ID_TAB) go((screen_t)(id - ID_TAB)); return; }
+    if (id >= ID_TAB && id < ID_TAB + 4) {
+        if ((int)s_scr != id - ID_TAB) go((screen_t)(id - ID_TAB));
+        else if (s_scr == SCR_HOME) set_focus(-1);              // noch einmal "Kanäle": zurueck zur Uebersicht
+        return;
+    }
+    if (id >= ID_CH_SEL && id < ID_CH_SEL + LINK_MAX_CH) { set_focus(id - ID_CH_SEL); return; }
     if (id >= ID_CH_LISTEN && id < ID_CH_LISTEN + LINK_MAX_CH) {
         const int i = id - ID_CH_LISTEN;
         if (i < s_nch) {
@@ -1534,6 +1729,9 @@ static void click(const hit_t *h)
         else go(SCR_SYS);
         break;
     case ID_ANY: go(SCR_SYS); break;
+    case ID_FOCUS_BACK: set_focus(-1); break;
+    case ID_FOCUS_PREV: if (s_focus > 0) set_focus(s_focus - 1); break;
+    case ID_FOCUS_NEXT: if (s_focus >= 0 && s_focus < s_nch - 1) set_focus(s_focus + 1); break;
     case ID_PAGE: s_page = (s_page + 1) % ((s_nch + 3) / 4); inval_content(); break;
     case ID_HERO:
         if (!s_cs.on || s_c5.com_state == COM_ST_OFF) { s_cs.on = 1; cs_apply(); inval_content(); }
@@ -1582,7 +1780,11 @@ static void press(const hit_t *h, bool down)
 
 // ---------------------------------------------------------------- Beruehrung
 static bool in_view(int y) { return y >= s_view.y && y < s_view.y + s_view.h; }
-static bool has_list(void) { return s_scr != SCR_HOME && s_scr != SCR_TEXT && s_scr != SCR_TEST && s_scr != SCR_TOUCH; }
+static bool has_list(void)
+{
+    if (s_scr == SCR_HOME) return s_focus >= 0 && s_nmem > 0 && com_online();     // Teilnehmerliste
+    return s_scr != SCR_TEXT && s_scr != SCR_TEST && s_scr != SCR_TOUCH;
+}
 
 static void wake(void)
 {
@@ -1607,7 +1809,6 @@ void ui_touch(const touch_ev_t *ev)
         s_tp.h.id = ID_NONE;
         s_vel = 0;
         if (was_dim) { s_tp.swallowed = true; return; }    // die erste Beruehrung weckt nur auf
-        if (s_focus >= 0) { s_focus = -1; inval_content(); }
         if (ota_progress() >= 0) { s_tp.swallowed = true; return; }
         const hit_t *h = hit_find(x, y);
         if (s_locked) {                                    // gesperrt: nur das Schloss reagiert (halten)
@@ -1705,11 +1906,16 @@ void ui_touch(const touch_ev_t *ev)
     s_tp.down = false;
     if (s_locked) { inval_status(); return; }
     if (s_tp.scrolling) return;                                                    // Nachlauf in ui_step
-    if (s_scr == SCR_HOME && s_nch > 4 && abs(dx) > 70 && abs(dx) > 2 * abs(dy) &&
-        (h->id == ID_NONE || h->kind == H_BTN) && com_online()) {                  // wischen: naechste Seite
-        s_page = clampi(s_page + (dx < 0 ? 1 : -1), 0, (s_nch + 3) / 4 - 1);
-        inval_content();
-        return;
+    if (s_scr == SCR_HOME && abs(dx) > 70 && abs(dx) > 2 * abs(dy) && (h->id == ID_NONE || h->kind == H_BTN) && com_online()) {
+        if (s_focus >= 0) {                                                        // wischen: naechster Kanal
+            set_focus(clampi(s_focus + (dx < 0 ? 1 : -1), 0, s_nch - 1));
+            return;
+        }
+        if (s_nch > 4) {                                                           // wischen: naechste Seite
+            s_page = clampi(s_page + (dx < 0 ? 1 : -1), 0, (s_nch + 3) / 4 - 1);
+            inval_content();
+            return;
+        }
     }
     if (h->id == ID_NONE) return;
     if (h->kind == H_PRESS) press(h, false);
@@ -1743,13 +1949,12 @@ void ui_key(key_type_t type, int value)
         break;
     case KEY_ENC1_PRESS:
         if (s_scr != SCR_HOME) go(SCR_HOME);
+        else set_focus(-1);
         break;
     case KEY_ENC2_TURN:                                    // Kanal waehlen
         if (!com_online() || s_nch == 0) break;
         if (s_scr != SCR_HOME) go(SCR_HOME);
-        s_focus = clampi((s_focus < 0 ? 0 : s_focus + value), 0, s_nch - 1);
-        if (s_nch > 4) s_page = s_focus / 4;
-        inval_content();
+        set_focus(clampi((s_focus < 0 ? 0 : s_focus + value), 0, s_nch - 1));
         break;
     case KEY_ENC2_PRESS:                                   // Hoeren an/aus
         if (s_focus >= 0 && s_focus < s_nch && com_online()) {
@@ -1784,7 +1989,7 @@ static uint32_t fnv(uint32_t h, const void *p, size_t n)
 
 static void poll(void)
 {
-    static uint32_t sig_status, sig_content;
+    static uint32_t sig_status;
     static float mic_last, out_last, peak_last;
     link_get(&s_c5);
     ota_check_new_version(s_c5.online);
@@ -1795,6 +2000,8 @@ static void poll(void)
     if (!hold) { memcpy(s_ch, ch, sizeof(s_ch)); s_nch = n; }   // waehrend ein Kanal bedient wird, gilt die eigene Anzeige
     bp_sync();
     cs_sync();
+    if (s_focus >= 0 && (!com_online() || s_focus >= s_nch)) set_focus(-1);
+    if (s_focus >= 0) s_nmem = link_get_members(s_mem, LINK_MAX_MEM, &s_mem_ok);
     const c5_state_t *c = &s_c5;
     if (c->clips != s_last_clips) {
         if (s_last_clips) s_clip_until = s_now + 1500000;
@@ -1818,11 +2025,17 @@ static void poll(void)
     for (int i = 0; i < s_nch; i++) {
         h = fnv(h, s_ch[i].name, strlen(s_ch[i].name));
         FH(h, s_ch[i].joined); FH(h, s_ch[i].talk); FH(h, s_ch[i].volume); FH(h, s_ch[i].talkers);
+        h = fnv(h, s_ch[i].speaker, strlen(s_ch[i].speaker));
+    }
+    if (s_focus >= 0) {
+        const bool waiting = s_nmem < 0 && s_now - s_focus_t < MEM_WAIT_US;
+        FH(h, s_focus); FH(h, s_nmem); FH(h, s_mem_ok); FH(h, waiting);
+        for (int i = 0; i < s_nmem; i++) { h = fnv(h, s_mem[i].name, strlen(s_mem[i].name)); FH(h, s_mem[i].flags); }
     }
     if (s_scr == SCR_WIFI) { const bool b = link_scan_busy(); FH(h, b); }
     if (s_scr == SCR_DISC) { const bool b = link_discover_busy(); FH(h, b); }
     if (s_scr == SCR_INFO) { const int64_t t = s_now / 1000000; FH(h, t); FH(h, c->lines); }
-    if (h != sig_content) { sig_content = h; if (s_scr != SCR_TEXT && s_scr != SCR_TEST && s_scr != SCR_TOUCH) inval_content(); }
+    if (h != s_sig_content) { s_sig_content = h; if (s_scr != SCR_TEXT && s_scr != SCR_TEST && s_scr != SCR_TOUCH) inval_content(); }
     // Pegelanzeigen
     const float mic = c->mic == 1 ? c->jack_db : c->board_db;
     if (s_nmeter && (fabsf(mic - mic_last) > 0.7f || fabsf(c->out_db - out_last) > 0.7f || fabsf(c->peak_db - peak_last) > 0.7f)) {

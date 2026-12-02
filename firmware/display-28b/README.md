@@ -106,14 +106,39 @@ Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): e
 
 **Kanäle** (Startseite)
 
-- Jeder Kanal ist eine Kachel. Grüner Rand = wird gehört, roter Rand = du sprichst, gelber Punkt = jemand anderes spricht.
-- Oben auf die Kachel tippen: Hören an/aus. Regler: Lautstärke dieses Kanals.
+- Jeder Kanal ist eine Kachel. Grüner Rand = wird gehört, roter Rand = du sprichst.
+  Spricht jemand anderes, steht oben rechts ein **grüner Sprechpunkt mit dem Namen**.
+- Auf **AN / AUS** tippen: Hören an/aus. Regler: Lautstärke dieses Kanals.
+- Auf den **Namen des Kanals** tippen: Kanal hervorheben, siehe [Teilnehmerliste](#teilnehmerliste).
 - **TALK**: je nach Einstellung *Talk-Taste* (Audio-Seite) **halten** (sprechen, solange gedrückt) oder **umschalten** (jeder Druck wechselt).
   TALK auf einem Kanal, der aus ist, schaltet ihn zuerst ein.
 - 1 oder 2 Kanäle: große Kacheln untereinander. 3 und 4: Raster 2 × 2. Mehr: weitere Seiten, oben auf den Kacheln nach links/rechts wischen
   oder unten auf die Punkte tippen.
 - Ohne Server-Verbindung zeigt die Seite, was fehlt (kein WLAN, Server wird gesucht, PIN abgelehnt, Bodypack antwortet nicht)
   und bietet den passenden nächsten Schritt an. Darunter die Pegel von Mikrofon und Kopfhörer und eine TALK-Taste für den Test ohne Server.
+
+### Teilnehmerliste
+
+![Teilnehmer](../../docs/img/display-28b-teilnehmer.png)
+
+Ein Tipp auf den Namen eines Kanals hebt ihn hervor (blauer Rand). Oben bleibt die Bedienung des Kanals
+(Hören, Lautstärke, TALK), darunter stehen **alle Teilnehmer untereinander**:
+
+| Zeichen | Bedeutung |
+|---|---|
+| grüner Punkt, Name hell | spricht gerade. Alle Sprecher stehen zusätzlich oben rechts in der Karte |
+| Mikrofon grün | Talk offen und spricht |
+| Mikrofon weiß | Talk offen, gerade still |
+| Mikrofon durchgestrichen | Mikrofon in diesem Kanal zu |
+| Kopfhörer durchgestrichen | Headset stumm (hört diesen Kanal nicht) |
+| Name blau mit „(du)“ | dieses Bodypack |
+
+Mit den Pfeilen oben rechts oder durch Wischen zum nächsten Kanal, mit **Alle** (oder noch einmal auf „Kanäle“) zurück zur Übersicht.
+Mehr Teilnehmer als Platz: die Liste lässt sich rollen.
+
+Die Daten kommen vom NR_Com-Server (`members` im Device-Gateway, siehe [device-gateway-api.md](../../docs/device-gateway-api.md)).
+Liefert der Server sie noch nicht, steht in der Liste ein Hinweis, und die Kacheln zeigen nur den Sprechpunkt ohne Namen.
+Zum Ausprobieren ohne Server: `python tools/mock_gateway.py` lässt zufällig Benutzer sprechen und stumm schalten.
 
 **Audio:** Kopfhörer-Lautstärke und Hörverstärkung, Mikrofonpegel (mit Spitzenwert, Gate-Schwelle und CLIP-Anzeige), Verstärkung, Boost,
 Mikrofon-Auswahl, Rausch-Gate, Mithörton, Talk-Taste halten/umschalten.
@@ -125,7 +150,7 @@ Adresse, Port, PIN.
 (Betriebsart, Antenne, Codec, Bitrate, Paketlänge, Jitterbuffer), Info, Testbild, Touch-Test.
 
 **Drehgeber** (nur mit Trägerplatine): links = Kopfhörer-Lautstärke, drücken = zurück zu den Kanälen.
-Rechts = Kanal wählen (blauer Rand), drücken = Hören an/aus, lang drücken = Talk umschalten. Ein/Aus-Taste kurz = Touch sperren/entsperren.
+Rechts = Kanal hervorheben (mit Teilnehmerliste), drücken = Hören an/aus, lang drücken = Talk umschalten. Ein/Aus-Taste kurz = Touch sperren/entsperren.
 
 ## Aufbau der Firmware
 
@@ -144,7 +169,7 @@ Rechts = Kanal wählen (blauer Rand), drücken = Hören an/aus, lang drücken = 
 sh firmware/display-28b/sim/build.sh
 ```
 
-baut `ui.c`, `gfx.c` und `fonts.c` mit gcc, stellt Bodypack und Finger nach und schreibt 21 Bilder nach
+baut `ui.c`, `gfx.c` und `fonts.c` mit gcc, stellt Bodypack und Finger nach und schreibt 26 Bilder nach
 `firmware/display-28b/sim/out`. So lässt sich jede Änderung an der Oberfläche ohne Board ansehen (braucht gcc und Python mit Pillow).
 
 ### Selbst bauen

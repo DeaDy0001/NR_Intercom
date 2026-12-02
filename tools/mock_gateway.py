@@ -37,6 +37,10 @@ lock = threading.Condition()
 rev = 1
 sessions = {}           # token -> session
 talkers = {c["id"]: 0 for c in CHANNELS}
+# Nachgestellte andere Benutzer je Kanal: [Name, spricht, Mikro zu, Headset stumm]
+NAMES = ["Anna", "Bernhard", "Christoph (Licht)", "Daniela", "Emil", "Franziska Kamera 2", "Gregor", "Hannah"]
+others = {c["id"]: [[n, False, True, False] for n in NAMES[i % 3:i % 3 + 3 + i]] for i, c in enumerate(CHANNELS)}
+F_SPEAKING, F_MIC_MUTED, F_HS_MUTED, F_ME, F_DEVICE = 1, 2, 4, 8, 16
 args = None
 
 
@@ -59,12 +63,20 @@ def new_session(dev_id, name, ip, rtp_port, ssrc):
     }
 
 
-def state_of(s):
+def state_of(s, with_members=False):
     chans = []
     for c in CHANNELS:
         st = s["ch"][c["id"]]
-        chans.append({**c, "joined": st["joined"], "talk": st["talk"], "volume": st["volume"],
-                      "talkers": talkers[c["id"]]})
+        ch = {**c, "joined": st["joined"], "talk": st["talk"], "volume": st["volume"],
+              "talkers": sum(1 for o in others[c["id"]] if o[1])}
+        if with_members:                              # nur auf Wunsch (&members=1), siehe device-gateway-api.md
+            mem = [{"name": o[0], "flags": (F_SPEAKING if o[1] else 0) | (F_MIC_MUTED if o[2] else 0)
+                    | (F_HS_MUTED if o[3] else 0)} for o in others[c["id"]]]
+            if st["joined"]:
+                mem.append({"name": f'{s["name"]} (Mock)',
+                            "flags": F_ME | F_DEVICE | (0 if st["talk"] else F_MIC_MUTED)})
+            ch["members"] = sorted(mem, key=lambda m: m["name"].lower())
+        chans.append(ch)
     return {"rev": rev, "user": f'{s["name"]} (Mock)', "channels": chans}
 
 
@@ -112,7 +124,7 @@ class Handler(BaseHTTPRequestHandler):
                 end = time.time() + wait
                 while rev == since and time.time() < end:
                     lock.wait(end - time.time())
-                st = state_of(s)
+                st = state_of(s, (q.get("members") or ["0"])[0] == "1")
             return self.send_json(200, st)
         self.send_json(404, {"error": "not-found"})
 
@@ -235,12 +247,21 @@ def discovery_loop():
 
 
 def sim_loop():
-    """Zufaellige Sprecher in den Kanaelen fuer die Aktivitaetsanzeige."""
+    """Zufaellig sprechende und stumme Benutzer in den Kanaelen (Sprechpunkt, Mute-Symbole)."""
     while True:
-        time.sleep(random.uniform(1.5, 4))
+        time.sleep(random.uniform(0.8, 3))
         c = random.choice(CHANNELS)["id"]
         with lock:
-            talkers[c] = 0 if talkers[c] else random.randint(1, 2)
+            o = random.choice(others[c])
+            r = random.random()
+            if o[1]:                                    # hoert auf zu sprechen, Mikro wieder zu
+                o[1], o[2] = False, True
+            elif r < 0.7:                               # Talk auf und spricht
+                o[1], o[2], o[3] = True, False, False
+            elif r < 0.85:
+                o[3] = not o[3]                         # Headset stumm / wieder an
+            else:
+                o[2] = not o[2]                         # Mikro offen, aber still
             bump()
 
 
