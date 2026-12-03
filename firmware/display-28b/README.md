@@ -178,6 +178,23 @@ Kanal, das spart Arbeitsspeicher.
 Liefert der Server sie noch nicht, steht in der Liste ein Hinweis, und die Kacheln zeigen nur den Sprechpunkt ohne Namen.
 Zum Ausprobieren ohne Server: `python tools/mock_gateway.py` lässt zufällig Benutzer sprechen und stumm schalten.
 
+### Externe Ein- und Ausgänge (Bereich „I/O“)
+
+![I/O](../../docs/img/display-28b-io.png)
+
+NR_Com kann Tonquellen und -ziele am Server-PC einbinden (Dante Virtual Soundcard, USB-Interface, Line-In, Lautsprecher).
+Gibt es welche, erscheint in der Leiste unten ein fünfter Bereich **I/O**:
+
+- **Eingänge:** AN/AUS = hören, Regler = Lautstärke (0–100). Der Ton kommt im selben Mix wie die Kanäle.
+  Beim ersten Einschalten eines Eingangs ist der Mix kurz (unter 1 s) still.
+- **Ausgänge:** **TALK** = sprechen, solange gehalten. **DAUER** = bleibt an, bis man noch einmal darauf tippt.
+  Regler = eigene Lautstärke auf diesem Ausgang (0–200 %, 100 = normal). Spricht ein anderer gerade darauf,
+  steht sein Name mit grünem Punkt oben rechts.
+- „Gerät fehlt“ (gelb) = das Gerät ist am Server nicht da, „deaktiviert“ = vom Admin abgeschaltet. Beides ist nicht bedienbar.
+- Lehnt der Server einen Befehl ab (kein Recht, deaktiviert, Tonweg nicht bereit), erscheint eine Meldung, und die Anzeige springt zurück.
+- Hören und Lautstärken merkt sich der Server je Benutzer. **Sprechen wird nie gemerkt**: nach jedem Anmelden ist es aus.
+- Mit dem Drehgeber: AN/AUS, Regler und DAUER sind erreichbar; TALK (halten) geht nur per Touch.
+
 **Audio:** Kopfhörer-Lautstärke und Hörverstärkung, Mikrofonpegel (mit Spitzenwert, Gate-Schwelle und CLIP-Anzeige), Verstärkung, Boost,
 Mikrofon-Auswahl, Rausch-Gate, Mithörton, Talk-Taste halten/umschalten.
 
@@ -223,7 +240,7 @@ Der Rahmen erscheint beim ersten Drehen und verschwindet, sobald man das Display
 sh firmware/display-28b/sim/build.sh
 ```
 
-baut `ui.c`, `gfx.c` und `fonts.c` mit gcc, stellt Bodypack und Finger nach und schreibt 37 Bilder nach
+baut `ui.c`, `gfx.c` und `fonts.c` mit gcc, stellt Bodypack und Finger nach und schreibt 43 Bilder nach
 `firmware/display-28b/sim/out`. So lässt sich jede Änderung an der Oberfläche ohne Board ansehen (braucht gcc und Python mit Pillow).
 
 ### Selbst bauen

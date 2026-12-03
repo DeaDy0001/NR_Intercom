@@ -28,6 +28,7 @@ static bool    s_send_channels = true;
 static int     s_sel = -1;              // am Display hervorgehobener Kanal: dessen Teilnehmer gehen mit
 static bool    s_send_members;
 static int64_t s_sel_t;                 // seit wann dieser Kanal hervorgehoben ist
+static bool    s_send_io = true;
 static bool    s_do_scan;
 static bool    s_do_disc;
 
@@ -236,6 +237,40 @@ static bool apply(const char *k, int v)
     return true;
 }
 
+// Externe Ein-/Ausgaenge: "AI i= id= o=<hoeren> v= st= n=<hex>", "AO i= t=<talk> v= st= b=<hex busy> n=<hex>",
+// danach "AE i=<Eingaenge> o=<Ausgaenge> ok=<1: Server liefert sie>"
+static void send_io(void)
+{
+    com_status_t st;
+    com_get_status(&st);
+    char b[200], name[2 * COM_NAME_LEN + 2], busy[2 * COM_NAME_LEN + 2];
+    com_in_t in;
+    com_out_t out;
+    int ni = 0, no = 0;
+    for (; ni < COM_MAX_IO && com_get_in(ni, &in); ni++) {
+        hex_enc(in.name, name, sizeof(name));
+        snprintf(b, sizeof(b), "AI i=%d o=%d v=%d st=%d n=%s\n", ni, in.on, in.vol, in.st, name);
+        send_line(b);
+    }
+    for (; no < COM_MAX_IO && com_get_out(no, &out); no++) {
+        hex_enc(out.name, name, sizeof(name));
+        hex_enc(out.busy, busy, sizeof(busy));
+        snprintf(b, sizeof(b), "AO i=%d t=%d v=%d st=%d b=%s n=%s\n", no, out.talk, out.vol, out.st, busy, name);
+        send_line(b);
+    }
+    snprintf(b, sizeof(b), "AE i=%d o=%d ok=%d\n", ni, no, st.io_ok);
+    send_line(b);
+}
+
+// Kurze Meldung fuer das Display (z. B. Befehl vom Server abgelehnt): "T <hex>"
+void link_send_note(const char *text)
+{
+    char b[140], h[130];
+    hex_enc(text, h, sizeof(h));
+    snprintf(b, sizeof(b), "T %s\n", h);
+    send_line(b);
+}
+
 // Taster des Drehgebers am Display: "K 1" gedrueckt, "K 0" losgelassen
 void link_send_key(bool down)
 {
@@ -284,6 +319,12 @@ static void handle_line(char *line)
         if (sel != s_sel) { s_sel = sel; s_sel_t = esp_timer_get_time(); }
         com_watch(sel);                                  // der Server schickt die Teilnehmer nur fuer diesen Kanal
         s_send_members = true;
+    } else if (!strcmp(cmd, "IO")) {                     // IO in|invol|out|outvol <index> <wert>
+        char *c = strtok(NULL, " \r\n"), *i = strtok(NULL, " \r\n"), *v = strtok(NULL, " \r\n");
+        if (c && i && v && (!strcmp(c, "in") || !strcmp(c, "invol") || !strcmp(c, "out") || !strcmp(c, "outvol")))
+            com_io(c, atoi(i), atoi(v));
+    } else if (!strcmp(cmd, "IOGET")) {
+        s_send_io = true;
     } else if (!strcmp(cmd, "CHGET")) {
         s_send_channels = true;
     } else if (!strcmp(cmd, "DISC")) {
@@ -332,7 +373,8 @@ static void link_task(void *arg)
     static char line[320];
     int n = 0;
     int64_t last_live = 0, last_set = 0, last_com = 0, last_ch = 0;
-    uint32_t sent_rev = 0;
+    uint32_t sent_rev = 0, sent_io_rev = 0;
+    int64_t last_io = 0;
     uint8_t buf[64];
     while (1) {
         int r = uart_read_bytes(LINK_UART, buf, sizeof(buf), pdMS_TO_TICKS(20));
@@ -384,6 +426,12 @@ static void link_task(void *arg)
         } else if (now - last_com > 1000000) {
             last_com = now;
             send_com();
+        }
+        if (cs.io_rev != sent_io_rev || s_send_io || now - last_io > 10000000) {   // Ein-/Ausgaenge nur bei Aenderung
+            sent_io_rev = cs.io_rev;
+            s_send_io = false;
+            last_io = now;
+            send_io();
         }
         if (s_send_settings || now - last_set > 5000000) {
             s_send_settings = false;

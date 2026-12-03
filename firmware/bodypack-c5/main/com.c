@@ -10,6 +10,7 @@
 #include "esp_timer.h"
 #include "esp_http_client.h"
 #include "cJSON.h"
+#include "jscan.h"
 #include "lwip/netdb.h"
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
@@ -35,6 +36,11 @@ static int s_mem_n, s_mem_ch = -1;             // Anzahl und Kanal-ID, zu der di
 static int s_watch = -1;                       // Kanal-ID, die der Server beobachten soll (-1 = keine)
 static int64_t s_watch_sent;                   // wann zuletzt an den Server gemeldet
 static bool s_watch_off;                       // Antwort mit Teilnehmern war nicht lesbar: in dieser Sitzung nicht mehr
+static com_in_t s_in[COM_MAX_IO];              // externe Eingaenge
+static com_out_t s_out[COM_MAX_IO];            // externe Ausgaenge
+static int64_t s_io_pending[2][COM_MAX_IO];    // lokale Aenderung, Server-Stand noch nicht abwarten ([0] ein, [1] aus)
+static uint32_t s_io_sig;                      // Pruefsumme der Ein-/Ausgaenge (fuer io_rev)
+void link_send_note(const char *text);         // link.c: kurze Meldung am Display
 static int64_t s_pending_until[COM_MAX_CH];   // lokale Aenderung, Server-Stand noch nicht abwarten
 static com_status_t s_st;
 static char s_token[48];
@@ -248,25 +254,46 @@ static bool find_server(char ip[16], uint16_t *port)
 }
 
 // ---------------------------------------------------------------- Zustand
+// Senden, solange in mindestens einem Kanal ODER auf mindestens einem Ausgang Talk an ist
 static void update_talk_locked(void)
 {
     bool any = false;
     for (int i = 0; i < s_st.nch; i++) any |= s_ch[i].joined && s_ch[i].talk;
+    for (int i = 0; i < s_st.nout; i++) any |= s_out[i].talk;
     g_talk = any;
 }
 
+static uint32_t fnv(uint32_t h, const void *p, size_t n)
+{
+    const uint8_t *b = p;
+    while (n--) { h ^= *b++; h *= 16777619u; }
+    return h;
+}
+
+static void io_changed_locked(void)             // io_rev nur erhoehen, wenn sich wirklich etwas geaendert hat
+{
+    uint32_t h = fnv(2166136261u, s_in, sizeof(com_in_t) * (size_t)s_st.nin);
+    h = fnv(h, s_out, sizeof(com_out_t) * (size_t)s_st.nout);
+    h = fnv(h, &s_st.nin, sizeof(s_st.nin));
+    h = fnv(h, &s_st.nout, sizeof(s_st.nout));
+    h = fnv(h, &s_st.io_ok, sizeof(s_st.io_ok));
+    if (h != s_io_sig) { s_io_sig = h; s_st.io_rev++; }
+}
+
+static void js_name(const char *v, char *out, size_t max, const char *def)
+{
+    if (!js_str(v, out, max)) strlcpy(out, def, max);
+}
+
+// Antwort von GET /state lesen. Ohne cJSON: die Antwort ist mehrere KB gross, der Baum dazu braeuchte
+// 20 KB und mehr vom freien RAM. jscan arbeitet direkt auf dem Text.
 static bool parse_state(const char *json, uint32_t *rev)
 {
-    cJSON *root = cJSON_Parse(json);
-    if (!root) return false;
-    const cJSON *jrev = cJSON_GetObjectItem(root, "rev");
-    const cJSON *jch = cJSON_GetObjectItem(root, "channels");
-    const cJSON *juser = cJSON_GetObjectItem(root, "user");
-    if (!cJSON_IsNumber(jrev) || !cJSON_IsArray(jch)) {
-        cJSON_Delete(root);
-        return false;
-    }
-    *rev = (uint32_t)jrev->valuedouble;
+    if (!js_valid(json)) return false;                     // auch: abgeschnitten, weil der Puffer zu klein war
+    const char *jrev = js_find(json, "rev");
+    const char *jch = js_find(json, "channels");
+    if (!jrev || !js_is_arr(jch)) return false;
+    *rev = (uint32_t)js_int(jrev, 0);
     int64_t now = esp_timer_get_time();
     xSemaphoreTake(s_lock, portMAX_DELAY);
     struct { int id; bool joined, talk; uint8_t volume; } old[COM_MAX_CH];   // nur was die Uebergangsregel braucht
@@ -276,33 +303,25 @@ static bool parse_state(const char *json, uint32_t *rev)
     }
     int n = 0;
     int mem_ch = -1;
-    const cJSON *c;
-    cJSON_ArrayForEach(c, jch) {
-        if (n >= COM_MAX_CH) break;
+    for (const char *c = js_first(jch); c && n < COM_MAX_CH; c = js_next(c)) {
         com_channel_t *ch = &s_ch[n];
-        const cJSON *v;
-        ch->id = (v = cJSON_GetObjectItem(c, "id")) && cJSON_IsNumber(v) ? v->valueint : -1;
-        v = cJSON_GetObjectItem(c, "name");
-        utf8_copy(ch->name, cJSON_IsString(v) ? v->valuestring : "?", sizeof(ch->name));
-        ch->joined = cJSON_IsTrue(cJSON_GetObjectItem(c, "joined"));
-        ch->talk = cJSON_IsTrue(cJSON_GetObjectItem(c, "talk"));
-        ch->volume = (v = cJSON_GetObjectItem(c, "volume")) && cJSON_IsNumber(v) ? v->valueint : 100;
-        ch->talkers = (v = cJSON_GetObjectItem(c, "talkers")) && cJSON_IsNumber(v) ? v->valueint : 0;
+        ch->id = (int)js_int(js_find(c, "id"), -1);
+        js_name(js_find(c, "name"), ch->name, sizeof(ch->name), "?");
+        ch->joined = js_true(js_find(c, "joined"));
+        ch->talk = js_true(js_find(c, "talk"));
+        ch->volume = (uint8_t)js_int(js_find(c, "volume"), 100);
+        ch->talkers = (uint8_t)js_int(js_find(c, "talkers"), 0);
         // wer gerade spricht (neuere Server), und fuer den beobachteten Kanal die Teilnehmer:
         // "members": [{ "name": "...", "flags": <Bits> }]
-        v = cJSON_GetObjectItem(c, "speaker");
-        utf8_copy(ch->speaker, cJSON_IsString(v) ? v->valuestring : "", sizeof(ch->speaker));
-        const cJSON *jm = cJSON_GetObjectItem(c, "members");
-        if (cJSON_IsArray(jm) && ch->id == s_watch) {
+        js_name(js_find(c, "speaker"), ch->speaker, sizeof(ch->speaker), "");
+        const char *jm = js_find(c, "members");
+        if (js_is_arr(jm) && ch->id == s_watch) {
             mem_ch = ch->id;
             s_mem_n = 0;
-            const cJSON *m;
-            cJSON_ArrayForEach(m, jm) {
-                if (s_mem_n >= COM_MAX_MEM) break;
+            for (const char *m = js_first(jm); m && s_mem_n < COM_MAX_MEM; m = js_next(m)) {
                 com_member_t *mm = &s_mem[s_mem_n++];
-                v = cJSON_GetObjectItem(m, "name");
-                utf8_copy(mm->name, cJSON_IsString(v) ? v->valuestring : "?", sizeof(mm->name));
-                mm->flags = (v = cJSON_GetObjectItem(m, "flags")) && cJSON_IsNumber(v) ? (uint8_t)v->valueint : 0;
+                js_name(js_find(m, "name"), mm->name, sizeof(mm->name), "?");
+                mm->flags = (uint8_t)js_int(js_find(m, "flags"), 0);
             }
         }
         // gerade lokal geaendert und Server hat es noch nicht uebernommen: lokalen Stand behalten
@@ -316,10 +335,41 @@ static bool parse_state(const char *json, uint32_t *rev)
     s_st.nch = n;
     s_st.rev++;
     s_mem_ch = mem_ch;
-    if (cJSON_IsString(juser)) strlcpy(s_st.user, juser->valuestring, sizeof(s_st.user));
+    char user[sizeof(s_st.user)];
+    if (js_str(js_find(json, "user"), user, sizeof(user))) strlcpy(s_st.user, user, sizeof(s_st.user));
+
+    // Externe Ein-/Ausgaenge: "io": { "in": [...], "out": [...] }
+    const char *io = js_find(json, "io");
+    s_st.io_ok = js_is_obj(io);
+    int ni = 0, no = 0;
+    for (const char *e = js_first(js_find(io, "in")); e && ni < COM_MAX_IO; e = js_next(e), ni++) {
+        com_in_t v;
+        memset(&v, 0, sizeof(v));
+        v.id = (int)js_int(js_find(e, "id"), -1);
+        js_name(js_find(e, "name"), v.name, sizeof(v.name), "?");
+        v.on = js_true(js_find(e, "on"));
+        v.vol = (uint8_t)js_int(js_find(e, "vol"), 100);
+        v.st = (uint8_t)js_int(js_find(e, "st"), 0);
+        if (ni < s_st.nin && s_in[ni].id == v.id && now < s_io_pending[0][ni]) { v.on = s_in[ni].on; v.vol = s_in[ni].vol; }
+        s_in[ni] = v;
+    }
+    for (const char *e = js_first(js_find(io, "out")); e && no < COM_MAX_IO; e = js_next(e), no++) {
+        com_out_t v;
+        memset(&v, 0, sizeof(v));
+        v.id = (int)js_int(js_find(e, "id"), -1);
+        js_name(js_find(e, "name"), v.name, sizeof(v.name), "?");
+        v.talk = js_true(js_find(e, "talk"));
+        v.vol = (uint8_t)js_int(js_find(e, "vol"), 100);
+        v.st = (uint8_t)js_int(js_find(e, "st"), 0);
+        js_name(js_find(e, "busy"), v.busy, sizeof(v.busy), "");
+        if (no < s_st.nout && s_out[no].id == v.id && now < s_io_pending[1][no]) { v.talk = s_out[no].talk; v.vol = s_out[no].vol; }
+        s_out[no] = v;
+    }
+    s_st.nin = ni;
+    s_st.nout = no;
+    io_changed_locked();
     update_talk_locked();
     xSemaphoreGive(s_lock);
-    cJSON_Delete(root);
     return true;
 }
 
@@ -329,6 +379,9 @@ static void go_offline(void)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_st.nch = 0;
     s_st.rev++;
+    s_st.nin = s_st.nout = 0;                  // Sitzung zu Ende: Sprechen auf allen Ausgaengen ist am Server aus
+    s_st.io_ok = false;
+    io_changed_locked();
     s_st.server_ip[0] = 0;
     g_talk = false;
     xSemaphoreGive(s_lock);
@@ -410,6 +463,63 @@ void com_talk_all(bool on)
     }
 }
 
+bool com_channels_talking(void)
+{
+    bool any = false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (int i = 0; i < s_st.nch; i++) any |= s_ch[i].joined && s_ch[i].talk;
+    xSemaphoreGive(s_lock);
+    return any;
+}
+
+// Externe Ein-/Ausgaenge bedienen: sofort lokal uebernehmen (Anzeige, Senden), Befehl an den Server
+void com_io(const char *cmd, int idx, int value)
+{
+    const bool is_out = cmd[0] == 'o', is_vol = strstr(cmd, "vol") != NULL;
+    cmd_t c = { .value = value };
+    strlcpy(c.cmd, cmd, sizeof(c.cmd));
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool off = !is_vol && value == 0;                            // ausschalten geht immer
+    if (idx < 0 || idx >= (is_out ? s_st.nout : s_st.nin) || s_st.state != COM_ONLINE ||
+        (!off && (is_out ? s_out[idx].st : s_in[idx].st) != 0)) {     // fehlt oder deaktiviert: nicht bedienbar
+        xSemaphoreGive(s_lock);
+        return;
+    }
+    if (is_out) {
+        c.ch_id = s_out[idx].id;
+        if (is_vol) s_out[idx].vol = (uint8_t)(value < 0 ? 0 : value > 200 ? 200 : value);
+        else s_out[idx].talk = value != 0;
+        c.value = is_vol ? s_out[idx].vol : value != 0;
+    } else {
+        c.ch_id = s_in[idx].id;
+        if (is_vol) s_in[idx].vol = (uint8_t)(value < 0 ? 0 : value > 100 ? 100 : value);
+        else s_in[idx].on = value != 0;
+        c.value = is_vol ? s_in[idx].vol : value != 0;
+    }
+    s_io_pending[is_out][idx] = esp_timer_get_time() + 1500000;
+    io_changed_locked();
+    update_talk_locked();
+    xSemaphoreGive(s_lock);
+    if (xQueueSend(s_q, &c, 0) != pdTRUE) ESP_LOGW(TAG, "Befehlswarteschlange voll");
+}
+
+// Der Server hat einen Ein-/Ausgangs-Befehl abgelehnt: lokale Aenderung zuruecknehmen (vor allem: nicht weitersenden)
+static void io_rejected(const cmd_t *c, int status)
+{
+    const bool is_out = c->cmd[0] == 'o', is_vol = strstr(c->cmd, "vol") != NULL;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (int i = 0; i < (is_out ? s_st.nout : s_st.nin); i++) {
+        if ((is_out ? s_out[i].id : s_in[i].id) != c->ch_id) continue;
+        s_io_pending[is_out][i] = 0;
+        if (!is_vol && c->value) { if (is_out) s_out[i].talk = false; else s_in[i].on = false; }
+    }
+    io_changed_locked();
+    update_talk_locked();
+    xSemaphoreGive(s_lock);
+    link_send_note(status == 403 ? "Kein Recht für diesen Ein-/Ausgang" : status == 409 ? "Ein-/Ausgang ist deaktiviert" :
+                   status == 503 ? "Tonweg am Server nicht bereit" : "Server hat den Befehl abgelehnt");
+}
+
 static void cmd_task(void *arg)
 {
     static char resp[160];
@@ -444,6 +554,8 @@ static void cmd_task(void *arg)
             continue;
         }
         if (st == 400 && !strcmp(c.cmd, "watch")) continue;      // aelterer Server: kennt keine Teilnehmerliste
+        const bool io_cmd = !strncmp(c.cmd, "in", 2) || !strncmp(c.cmd, "out", 3);
+        if (io_cmd && st != 200 && st != 401) io_rejected(&c, st);
         if (st != 200) ESP_LOGW(TAG, "Befehl %s Kanal %d: HTTP %d %s", c.cmd, c.ch_id, st, resp);
     }
 }
@@ -495,7 +607,7 @@ static bool login(const char *ip, uint16_t *rtp_port)
 
 static void com_task(void *arg)
 {
-    static char buf[6144];                     // Kanalliste (16 Kanaele) plus die Teilnehmer EINES Kanals
+    static char buf[8192];                     // Kanalliste (16 Kanaele), Teilnehmer EINES Kanals, 16 + 16 Ein-/Ausgaenge
     char ip[16], url[160];
     while (1) {
         s_restart = false;
@@ -564,7 +676,7 @@ static void com_task(void *arg)
                 ESP_LOGI(TAG, "eigene Adresse %s -> %s, setze Sitzung fort", s_sess_ip, now_ip);
                 break;
             }
-            snprintf(url, sizeof(url), "%s/state?token=%s&since=%lu&wait=5000", s_base, s_token, (unsigned long)since);
+            snprintf(url, sizeof(url), "%s/state?token=%s&since=%lu&wait=5000&io=1", s_base, s_token, (unsigned long)since);
             int st = http_req(url, NULL, buf, sizeof(buf), 9000);
             if (st == 200 && parse_state(buf, &since)) { fails = 0; continue; }
             if (st == 200 && s_watch >= 0) {          // Antwort nicht lesbar (zu gross?): Teilnehmerliste abbestellen
@@ -615,6 +727,24 @@ int com_get_channels(com_channel_t *out, int max)
     memcpy(out, s_ch, n * sizeof(com_channel_t));
     xSemaphoreGive(s_lock);
     return n;
+}
+
+bool com_get_in(int idx, com_in_t *out)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool ok = idx >= 0 && idx < s_st.nin;
+    if (ok) *out = s_in[idx];
+    xSemaphoreGive(s_lock);
+    return ok;
+}
+
+bool com_get_out(int idx, com_out_t *out)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool ok = idx >= 0 && idx < s_st.nout;
+    if (ok) *out = s_out[idx];
+    xSemaphoreGive(s_lock);
+    return ok;
 }
 
 bool com_get_channel(int idx, com_channel_t *out)

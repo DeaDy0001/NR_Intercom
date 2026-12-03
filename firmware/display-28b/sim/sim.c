@@ -27,6 +27,11 @@ static int ota_pct = -1, bat_mv = 3920;
 static link_member_t mems[LINK_MAX_MEM];
 static int nmem = 0, sel = -1;
 static bool mem_ok = true;
+static link_in_t ins[LINK_MAX_IO];
+static link_out_t outs[LINK_MAX_IO];
+static int nin, nout;
+static bool io_ok;
+static char note[64];
 static const char *outdir = ".";
 
 // ---- Display
@@ -116,6 +121,37 @@ static void add_mem(const char *name, int flags)
 {
     snprintf(mems[nmem].name, sizeof(mems[nmem].name), "%s", name);
     mems[nmem++].flags = (uint8_t)flags;
+}
+bool link_get_io(link_in_t *in, int *ni, link_out_t *out, int *no, uint32_t *g)
+{
+    memcpy(in, ins, sizeof(ins)); memcpy(out, outs, sizeof(outs));
+    *ni = nin; *no = nout;
+    if (g) *g = gen;
+    return io_ok;
+}
+void link_io(const char *cmd, int i, int v)
+{
+    printf("  -> IO %s %d %d\n", cmd, i, v);
+    if (!strcmp(cmd, "in")) ins[i].on = v; else if (!strcmp(cmd, "invol")) ins[i].vol = v;
+    else if (!strcmp(cmd, "out")) outs[i].talk = v; else if (!strcmp(cmd, "outvol")) outs[i].vol = v;
+}
+bool link_take_note(char *o, size_t max)
+{
+    if (!note[0]) return false;
+    snprintf(o, max, "%s", note);
+    note[0] = 0;
+    return true;
+}
+static void add_in(const char *name, bool on, int vol, int st)
+{
+    snprintf(ins[nin].name, sizeof(ins[nin].name), "%s", name);
+    ins[nin].on = on; ins[nin].vol = vol; ins[nin++].st = st;
+}
+static void add_out(const char *name, int vol, const char *busy, int st)
+{
+    snprintf(outs[nout].name, sizeof(outs[nout].name), "%s", name);
+    snprintf(outs[nout].busy, sizeof(outs[nout].busy), "%s", busy);
+    outs[nout].vol = vol; outs[nout++].st = st;
 }
 void link_scan(void) { printf("  -> SCAN\n"); scanning = true; }
 bool link_scan_busy(void) { return scanning; }
@@ -302,6 +338,18 @@ int main(int argc, char **argv)
     ui_key(KEY_ENC2_PRESS, 1); run(300); shot("36-ein-drehgeber-audio");
     ui_key(KEY_ENC2_LONG, 1); run(300); shot("37-ein-drehgeber-lang-zurueck");
     tap(60, 80); run(200);
+    // externe Ein-/Ausgaenge: fuenfter Bereich "I/O"
+    add_in("Regie Rückweg", true, 80, 0); add_in("Dante Saal L/R", false, 60, 0); add_in("Line-In Pult", false, 100, 1);
+    add_out("PA Saal", 100, "Anna", 0); add_out("Durchsage Foyer", 120, "", 0); add_out("Lautsprecher Büro", 100, "", 2);
+    io_ok = true; run(300);
+    shot("38-leiste-mit-io");
+    tap(144, 600); run(200); shot("39-io-eingaenge");
+    drag(240, 500, 240, 150); shot("40-io-ausgaenge");
+    tp(TP_DOWN, 150, 330); run(150); shot("41-io-talk-gehalten");
+    tp(TP_UP, 150, 330); run(200);
+    tap(400, 330); run(200); shot("42-io-dauer");
+    snprintf(note, sizeof(note), "Kein Recht für diesen Ein-/Ausgang"); outs[0].talk = false; run(300); shot("43-io-abgelehnt");
+    run(2500); tap(48, 600); run(200);
     ota_pct = 42; run(200); shot("21-update");
     ota_pct = -1; run(200);
     return 0;

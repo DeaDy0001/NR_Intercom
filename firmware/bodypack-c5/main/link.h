@@ -9,7 +9,12 @@
 //            CH <i> join|leave|talk|vol <wert>   Kanal bedienen (i = Position in der Kanalliste)
 //            CHSEL <i>           Kanal am Display hervorgehoben (-1 = keiner): dessen Teilnehmer mitschicken
 //            CHGET, SCAN, WIFI, COM, DISC   Kanalliste, WLAN-Suche, WLAN setzen, Server setzen, Server suchen
+//            IO in|invol|out|outvol <i> <wert>   externen Ein-/Ausgang bedienen;  IOGET = Liste neu schicken
 // C5 -> S3:  K 1 / K 0           Taster des Drehgebers (GP7) gedrueckt / losgelassen
+//            AI i= o= v= st= n=<hex>            ein externer Eingang (hoeren, Lautstaerke, Zustand, Name)
+//            AO i= t= v= st= b=<hex> n=<hex>    ein externer Ausgang (Talk, Lautstaerke, Zustand, wer spricht, Name)
+//            AE i=<Anzahl> o=<Anzahl> ok=<1: Server liefert Ein-/Ausgaenge>
+//            T <hex>             kurze Meldung fuers Display (z. B. Befehl vom Server abgelehnt)
 // C5 -> S3:  S name=wert ...     Einstellungen (nach GET, nach jeder Aenderung und alle 5 s)
 //            L name=wert ...     Live-Werte alle 100 ms (Pegel, WLAN, Talk, Codec)
 //            N st=.. nch=..      Intercom-Status (1 Hz)

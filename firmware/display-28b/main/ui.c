@@ -3,6 +3,8 @@
 // Vier Bereiche in der Leiste unten:
 //   Kanäle   Kacheln je Intercom-Kanal: Hören an/aus, Lautstärke, grosse TALK-Taste.
 //            Auf den Namen tippen hebt den Kanal hervor: Teilnehmerliste mit Sprechpunkt und Mute-Symbolen
+//   I/O      (nur wenn der Server sie liefert) externe Ein-/Ausgänge am Server-PC: Eingänge hören mit Lautstärke,
+//            auf Ausgänge sprechen (TALK halten oder DAUER), Anzeige, wer gerade spricht
 //   Audio    Kopfhörer, Mikrofon (mit Pegelanzeige), Mithörton, Talk-Verhalten
 //   Netz     WLAN wählen (mit Tastatur fürs Passwort), Intercom-Server
 //   System   Helligkeit, Abdunkeln, Funk/Codec, Info, Testbild, Touch-Test
@@ -51,11 +53,11 @@
 #define RW     (DISP_W - 2 * RX)
 #define BAR_H  64                          // Titelzeile der Unterseiten
 
-typedef enum { SCR_HOME, SCR_AUDIO, SCR_NET, SCR_SYS,          // die vier Bereiche
+typedef enum { SCR_HOME, SCR_IO, SCR_AUDIO, SCR_NET, SCR_SYS,  // die Bereiche der Leiste unten (I/O nur bei Bedarf)
                SCR_WIFI, SCR_DISC, SCR_TEXT, SCR_INFO, SCR_TEST, SCR_TOUCH, SCR_COUNT } screen_t;
 
 enum {
-    ID_NONE, ID_TAB, ID_LOCK = ID_TAB + 4, ID_BACK, ID_HERO, ID_LOCAL_TALK, ID_PAGE,
+    ID_NONE, ID_TAB, ID_LOCK = ID_TAB + 5, ID_BACK, ID_HERO, ID_LOCAL_TALK, ID_PAGE,
     ID_FOCUS_BACK, ID_FOCUS_PREV, ID_FOCUS_NEXT,
     ID_BRIGHT, ID_DIM, ID_FLIP, ID_INFO, ID_TESTPAT, ID_TOUCHTEST,
     ID_WIFI_OPEN, ID_COM_TOGGLE, ID_COM_FIND, ID_COM_HOST, ID_COM_PORT, ID_COM_PIN,
@@ -63,6 +65,7 @@ enum {
     ID_CH_LISTEN = 100, ID_CH_TALK = 120, ID_CH_VOL = 140, ID_CH_SEL = 160,
     ID_BP_DEC = 200, ID_BP_INC = 220, ID_BP_SL = 240, ID_BP_CYC = 260, ID_BP_SEG = 280,   // SEG: + 4 * Eintrag + Wert
     ID_AP = 400, ID_SRV = 420,
+    ID_IN_ON = 440, ID_IN_VOL = 460, ID_OUT_TALK = 480, ID_OUT_LATCH = 500, ID_OUT_VOL = 520,
 };
 
 // ---------------------------------------------------------------- Zustand
@@ -83,6 +86,12 @@ static link_member_t s_mem[LINK_MAX_MEM];
 static int s_nmem = -1;                               // -1 = Liste noch nicht da
 static bool s_mem_ok;                                 // der Server liefert Teilnehmer
 static uint32_t s_sig_content;                        // Pruefsumme des angezeigten Zustands (poll)
+// externe Ein-/Ausgaenge am Server-PC (Audio-I/O)
+static link_in_t s_in[LINK_MAX_IO];
+static link_out_t s_out[LINK_MAX_IO];
+static int s_nin, s_nout;
+static bool s_io_ok;                                  // der Server liefert Ein-/Ausgaenge
+static bool s_out_latch[LINK_MAX_IO];                 // Dauersenden auf diesem Ausgang (nur hier gemerkt, nie gespeichert)
 static int64_t s_focus_t;                             // seit wann der Kanal hervorgehoben ist
 #define MEM_WAIT_US 6000000                           // so lange auf die Teilnehmerliste warten (der C5 meldet nach 3 s)
 static int s_bat_mv = -1, s_bat_pct = -1;
@@ -102,6 +111,19 @@ static const char *const DIM_N[] = { "nie", "15 s", "30 s", "1 min", "5 min" };
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 static bool is_tab(screen_t s) { return s <= SCR_SYS; }
+// Leiste unten: der Bereich I/O erscheint nur, wenn es Ein-/Ausgaenge gibt
+static bool io_avail(void) { return s_io_ok && s_nin + s_nout > 0; }
+static int tab_count(void) { return io_avail() ? 5 : 4; }
+static screen_t tab_scr(int i)
+{
+    static const screen_t all[5] = { SCR_HOME, SCR_IO, SCR_AUDIO, SCR_NET, SCR_SYS };
+    return io_avail() ? all[clampi(i, 0, 4)] : all[i <= 0 ? 0 : clampi(i + 1, 2, 4)];
+}
+static int tab_of(screen_t s)
+{
+    for (int i = 0; i < tab_count(); i++) if (tab_scr(i) == s) return i;
+    return 0;
+}
 static bool com_online(void) { return s_c5.online && s_c5.com_state == COM_ST_ONLINE; }
 
 static void inval_content(void) { gfx_invalidate(0, CY, DISP_W, DISP_H - CY); }
@@ -405,6 +427,16 @@ static void icon_lock(int cx, int cy, color_t c, bool locked)
 static void icon_grid(int cx, int cy, color_t c)
 {
     for (int i = 0; i < 4; i++) gfx_rrect(cx - 13 + (i & 1) * 15, cy - 13 + (i >> 1) * 15, 11, 11, 3, c);
+}
+
+static void icon_io(int cx, int cy, color_t c)             // zwei Pfeile: hinein und hinaus
+{
+    gfx_line(cx - 12, cy - 6, cx + 10, cy - 6, 2.8f, c);
+    gfx_line(cx + 5, cy - 11, cx + 11, cy - 6, 2.8f, c);
+    gfx_line(cx + 5, cy - 1, cx + 11, cy - 6, 2.8f, c);
+    gfx_line(cx - 10, cy + 6, cx + 12, cy + 6, 2.8f, c);
+    gfx_line(cx - 5, cy + 1, cx - 11, cy + 6, 2.8f, c);
+    gfx_line(cx - 5, cy + 11, cx - 11, cy + 6, 2.8f, c);
 }
 
 static void icon_sliders(int cx, int cy, color_t c, color_t bg)
@@ -760,29 +792,31 @@ hits:
 
 static void draw_nav(void)
 {
-    static const char *const names[4] = { "Kanäle", "Audio", "Netz", "System" };
-    const int y = DISP_H - NAV_H;
+    const int y = DISP_H - NAV_H, n = tab_count(), w = DISP_W / n;
     s_area = (rect_t){ 0, y, DISP_W, NAV_H };
     const bool vis = gfx_visible(0, y, DISP_W, NAV_H);
     if (vis) {
         gfx_fill_rect(0, y, DISP_W, NAV_H, C_SURF);
         gfx_fill_rect(0, y, DISP_W, 1, C_LINE);
     }
-    for (int i = 0; i < 4; i++) {
-        const int x = i * 120, cx = x + 60, cy = y + 30;
-        const bool act = (int)s_scr == i;
+    for (int i = 0; i < n; i++) {
+        const screen_t sc = tab_scr(i);
+        const int x = i * w, cx = x + w / 2, cy = y + 30;
+        const bool act = s_scr == sc;
         const color_t c = act ? C_ACCENT : C_DIM, bg = act ? C_SURF2 : C_SURF;
         if (vis) {
+            const char *name = "System";
             if (act || pressed(ID_TAB + i)) gfx_rrect(cx - 36, cy - 21, 72, 42, 21, C_SURF2);
-            switch (i) {
-            case 0: icon_grid(cx, cy, c); break;
-            case 1: icon_sliders(cx, cy, c, bg); break;
-            case 2: icon_wifi(cx, cy + 10, 0.92f, 3, c, c); break;
-            default: icon_gear(cx, cy, c); break;
+            switch (sc) {
+            case SCR_HOME:  icon_grid(cx, cy, c); name = "Kanäle"; break;
+            case SCR_IO:    icon_io(cx, cy, c); name = "I/O"; break;
+            case SCR_AUDIO: icon_sliders(cx, cy, c, bg); name = "Audio"; break;
+            case SCR_NET:   icon_wifi(cx, cy + 10, 0.92f, 3, c, c); name = "Netz"; break;
+            default:        icon_gear(cx, cy, c); break;
             }
-            gfx_text_box(&font_xs, x, y + 54, 120, ALIGN_CENTER, names[i], act ? C_TEXT : C_DIM);
+            gfx_text_box(&font_xs, x, y + 54, w, ALIGN_CENTER, name, act ? C_TEXT : C_DIM);
         }
-        hit(ID_TAB + i, x, y, 120, NAV_H, H_BTN);
+        hit(ID_TAB + i, x, y, w, NAV_H, H_BTN);
     }
 }
 
@@ -1086,6 +1120,105 @@ static void draw_home(void)
         for (int p = 0; p < pages; p++) gfx_circle(x0 + p * 22, y, p == s_page ? 6 : 4, p == s_page ? C_TEXT : C_FAINT);
         s_area = (rect_t){ 0, CY + CH - dots - 6, DISP_W, dots + 6 };
         hit(ID_PAGE, 120, CY + CH - dots - 10, 240, dots + 10, H_BTN);
+    }
+}
+
+// ---------------------------------------------------------------- externe Ein-/Ausgaenge (Audio-I/O am Server-PC)
+static const char *io_st_text(int st) { return st == 1 ? "Gerät fehlt" : st == 2 ? "deaktiviert" : ""; }
+
+static void io_in_card(int i)
+{
+    const link_in_t *e = &s_in[i];
+    const int x = RX, y = s_ly, w = RW, h = 118;
+    const bool ok = e->st == 0, on = e->on && ok;
+    s_area = (rect_t){ x, y, w, h };
+    if (gfx_visible(x, y, w, h)) {
+        char b[16];
+        gfx_rrect_frame(x, y, w, h, 20, 2, on ? C_LISTEN : C_LINE, C_SURF);
+        const char *st = io_st_text(e->st);
+        const int sw = st[0] ? gfx_text_width(&font_xs, st) + 12 : 0;
+        if (st[0]) gfx_text_box(&font_xs, x + w - 16 - sw, y + 17, sw, ALIGN_RIGHT, st, e->st == 1 ? C_WARN : C_FAINT);
+        gfx_text_fit(&font_m, x + 16, y + 12, w - 32 - sw, ALIGN_LEFT, e->name, ok ? C_TEXT : C_DIM);
+        const int px = x + 12, py = y + 56, pw = 108, ph = 46;
+        if (on) gfx_rrect(px, py, pw, ph, 23, pressed(ID_IN_ON + i) ? C_TEXT : C_LISTEN);
+        else gfx_rrect_frame(px, py, pw, ph, 23, 2, C_FAINT, pressed(ID_IN_ON + i) ? C_SURF3 : C_SURF);
+        icon_headphone(px + 30, py + 21, on ? C_BLACK : C_DIM);
+        gfx_text(&font_xs, px + 54, py + 12, on ? "AN" : "AUS", on ? C_BLACK : C_DIM);
+        slider_draw(x + 152, py + 23, w - 152 - 86, (float)e->vol / 100.0f, on ? C_TEXT : C_FAINT, pressed(ID_IN_VOL + i));
+        snprintf(b, sizeof(b), "%d", e->vol);
+        gfx_text_box(&font_m, x + w - 16 - 60, py + 6, 60, ALIGN_RIGHT, b, on ? C_TEXT : C_FAINT);
+    }
+    if (ok || e->on) hit(ID_IN_ON + i, x, y + 50, 132, 60, H_BTN);
+    if (ok) hit_ex(ID_IN_VOL + i, x + 126, y + 52, w - 126 - 60, 56, H_SLIDER, 26);
+    s_ly += h + 10;
+}
+
+static void io_out_card(int i)
+{
+    const link_out_t *e = &s_out[i];
+    const int x = RX, y = s_ly, w = RW, h = 204;
+    const bool ok = e->st == 0, talk = e->talk, latch = talk && s_out_latch[i];
+    s_area = (rect_t){ x, y, w, h };
+    if (gfx_visible(x, y, w, h)) {
+        char b[16];
+        const color_t bg = talk ? C_TALK_BG : C_SURF;
+        gfx_rrect_frame(x, y, w, h, 20, 2, talk ? C_TALK : C_LINE, bg);
+        // rechts oben: wer gerade darauf spricht, sonst der Zustand
+        int sw = 0;
+        const char *st = io_st_text(e->st);
+        if (st[0]) {
+            sw = gfx_text_width(&font_xs, st) + 12;
+            gfx_text_box(&font_xs, x + w - 16 - sw, y + 17, sw, ALIGN_RIGHT, st, e->st == 1 ? C_WARN : C_FAINT);
+        } else if (e->busy[0]) {
+            sw = gfx_text_width(&font_s, e->busy);
+            if (sw > 190) sw = 190;
+            gfx_text_fit(&font_s, x + w - 16 - sw, y + 15, sw, ALIGN_RIGHT, e->busy, C_LISTEN);
+            speak_dot(x + w - 16 - sw - 18, y + 28);
+            sw += 40;
+        }
+        gfx_text_fit(&font_m, x + 16, y + 12, w - 32 - sw, ALIGN_LEFT, e->name, ok ? C_TEXT : C_DIM);
+        // eigene Lautstaerke 0..200 %
+        slider_draw(x + 26, y + 78, w - 52 - 96, (float)e->vol / 200.0f, ok ? C_TEXT : C_FAINT, pressed(ID_OUT_VOL + i));
+        snprintf(b, sizeof(b), "%d %%", e->vol);
+        gfx_text_box(&font_s, x + w - 16 - 96, y + 65, 96, ALIGN_RIGHT, b, ok ? C_TEXT : C_FAINT);
+        // TALK (halten) und DAUER (bleibt an)
+        const int by = y + 112, bh = h - 112 - 10, dw = 136, tw_btn = w - 20 - dw - 8;
+        const color_t tf = talk || ok ? C_TEXT : C_FAINT;
+        gfx_rrect(x + 10, by, tw_btn, bh, 18, talk ? C_TALK : pressed(ID_OUT_TALK + i) ? C_SURF3 : C_SURF2);
+        const int tw = gfx_text_width(&font_l, "TALK"), tx = x + 10 + (tw_btn - tw - 36) / 2;
+        icon_mic(tx + 10, by + bh / 2 - 3, tf);
+        gfx_text(&font_l, tx + 36, by + (bh - font_l.line_h) / 2, "TALK", tf);
+        const int dx = x + w - 10 - dw;
+        if (latch) gfx_rrect(dx, by, dw, bh, 18, C_TEXT);
+        else gfx_rrect_frame(dx, by, dw, bh, 18, 2, ok ? C_FAINT : C_LINE, pressed(ID_OUT_LATCH + i) ? C_SURF3 : bg);
+        gfx_text_box(&font_s, dx, by + (bh - font_s.line_h) / 2, dw, ALIGN_CENTER, "DAUER", latch ? C_BLACK : ok ? C_TEXT : C_FAINT);
+    }
+    if (ok) hit_ex(ID_OUT_VOL + i, x, y + 50, w - 100, 56, H_SLIDER, 26);
+    if (ok || talk) {
+        hit(ID_OUT_TALK + i, x + 4, y + 108, w - 8 - 136 - 8, h - 110, H_PRESS);
+        hit(ID_OUT_LATCH + i, x + w - 10 - 136 - 4, y + 108, 144, h - 110, H_BTN);
+    }
+    s_ly += h + 10;
+}
+
+static void draw_io(void)
+{
+    list_begin(CY, CH);
+    if (s_nin) sec("Eingänge · hören");
+    for (int i = 0; i < s_nin; i++) io_in_card(i);
+    if (s_nout) sec("Ausgänge · sprechen");
+    for (int i = 0; i < s_nout; i++) io_out_card(i);
+    list_end();
+}
+
+static void io_out_talk(int i, bool down)                  // TALK: sprechen, solange gehalten (ausser DAUER ist an)
+{
+    if (i < 0 || i >= s_nout) return;
+    if (down) {
+        if (!s_out[i].talk) { s_out[i].talk = true; link_io("out", i, 1); }
+    } else if (!s_out_latch[i] && s_out[i].talk) {
+        s_out[i].talk = false;
+        link_io("out", i, 0);
     }
 }
 
@@ -1601,7 +1734,7 @@ static void frame(int x, int y, int w, int h, int r, float t, color_t c)   // nu
 }
 
 static bool kf_uses_channels(void) { return s_scr == SCR_HOME && com_online(); }   // dort waehlt er Kanaele
-static bool kf_on_tab(void) { return s_kf_show && s_kf_id > ID_TAB && s_kf_id < ID_TAB + 4; }  // Rahmen auf der Leiste
+static bool kf_on_tab(void) { return s_kf_show && s_kf_id > ID_TAB && s_kf_id < ID_TAB + tab_count(); }  // Rahmen auf der Leiste
 
 static const hit_t *nav_find(int id, int *idx)
 {
@@ -1658,6 +1791,7 @@ static void draw(void)
     gfx_fill_rect(0, 0, DISP_W, DISP_H, C_BG);
     switch (s_scr) {
     case SCR_HOME:  draw_home(); break;
+    case SCR_IO:    draw_io(); break;
     case SCR_AUDIO: draw_audio(); break;
     case SCR_NET:   draw_net(); break;
     case SCR_SYS:   draw_sys(); break;
@@ -1711,6 +1845,12 @@ static void slider_set(const hit_t *h, int x)
             link_channel(i, "vol", v);
             inval_rect(&h->area);
         }
+    } else if (id >= ID_IN_VOL && id < ID_IN_VOL + LINK_MAX_IO) {
+        const int i = id - ID_IN_VOL, v = ((int)(f * 100.0f + 2.5f)) / 5 * 5;
+        if (i < s_nin && v != s_in[i].vol) { s_in[i].vol = v; link_io("invol", i, v); inval_rect(&h->area); }
+    } else if (id >= ID_OUT_VOL && id < ID_OUT_VOL + LINK_MAX_IO) {
+        const int i = id - ID_OUT_VOL, v = ((int)(f * 200.0f + 2.5f)) / 5 * 5;
+        if (i < s_nout && v != s_out[i].vol) { s_out[i].vol = v; link_io("outvol", i, v); inval_rect(&h->area); }
     } else if (id >= ID_BP_SL && id < ID_BP_SL + BI_COUNT) {
         const int i = id - ID_BP_SL;
         const bp_item_t *it = &s_bp[i];
@@ -1749,12 +1889,28 @@ static void open_com_text(int target)
 static void click(const hit_t *h)
 {
     const int id = h->id;
-    if (id >= ID_TAB && id < ID_TAB + 4) {
-        if ((int)s_scr != id - ID_TAB) go((screen_t)(id - ID_TAB));
+    if (id >= ID_TAB && id < ID_TAB + 5) {
+        if (s_scr != tab_scr(id - ID_TAB)) go(tab_scr(id - ID_TAB));
         else if (s_scr == SCR_HOME) set_focus(-1);              // noch einmal "Kanäle": zurueck zur Uebersicht
         return;
     }
     if (id >= ID_CH_SEL && id < ID_CH_SEL + LINK_MAX_CH) { set_focus(id - ID_CH_SEL); return; }
+    if (id >= ID_IN_ON && id < ID_IN_ON + LINK_MAX_IO) {           // Eingang hoeren an/aus
+        const int i = id - ID_IN_ON;
+        if (i < s_nin) { s_in[i].on = !s_in[i].on; link_io("in", i, s_in[i].on); }
+        inval_rect(&h->area);
+        return;
+    }
+    if (id >= ID_OUT_LATCH && id < ID_OUT_LATCH + LINK_MAX_IO) {   // Dauersenden an/aus
+        const int i = id - ID_OUT_LATCH;
+        if (i < s_nout) {
+            const bool on = !(s_out[i].talk && s_out_latch[i]);
+            s_out_latch[i] = on;
+            if (s_out[i].talk != on) { s_out[i].talk = on; link_io("out", i, on); }
+        }
+        inval_rect(&h->area);
+        return;
+    }
     if (id >= ID_CH_LISTEN && id < ID_CH_LISTEN + LINK_MAX_CH) {
         const int i = id - ID_CH_LISTEN;
         if (i < s_nch) {
@@ -1855,6 +2011,8 @@ static void press(const hit_t *h, bool down)
         if (down) ch_talk_press(id - ID_CH_TALK); else ch_talk_release(id - ID_CH_TALK);
     } else if (id == ID_LOCAL_TALK) {
         local_talk(down);
+    } else if (id >= ID_OUT_TALK && id < ID_OUT_TALK + LINK_MAX_IO) {
+        io_out_talk(id - ID_OUT_TALK, down);
     }
     inval_rect(&h->area);
 }
@@ -2028,6 +2186,16 @@ static void slider_step(const hit_t *h, int steps)
         if (i >= s_nch) return;
         s_ch[i].volume = clampi(s_ch[i].volume + steps * 5, 0, 100);
         link_channel(i, "vol", s_ch[i].volume);
+    } else if (id >= ID_IN_VOL && id < ID_IN_VOL + LINK_MAX_IO) {
+        const int i = id - ID_IN_VOL;
+        if (i >= s_nin) return;
+        s_in[i].vol = clampi(s_in[i].vol + steps * 5, 0, 100);
+        link_io("invol", i, s_in[i].vol);
+    } else if (id >= ID_OUT_VOL && id < ID_OUT_VOL + LINK_MAX_IO) {
+        const int i = id - ID_OUT_VOL;
+        if (i >= s_nout) return;
+        s_out[i].vol = clampi(s_out[i].vol + steps * 5, 0, 200);
+        link_io("outvol", i, s_out[i].vol);
     } else if (id >= ID_BP_SL && id < ID_BP_SL + BI_COUNT) {
         bp_change(id - ID_BP_SL, steps);
     } else if (id == ID_BRIGHT) {
@@ -2114,7 +2282,7 @@ void ui_key(key_type_t type, int value)
         key_back();
         break;
     case KEY_ENC1_LONG:                                    // naechster Bereich: Kanaele, Audio, Netz, System
-        go(is_tab(s_scr) ? (screen_t)((s_scr + 1) % 4) : SCR_HOME);
+        go(is_tab(s_scr) ? tab_scr((tab_of(s_scr) + 1) % tab_count()) : SCR_HOME);
         if (s_scr != SCR_HOME) s_kf_show = true;
         break;
     case KEY_ENC2_TURN:
@@ -2129,7 +2297,7 @@ void ui_key(key_type_t type, int value)
             if (kf_on_tab()) {
                 const int t = s_kf_id - ID_TAB + value;
                 gfx_invalidate(0, nav_y, DISP_W, NAV_H);
-                if (t >= 1) { s_kf_id = ID_TAB + clampi(t, 1, 3); break; }
+                if (t >= 1) { s_kf_id = ID_TAB + clampi(t, 1, tab_count() - 1); break; }
                 s_kf_show = false;                         // zurueck auf den letzten Kanal
                 s_kf_id = 0;
                 if (s_nch) set_focus(s_nch - 1);
@@ -2161,7 +2329,7 @@ void ui_key(key_type_t type, int value)
                 s_kf_show = true; s_kf_key = 0; kb_inval_key(0);
             }
         } else if (kf_uses_channels() && kf_on_tab()) {    // Bereich wechseln
-            go((screen_t)(s_kf_id - ID_TAB));
+            go(tab_scr(s_kf_id - ID_TAB));
             s_kf_show = true;
         } else if (kf_uses_channels()) {                   // Hoeren an/aus
             if (s_focus >= 0 && s_focus < s_nch) {
@@ -2227,6 +2395,20 @@ static void poll(void)
     if (!hold) { memcpy(s_ch, ch, sizeof(s_ch)); s_nch = n; }   // waehrend ein Kanal bedient wird, gilt die eigene Anzeige
     bp_sync();
     cs_sync();
+    // externe Ein-/Ausgaenge; waehrend einer bedient wird, gilt die eigene Anzeige
+    const bool io_hold = s_tp.down && s_tp.h.id >= ID_IN_ON && s_tp.h.id < ID_OUT_VOL + LINK_MAX_IO;
+    if (!io_hold) {
+        const int tabs = tab_count();
+        s_io_ok = link_get_io(s_in, &s_nin, s_out, &s_nout, NULL) && com_online();
+        for (int i = 0; i < LINK_MAX_IO; i++) if (i >= s_nout || !s_out[i].talk) s_out_latch[i] = false;
+        if (tab_count() != tabs) {                        // Bereich I/O kommt dazu oder faellt weg
+            if (s_scr == SCR_IO && !io_avail()) go(SCR_HOME);
+            s_kf_id = 0;
+            gfx_invalidate(0, DISP_H - NAV_H, DISP_W, NAV_H);
+        }
+    }
+    char note[64];
+    if (link_take_note(note, sizeof(note))) toast(note);   // z. B. "Kein Recht für diesen Ein-/Ausgang"
     if (s_focus >= 0 && (!com_online() || s_focus >= s_nch)) set_focus(-1);
     if (s_focus >= 0) s_nmem = link_get_members(s_mem, LINK_MAX_MEM, &s_mem_ok);
     const c5_state_t *c = &s_c5;
@@ -2262,6 +2444,16 @@ static void poll(void)
     if (s_scr == SCR_WIFI) { const bool b = link_scan_busy(); FH(h, b); }
     if (s_scr == SCR_DISC) { const bool b = link_discover_busy(); FH(h, b); }
     if (s_scr == SCR_INFO) { const int64_t t = s_now / 1000000; FH(h, t); FH(h, c->lines); }
+    if (s_scr == SCR_IO) {
+        FH(h, s_nin); FH(h, s_nout);
+        for (int i = 0; i < s_nin; i++) {
+            h = fnv(h, s_in[i].name, strlen(s_in[i].name)); FH(h, s_in[i].on); FH(h, s_in[i].vol); FH(h, s_in[i].st);
+        }
+        for (int i = 0; i < s_nout; i++) {
+            h = fnv(h, s_out[i].name, strlen(s_out[i].name)); h = fnv(h, s_out[i].busy, strlen(s_out[i].busy));
+            FH(h, s_out[i].talk); FH(h, s_out[i].vol); FH(h, s_out[i].st); FH(h, s_out_latch[i]);
+        }
+    }
     if (h != s_sig_content) { s_sig_content = h; if (s_scr != SCR_TEXT && s_scr != SCR_TEST && s_scr != SCR_TOUCH) inval_content(); }
     // Pegelanzeigen
     const float mic = c->mic == 1 ? c->jack_db : c->board_db;
@@ -2360,7 +2552,7 @@ void ui_init(void)
 // ---------------------------------------------------------------- Konsole: status
 void ui_print_status(void)
 {
-    static const char *const scr_names[SCR_COUNT] = { "Kanäle", "Audio", "Netz", "System", "WLAN wählen", "Server suchen",
+    static const char *const scr_names[SCR_COUNT] = { "Kanäle", "Audio I/O", "Audio", "Netz", "System", "WLAN wählen", "Server suchen",
                                                       "Texteingabe", "Info", "Testbild", "Touch-Test" };
     c5_state_t c;
     plat_info_t pi;
@@ -2390,6 +2582,20 @@ void ui_print_status(void)
             printf("   %2d %-24s %s %s Lautst. %3d%s\n", i, ch[i].name, ch[i].joined ? "HOERT" : "aus  ",
                    ch[i].talk ? "TALK" : "    ", ch[i].volume, ch[i].talkers ? "  (jemand spricht)" : "");
         }
+    }
+    if (c.online) {
+        static link_in_t in[LINK_MAX_IO];
+        static link_out_t out[LINK_MAX_IO];
+        int ni = 0, no = 0;
+        const bool ok = link_get_io(in, &ni, out, &no, NULL);
+        printf("Externe Ein-/Ausgaenge: %s, %d Eingaenge, %d Ausgaenge\n", ok ? "vom Server geliefert" : "Server liefert keine", ni, no);
+        for (int i = 0; i < ni; i++)
+            printf("   Ein %2d %-24s %s Lautst. %3d%s\n", i, in[i].name, in[i].on ? "HOEREN" : "      ", in[i].vol,
+                   in[i].st == 1 ? "  GERAET FEHLT" : in[i].st == 2 ? "  deaktiviert" : "");
+        for (int i = 0; i < no; i++)
+            printf("   Aus %2d %-24s %s Lautst. %3d%s%s%s\n", i, out[i].name, out[i].talk ? "TALK" : "    ", out[i].vol,
+                   out[i].st == 1 ? "  GERAET FEHLT" : out[i].st == 2 ? "  deaktiviert" : "", out[i].busy[0] ? "  es spricht: " : "",
+                   out[i].busy);
     }
     printf("RAM: intern frei %u KB, PSRAM frei %u KB\n\n", pi.ram_int_kb, pi.ram_ps_kb);
 }

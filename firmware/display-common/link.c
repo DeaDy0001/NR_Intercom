@@ -29,6 +29,12 @@ static int s_nmem = -1;                  // -1 = fuer den gewaehlten Kanal noch 
 static bool s_mem_ok;                    // der Server liefert Teilnehmer
 static int s_sel = -1;                   // am Display hervorgehobener Kanal
 static void (*s_key_cb)(bool down);
+static link_in_t s_in[LINK_MAX_IO], s_in_new[LINK_MAX_IO];
+static link_out_t s_out[LINK_MAX_IO], s_out_new[LINK_MAX_IO];
+static int s_nin, s_nout;
+static bool s_io_ok;
+static uint32_t s_io_gen;
+static char s_note[64];
 static link_server_t s_srv[LINK_MAX_SRV];
 static int s_nsrv, s_nsrv_new;
 static bool s_discovering;
@@ -153,6 +159,47 @@ static void handle_line(char *line)
         hex_dec(s, ssid, sizeof(ssid));
         hex_dec(p, pass, sizeof(pass));
         ota_start(url, ssid, pass);
+        return;
+    }
+    if (line[0] == 'A' && line[1] == 'I') {             // externer Eingang
+        int i = kvi(line, "i", -1);
+        if (i < 0 || i >= LINK_MAX_IO) return;
+        link_in_t *e = &s_in_new[i];
+        e->on = kvi(line, "o", 0);
+        e->vol = kvi(line, "v", 100);
+        e->st = kvi(line, "st", 0);
+        e->name[0] = 0;
+        kvhex(line, "n", e->name, sizeof(e->name));
+        return;
+    }
+    if (line[0] == 'A' && line[1] == 'O') {             // externer Ausgang
+        int i = kvi(line, "i", -1);
+        if (i < 0 || i >= LINK_MAX_IO) return;
+        link_out_t *e = &s_out_new[i];
+        e->talk = kvi(line, "t", 0);
+        e->vol = kvi(line, "v", 100);
+        e->st = kvi(line, "st", 0);
+        e->name[0] = e->busy[0] = 0;
+        kvhex(line, "n", e->name, sizeof(e->name));
+        kvhex(line, "b", e->busy, sizeof(e->busy));
+        return;
+    }
+    if (line[0] == 'A' && line[1] == 'E') {             // Liste vollstaendig -> uebernehmen
+        int ni = kvi(line, "i", 0), no = kvi(line, "o", 0);
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        memcpy(s_in, s_in_new, sizeof(s_in));
+        memcpy(s_out, s_out_new, sizeof(s_out));
+        s_nin = ni < 0 ? 0 : ni > LINK_MAX_IO ? LINK_MAX_IO : ni;
+        s_nout = no < 0 ? 0 : no > LINK_MAX_IO ? LINK_MAX_IO : no;
+        s_io_ok = kvi(line, "ok", 0);
+        s_io_gen++;
+        xSemaphoreGive(s_lock);
+        return;
+    }
+    if (line[0] == 'T' && line[1] == ' ') {             // kurze Meldung vom C5
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        hex_dec(line + 2, s_note, sizeof(s_note));
+        xSemaphoreGive(s_lock);
         return;
     }
     if (line[0] == 'K' && line[1] == ' ') {             // Drehgeber-Taster am C5
@@ -303,7 +350,7 @@ static void link_task(void *arg)
         }
         if (!s_st.have_settings && now - last_get > 1000000) {
             last_get = now;
-            send("GET\n");
+            send("GET\nIOGET\n");                     // Einstellungen und externe Ein-/Ausgaenge anfordern
         }
     }
 }
@@ -355,6 +402,45 @@ void link_channel(int idx, const char *cmd, int value)
         s_ch_gen++;
     }
     xSemaphoreGive(s_lock);
+}
+
+bool link_get_io(link_in_t *in, int *nin, link_out_t *out, int *nout, uint32_t *gen)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    memcpy(in, s_in, sizeof(s_in));
+    memcpy(out, s_out, sizeof(s_out));
+    *nin = s_nin;
+    *nout = s_nout;
+    if (gen) *gen = s_io_gen;
+    const bool ok = s_io_ok;
+    xSemaphoreGive(s_lock);
+    return ok;
+}
+
+void link_io(const char *cmd, int idx, int value)
+{
+    char b[40];
+    snprintf(b, sizeof(b), "IO %s %d %d\n", cmd, idx, value);
+    send(b);
+    // sofort lokal anzeigen, der C5 bestaetigt mit der naechsten Liste
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (idx >= 0 && idx < LINK_MAX_IO) {
+        if (!strcmp(cmd, "in")) s_in[idx].on = s_in_new[idx].on = value;
+        else if (!strcmp(cmd, "invol")) s_in[idx].vol = s_in_new[idx].vol = value;
+        else if (!strcmp(cmd, "out")) s_out[idx].talk = s_out_new[idx].talk = value;
+        else if (!strcmp(cmd, "outvol")) s_out[idx].vol = s_out_new[idx].vol = value;
+        s_io_gen++;
+    }
+    xSemaphoreGive(s_lock);
+}
+
+bool link_take_note(char *out, size_t max)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool have = s_note[0] != 0;
+    if (have) { snprintf(out, max, "%s", s_note); s_note[0] = 0; }
+    xSemaphoreGive(s_lock);
+    return have;
 }
 
 void link_on_key(void (*cb)(bool down))

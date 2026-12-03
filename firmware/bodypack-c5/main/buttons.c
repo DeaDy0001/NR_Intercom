@@ -27,7 +27,7 @@ static void on_press(int idx)
 {
     switch (idx) {
     case 0:
-        if (com_online()) com_talk_all(g_set.ptt_latch ? !g_talk : true);   // Intercom: alle betretenen Kanaele
+        if (com_online()) com_talk_all(g_set.ptt_latch ? !com_channels_talking() : true);   // alle betretenen Kanaele
         else if (g_set.ptt_latch) g_talk = !g_talk;
         else g_talk = true;
         break;

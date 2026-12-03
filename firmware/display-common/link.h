@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include "esp_err.h"
 
 // UART-Verbindung zum ESP32-C5 (Funk + Audio), Protokoll siehe firmware/bodypack-c5/main/link.h
@@ -69,6 +70,23 @@ typedef struct {
     bool secure;
 } link_ap_t;
 
+// Externe Ein-/Ausgaenge am Server-PC (Audio-I/O), wie com_in_t / com_out_t im C5
+#define LINK_MAX_IO 16
+typedef struct {
+    char name[24];
+    bool on;               // ich hoere diesen Eingang
+    int  vol;              // 0..100
+    int  st;               // 0 bereit, 1 Geraet am Server fehlt / Fehler, 2 deaktiviert
+} link_in_t;
+
+typedef struct {
+    char name[24];
+    bool talk;             // ich spreche gerade auf diesen Ausgang
+    int  vol;              // eigene Lautstaerke 0..200 (100 = normal)
+    int  st;
+    char busy[24];         // ein anderer spricht gerade darauf, sonst leer
+} link_out_t;
+
 enum { COM_ST_OFF, COM_ST_NOWIFI, COM_ST_SEARCH, COM_ST_PIN, COM_ST_ONLINE, COM_ST_ERROR };
 
 esp_err_t link_init(void);
@@ -79,6 +97,11 @@ int       link_get_channels(link_channel_t *out, int max, uint32_t *gen);   // g
 void      link_channel(int idx, const char *cmd, int value);              // join | leave | talk | vol
 // Teilnehmerliste: der C5 schickt sie nur fuer den am Display hervorgehobenen Kanal.
 void      link_select(int idx);                                           // -1 = kein Kanal hervorgehoben
+// Externe Ein-/Ausgaenge. Liefert false, solange der Server keine liefert (*gen aendert sich mit jeder neuen Liste).
+bool      link_get_io(link_in_t *in, int *nin, link_out_t *out, int *nout, uint32_t *gen);
+void      link_io(const char *cmd, int idx, int value);                   // in | invol | out | outvol
+// Kurze Meldungen vom C5 (z. B. "Kein Recht fuer diesen Ausgang"): einmal abholen, dann leer
+bool      link_take_note(char *out, size_t max);
 // Taster des Drehgebers, der im Testaufbau am C5 haengt (GP7): der C5 meldet "K 1" / "K 0"
 void      link_on_key(void (*cb)(bool down));
 // Liefert die Zahl der Teilnehmer, -1 = Liste noch nicht da. *supported = false: der Server liefert keine.

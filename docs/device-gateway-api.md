@@ -137,6 +137,36 @@ raus, weitere frühestens nach 100 ms. `rev` steigt nur, wenn sich der Inhalt de
 ein Weckruf ohne Änderung beantwortet den Long-Poll nicht. Umbenennungen haben im Server kein Ereignis, der neue
 Name kommt mit dem nächsten Abruf (≤ 5 s).
 
+#### Externe Ein-/Ausgänge: `&io=1`
+Hängt das Gerät `&io=1` an (`GET /state?token=…&since=…&wait=…&io=1`), enthält die Antwort zusätzlich die externen
+Ein- und Ausgänge des Projekts (Audio-I/O-Widget: Dante, USB-Interface, Line-In, Lautsprecher am Server-PC).
+Einmal gesendet gilt es für die ganze Sitzung. Firmware, die es nie sendet, bekommt das Feld nie.
+```json
+"io": {
+  "in":  [ { "id": 4, "name": "Regie Rückweg", "on": true,  "vol": 80, "st": 0 } ],
+  "out": [ { "id": 7, "name": "PA Saal", "talk": false, "vol": 100, "busy": "Anna", "st": 0 } ]
+}
+```
+| Feld | Bedeutung |
+|---|---|
+| `id` | Kennung für die Befehle unten (Ein- und Ausgänge zählen getrennt) |
+| `name` | Anzeigename, höchstens 24 Zeichen |
+| `in[].on` | dieser Benutzer hört den Eingang |
+| `in[].vol` | Lautstärke des Eingangs für diesen Benutzer, 0…100 |
+| `out[].talk` | dieser Benutzer spricht gerade auf den Ausgang |
+| `out[].vol` | eigene Lautstärke auf dem Ausgang, 0…200 (100 = unverändert) |
+| `out[].busy` | Name eines **anderen** Benutzers, der gerade auf den Ausgang spricht, sonst `""` |
+| `st` | `0` bereit · `1` Gerät am Server fehlt oder Fehler · `2` vom Admin deaktiviert |
+
+- Höchstens 16 Eingänge und 16 Ausgänge. Reihenfolge wie im Widget.
+- `rev` erhöht sich auch bei Änderungen an `io`; ein wartender Long-Poll wird sofort beantwortet (eigener Zustand,
+  Konfiguration geändert, jemand beginnt/beendet das Sprechen auf einem Ausgang).
+- Zustand ist je **Benutzer** gespeichert (wie im Browser): `on`/`vol` der Eingänge und `vol` der Ausgänge
+  überstehen Logout und Neustart. `talk` wird **nie** gespeichert - nach jedem Login ist es `false`.
+
+Umsetzung in NR_Com: Commit `250a4b2`. Das Bodypack hängt `&io=1` immer an; bei 16 Kanälen, 20 Teilnehmern und
+je 16 Ein-/Ausgängen ist die Antwort etwa 7 KB groß (Empfangspuffer im C5: 8 KB).
+
 Fehler: `401` → Sitzung unbekannt oder abgelaufen, das Gerät meldet sich neu an.
 
 ### `POST /device/v1/cmd`
@@ -148,6 +178,10 @@ Fehler: `401` → Sitzung unbekannt oder abgelaufen, das Gerät meldet sich neu 
 { "token": "9f2c…", "cmd": "speaking", "value": 1 }
 { "token": "9f2c…", "cmd": "watch",  "channel": 3, "value": 1 }
 { "token": "9f2c…", "cmd": "watch",  "value": 0 }
+{ "token": "9f2c…", "cmd": "in",     "channel": 4, "value": 1 }
+{ "token": "9f2c…", "cmd": "invol",  "channel": 4, "value": 80 }
+{ "token": "9f2c…", "cmd": "out",    "channel": 7, "value": 1 }
+{ "token": "9f2c…", "cmd": "outvol", "channel": 7, "value": 100 }
 ```
 Antwort `200 {"ok":true,"rev":18}`, Fehler `400/401/404 {"error":"…"}`.
 
@@ -159,6 +193,31 @@ Antwort `200 {"ok":true,"rev":18}`, Fehler `400/401/404 {"error":"…"}`.
 | `volume` | `setChannelSettings {channelId, settings:{channel_volume: value/100}}` | |
 | `speaking` | `speakingStatusChanged {isSpeaking: !!value}` | **ohne** `channel`. Das Gerät meldet 1, solange Talk an ist und sein Mikrofon-Gate offen ist (es wird gerade gesprochen), sonst 0. Nur bei Änderung, höchstens ca. 20× pro Sekunde. Für die Sprechanzeige (grünes Licht) im Browser. |
 | `watch` | (nur Gateway) | Beobachteten Kanal setzen: mit `channel` und `value: 1` schickt `/state` ab sofort `members` für diesen Kanal, `value: 0` (ohne `channel`) beendet das. Immer nur **ein** Kanal je Gerät, ein neues `watch` ersetzt das alte. Gilt bis zum Logout, auch über `/resume` hinweg. Das Gerät wiederholt den Befehl etwa alle 10 s; unverändert = keine Wirkung und **keine** neue `rev`. Bei einer Änderung erhöht sich `rev`, damit die Liste sofort kommt. Unbekannter Kanal `404 {"error":"channel"}`, `channel` keine Zahl `400 {"error":"channel"}`. |
+
+#### Befehle für externe Ein-/Ausgänge
+Bei diesen vier Befehlen trägt `channel` die `id` aus `io.in` bzw. `io.out` (nicht die eines Kanals).
+
+| `cmd` | `value` | Wirkung |
+|---|---|---|
+| `in` | `1` / `0` | Eingang hören / nicht mehr hören. Der Ton kommt im **selben RTP-Strom** wie die Kanäle (Mix-Minus). |
+| `invol` | `0…100` | Lautstärke dieses Eingangs für diesen Benutzer |
+| `out` | `1` / `0` | Auf den Ausgang sprechen an/aus. PTT (gedrückt = 1, losgelassen = 0) und Dauersenden sind für den Server dasselbe; das Gerät entscheidet. |
+| `outvol` | `0…200` | Eigene Lautstärke auf diesem Ausgang |
+
+Antwort `200 {"ok":true,"rev":…}`. Fehler:
+`404 {"error":"channel"}` unbekannte `id` · `400 {"error":"value"}` Wert außerhalb ·
+`403 {"error":"forbidden"}` dem Benutzer fehlt das Recht (Audio IN steuern / Audio OUT steuern) ·
+`409 {"error":"disabled"}` Ein-/Ausgang ist deaktiviert · `503 {"error":"audio"}` Tonweg am Server nicht bereit.
+
+- **Senden:** Das Gerät muss RTP senden, solange in mindestens einem Kanal `talk` **oder** auf mindestens einem
+  Ausgang `talk` an ist. Kanäle und Ausgänge sind unabhängig: Der Server reicht das Mikrofon nur dorthin weiter,
+  wo `talk` an ist.
+- **Sicherheit:** Ohne `out 1` verwirft der Server jedes Paket für diesen Ausgang. Endet die Sitzung (Logout,
+  Zeitüberschreitung, neuer Login), ist das Sprechen auf allen Ausgängen sofort aus.
+- **Erster Eingang ohne Kanal:** Ist das Gerät in keinem Kanal, entsteht der RTP-Strom vom Server erst mit dem ersten
+  `in 1` (wie beim ersten `join`).
+- Wer einen Eingang neu einschaltet, hat kurz (unter einer Sekunde) Stille im ganzen Mix, weil der Mix neu aufgebaut
+  wird; danach sind Aus-/Einschalten und Lautstärke ohne Unterbrechung.
 
 ### `POST /device/v1/resume`  (Sitzung fortsetzen, ohne Ab- und Anmelden)
 ```json

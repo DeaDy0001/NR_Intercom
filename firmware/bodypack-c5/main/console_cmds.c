@@ -490,6 +490,16 @@ static int cmd_com(int argc, char **argv)
                    ch.talk ? "TALK" : "    ", ch.volume, ch.talkers ? "  es spricht: " : "",
                    ch.talkers ? (ch.speaker[0] ? ch.speaker : "jemand") : "");
         }
+        static const char *const ST[3] = { "", "  GERAET FEHLT", "  deaktiviert" };
+        com_in_t in;
+        com_out_t out;
+        printf("Externe Ein-/Ausgaenge: %s, %d Eingaenge, %d Ausgaenge\n", st.io_ok ? "vom Server geliefert" : "Server liefert keine",
+               st.nin, st.nout);
+        for (int i = 0; com_get_in(i, &in); i++)
+            printf("  Ein %2d %-24s %s Lautst. %3d%%%s\n", i, in.name, in.on ? "HOEREN" : "      ", in.vol, ST[in.st > 2 ? 1 : in.st]);
+        for (int i = 0; com_get_out(i, &out); i++)
+            printf("  Aus %2d %-24s %s Lautst. %3d%%%s%s%s\n", i, out.name, out.talk ? "TALK" : "    ", out.vol,
+                   ST[out.st > 2 ? 1 : out.st], out.busy[0] ? "  es spricht: " : "", out.busy);
         printf("com find | com server auto | com on|off | com server <name/ip> [port] | com pin <pin> | com join|leave|talk|untalk <nr> | com vol <nr> <0..100>\n");
         return 0;
     }

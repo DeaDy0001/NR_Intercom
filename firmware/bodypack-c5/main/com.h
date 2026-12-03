@@ -41,6 +41,26 @@ typedef struct {
     char    speaker[COM_NAME_LEN];   // wer gerade spricht (ein anderer), leer = niemand oder Server zu alt
 } com_channel_t;
 
+// Externe Ein-/Ausgaenge am Server-PC (Audio-I/O: Dante, USB-Interface, Line-In, Lautsprecher)
+#define COM_MAX_IO 16
+
+typedef struct {
+    int     id;
+    char    name[COM_NAME_LEN];
+    bool    on;         // ich hoere diesen Eingang
+    uint8_t vol;        // 0..100
+    uint8_t st;         // 0 bereit, 1 Geraet am Server fehlt / Fehler, 2 vom Admin deaktiviert
+} com_in_t;
+
+typedef struct {
+    int     id;
+    char    name[COM_NAME_LEN];
+    bool    talk;       // ich spreche gerade auf diesen Ausgang
+    uint8_t vol;        // eigene Lautstaerke 0..200 (100 = normal)
+    uint8_t st;
+    char    busy[COM_NAME_LEN];   // ein anderer spricht gerade darauf, sonst leer
+} com_out_t;
+
 typedef struct {
     com_state_t state;
     char        server_ip[16];
@@ -48,6 +68,9 @@ typedef struct {
     char        msg[48];
     int         nch;
     uint32_t    rev;    // aendert sich bei jeder neuen Kanalliste
+    int         nin, nout;   // externe Ein-/Ausgaenge
+    uint32_t    io_rev;      // aendert sich nur, wenn sich an den Ein-/Ausgaengen etwas aendert
+    bool        io_ok;       // der Server liefert Ein-/Ausgaenge ("io" in /state)
 } com_status_t;
 
 #define COM_HOST_AUTO "auto"          // Server automatisch suchen (Broadcast, dann nr-com.local)
@@ -75,4 +98,9 @@ void      com_join(int idx, bool join);
 void      com_talk(int idx, bool on);
 void      com_volume(int idx, int value);
 void      com_talk_all(bool on);                    // Talk in allen betretenen Kanaelen (Taste 1, S3 Talk)
+bool      com_channels_talking(void);               // Talk in mindestens einem Kanal an (ohne Ausgaenge)
+// Externe Ein-/Ausgaenge. idx = Position in der jeweiligen Liste.
+bool      com_get_in(int idx, com_in_t *out);
+bool      com_get_out(int idx, com_out_t *out);
+void      com_io(const char *cmd, int idx, int value);   // "in" 0|1, "invol" 0..100, "out" 0|1, "outvol" 0..200
 const char *com_state_name(com_state_t s);

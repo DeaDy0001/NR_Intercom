@@ -41,6 +41,11 @@ talkers = {c["id"]: 0 for c in CHANNELS}
 NAMES = ["Anna", "Bernhard", "Christoph (Licht)", "Daniela", "Emil", "Franziska Kamera 2", "Gregor", "Hannah"]
 others = {c["id"]: [[n, False, True, False] for n in NAMES[i % 3:i % 3 + 3 + i]] for i, c in enumerate(CHANNELS)}
 F_SPEAKING, F_MIC_MUTED, F_HS_MUTED, F_ME, F_DEVICE = 1, 2, 4, 8, 16
+# Externe Ein-/Ausgaenge am Server-PC (Audio-I/O). st: 0 bereit, 1 Geraet fehlt, 2 deaktiviert
+IO_IN = [{"id": 4, "name": "Regie Rückweg", "st": 0}, {"id": 5, "name": "Dante Saal L/R", "st": 0},
+         {"id": 9, "name": "Line-In Pult", "st": 1}]
+IO_OUT = [{"id": 7, "name": "PA Saal", "st": 0, "busy": ""}, {"id": 8, "name": "Durchsage Foyer", "st": 0, "busy": ""},
+          {"id": 11, "name": "Lautsprecher Büro", "st": 2, "busy": ""}, {"id": 12, "name": "Gesperrt (kein Recht)", "st": 0, "busy": ""}]
 args = None
 
 
@@ -60,6 +65,9 @@ def new_session(dev_id, name, ip, rtp_port, ssrc):
         "last": time.time(),
         "ch": {c["id"]: {"joined": False, "talk": False, "volume": 100} for c in CHANNELS},
         "rx": 0, "tx": 0,
+        "io": False,                                   # &io=1 gesehen: gilt fuer die ganze Sitzung
+        "in": {e["id"]: {"on": False, "vol": 100} for e in IO_IN},
+        "out": {e["id"]: {"talk": False, "vol": 100} for e in IO_OUT},
     }
 
 
@@ -78,7 +86,13 @@ def state_of(s):
                             "flags": F_ME | F_DEVICE | (0 if st["talk"] else F_MIC_MUTED)})
             ch["members"] = sorted(mem, key=lambda m: m["name"].lower())[:20]
         chans.append(ch)
-    return {"rev": rev, "user": f'{s["name"]} (Mock)', "channels": chans}
+    st = {"rev": rev, "user": f'{s["name"]} (Mock)', "channels": chans}
+    if s.get("io"):
+        st["io"] = {"in": [{"id": e["id"], "name": e["name"], "on": s["in"][e["id"]]["on"], "vol": s["in"][e["id"]]["vol"],
+                            "st": e["st"]} for e in IO_IN],
+                    "out": [{"id": e["id"], "name": e["name"], "talk": s["out"][e["id"]]["talk"],
+                             "vol": s["out"][e["id"]]["vol"], "busy": e["busy"], "st": e["st"]} for e in IO_OUT]}
+    return st
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -125,6 +139,8 @@ class Handler(BaseHTTPRequestHandler):
                 end = time.time() + wait
                 while rev == since and time.time() < end:
                     lock.wait(end - time.time())
+                if (q.get("io") or ["0"])[0] == "1":
+                    s["io"] = True
                 st = state_of(s)
             return self.send_json(200, st)
         self.send_json(404, {"error": "not-found"})
@@ -146,6 +162,9 @@ class Handler(BaseHTTPRequestHandler):
                                 int(b.get("rtpPort", 5004)), int(b.get("ssrc", 0)))
                 if old:
                     s["ch"] = old["ch"]
+                    s["in"] = old["in"]                # on/vol bleiben je Benutzer gespeichert, talk nie
+                    for k, v in old["out"].items():
+                        s["out"][k]["vol"] = v["vol"]
                     s["watch"] = old.get("watch")
                     log(f"Login {s['name']}: bestehende Sitzung uebernommen (kein Ab-/Anmelden)")
                 if args.autojoin:
@@ -186,6 +205,33 @@ class Handler(BaseHTTPRequestHandler):
                         bump()
                         log(f"{s['name']}: beobachtet Kanal {want}")
                 return self.send_json(200, {"ok": True, "rev": rev})
+            if cmd in ("in", "invol", "out", "outvol"):   # externe Ein-/Ausgaenge: channel = id aus io
+                is_out = cmd.startswith("out")
+                lst = IO_OUT if is_out else IO_IN
+                e = next((x for x in lst if x["id"] == ch), None)
+                if not e:
+                    return self.send_json(404, {"error": "channel"})
+                try:
+                    v = int(val)
+                except (TypeError, ValueError):
+                    return self.send_json(400, {"error": "value"})
+                if cmd in ("in", "out") and v not in (0, 1) or cmd == "invol" and not 0 <= v <= 100 \
+                        or cmd == "outvol" and not 0 <= v <= 200:
+                    return self.send_json(400, {"error": "value"})
+                if "kein Recht" in e["name"]:
+                    log(f"{s['name']}: {cmd} {e['name']} -> 403 (zum Testen)")
+                    return self.send_json(403, {"error": "forbidden"})
+                if e["st"] == 2 and not (cmd in ("in", "out") and v == 0):
+                    return self.send_json(409, {"error": "disabled"})
+                if e["st"] == 1 and cmd in ("in", "out") and v == 1:
+                    return self.send_json(503, {"error": "audio"})
+                with lock:
+                    mine = s["out" if is_out else "in"][ch]
+                    mine[{"in": "on", "out": "talk"}.get(cmd, "vol")] = bool(v) if cmd in ("in", "out") else v
+                    bump()
+                    r = rev
+                log(f"{s['name']}: {cmd} {e['name']} = {v}")
+                return self.send_json(200, {"ok": True, "rev": r})
             if ch not in s["ch"]:
                 return self.send_json(404, {"error": "channel"})
             name = next(c["name"] for c in CHANNELS if c["id"] == ch)
@@ -268,6 +314,9 @@ def sim_loop():
                 o[1], o[2] = False, True
             elif r < 0.7:                               # Talk auf und spricht
                 o[1], o[2], o[3] = True, False, False
+            elif r < 0.78:                              # jemand spricht auf einen externen Ausgang / hoert auf
+                e = random.choice(IO_OUT[:2])
+                e["busy"] = "" if e["busy"] else random.choice(NAMES)
             elif r < 0.85:
                 o[3] = not o[3]                         # Headset stumm / wieder an
             else:
