@@ -38,6 +38,10 @@ typedef struct {
     char  com_ip[16];
     char  com_user[32];
     char  com_msg[48];
+    int   com_has_pw;      // Benutzer hat ein Passwort: 1 ja, 0 nein, -1 unbekannt (Server zu alt)
+    int   com_uid;         // Benutzer-ID, -1 unbekannt
+    char  com_role[24];    // Rolle (leer = unbekannt)
+    bool  com_pin_set;     // am C5 ist eine PIN eingetragen
 } c5_state_t;
 
 #define LINK_MAX_CH   16
@@ -87,7 +91,9 @@ typedef struct {
     char busy[24];         // ein anderer spricht gerade darauf, sonst leer
 } link_out_t;
 
-enum { COM_ST_OFF, COM_ST_NOWIFI, COM_ST_SEARCH, COM_ST_PIN, COM_ST_ONLINE, COM_ST_ERROR };
+enum { COM_ST_OFF, COM_ST_NOWIFI, COM_ST_SEARCH, COM_ST_PIN, COM_ST_ONLINE, COM_ST_ERROR,
+       COM_ST_NOPIN,      // abgemeldet, wartet auf die PIN
+       COM_ST_PASSWORD }; // PIN stimmt, Passwort fehlt oder ist falsch
 
 esp_err_t link_init(void);
 void      link_get(c5_state_t *st);
@@ -111,6 +117,9 @@ bool      link_scan_busy(void);
 int       link_get_scan(link_ap_t *out, int max);
 void      link_wifi(const char *ssid, const char *pass);
 void      link_com(bool on, int port, const char *host, const char *pin);
+void      link_login(const char *pin, const char *password);              // anmelden (Passwort optional, "" = keins)
+void      link_logout(void);                                              // abmelden, PIN vergessen
+void      link_profile(const char *field, const char *value);             // name | pin | password | nopassword
 
 typedef struct {
     char ip[16];

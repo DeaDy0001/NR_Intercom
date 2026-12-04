@@ -56,6 +56,8 @@ const char *com_state_name(com_state_t s)
     case COM_SEARCH:    return "suche Server";
     case COM_PIN_WRONG: return "PIN abgelehnt";
     case COM_ONLINE:    return "verbunden";
+    case COM_NO_PIN:    return "abgemeldet";
+    case COM_PASSWORD:  return "Passwort noetig";
     default:            return "Fehler";
     }
 }
@@ -105,6 +107,22 @@ static int http_req(const char *url, const char *body, char *resp, int resp_max,
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
     return status;
+}
+
+// Text als JSON-String schreiben (mit Anfuehrungszeichen), fuer Name, PIN und Passwort
+static void json_str(char *out, size_t max, const char *in)
+{
+    size_t o = 0;
+    if (max < 3) { if (max) out[0] = 0; return; }
+    out[o++] = '"';
+    for (; *in && o + 8 < max; in++) {
+        const unsigned char c = (unsigned char)*in;
+        if (c == '"' || c == '\\') { out[o++] = '\\'; out[o++] = (char)c; }
+        else if (c < 0x20) o += (size_t)snprintf(out + o, max - o, "\\u%04x", c);
+        else out[o++] = (char)c;
+    }
+    out[o++] = '"';
+    out[o] = 0;
 }
 
 static bool resolve(const char *host, char ip[16])
@@ -380,6 +398,9 @@ static void go_offline(void)
     s_st.nch = 0;
     s_st.rev++;
     s_st.nin = s_st.nout = 0;                  // Sitzung zu Ende: Sprechen auf allen Ausgaengen ist am Server aus
+    s_st.user_id = -1;
+    s_st.has_pw = -1;
+    s_st.role[0] = 0;
     s_st.io_ok = false;
     io_changed_locked();
     s_st.server_ip[0] = 0;
@@ -503,6 +524,67 @@ void com_io(const char *cmd, int idx, int value)
     if (xQueueSend(s_q, &c, 0) != pdTRUE) ESP_LOGW(TAG, "Befehlswarteschlange voll");
 }
 
+// ---------------------------------------------------------------- eigenes Profil aendern
+static char s_prof_field[12], s_prof_val[66];
+static volatile bool s_prof_pending;
+
+void com_profile(const char *field, const char *value)
+{
+    if (s_prof_pending) { link_send_note("Bitte warten, die letzte Änderung läuft noch"); return; }
+    strlcpy(s_prof_field, field, sizeof(s_prof_field));
+    strlcpy(s_prof_val, value ? value : "", sizeof(s_prof_val));
+    s_prof_pending = true;
+    if (s_q) { cmd_t c = { .cmd = "prof", .ch_id = -2 }; xQueueSend(s_q, &c, 0); }   // weckt den Befehls-Task
+}
+
+static void profile_run(void)
+{
+    static char resp[256];
+    char url[96], body[220], val[140];
+    s_prof_pending = false;
+    if (!s_token[0] || s_st.state != COM_ONLINE) { link_send_note("Nicht angemeldet"); return; }
+    const bool nopw = !strcmp(s_prof_field, "nopassword");
+    json_str(val, sizeof(val), s_prof_val);
+    snprintf(url, sizeof(url), "%s/profile", s_base);
+    if (nopw) snprintf(body, sizeof(body), "{\"token\":\"%s\",\"removePassword\":true}", s_token);
+    else snprintf(body, sizeof(body), "{\"token\":\"%s\",\"%s\":%s}", s_token, s_prof_field, val);
+    const int st = http_req(url, body, resp, sizeof(resp), 4000);
+    char err[24] = "";
+    js_str(js_find(resp, "error"), err, sizeof(err));
+    if (st == 200) {
+        const char *user = js_find(resp, "user");
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        char name[sizeof(s_st.user)];
+        if (js_str(js_find(user, "name"), name, sizeof(name)) && name[0]) strlcpy(s_st.user, name, sizeof(s_st.user));
+        const char *hp = js_find(user, "hasPassword");
+        if (hp) s_st.has_pw = js_true(hp);
+        else if (!strcmp(s_prof_field, "password")) s_st.has_pw = 1;
+        else if (nopw) s_st.has_pw = 0;
+        s_st.rev++;
+        xSemaphoreGive(s_lock);
+        // neue PIN bzw. neues Passwort merken, sonst klappt die naechste Anmeldung nicht
+        if (!strcmp(s_prof_field, "pin")) { strlcpy(g_set.com_pin, s_prof_val, sizeof(g_set.com_pin)); settings_save(); }
+        else if (!strcmp(s_prof_field, "password")) { strlcpy(g_set.com_pw, s_prof_val, sizeof(g_set.com_pw)); settings_save(); }
+        else if (nopw) { g_set.com_pw[0] = 0; settings_save(); }
+        link_send_note("Gespeichert");
+    } else if (st == 404 && !err[0]) {
+        link_send_note("Der Server kann das noch nicht (Update nötig)");
+    } else if (st == 400 && !strcmp(err, "pin-taken")) {
+        link_send_note("Diese PIN ist schon vergeben");
+    } else if (st == 400) {
+        link_send_note(!strcmp(s_prof_field, "pin") ? "PIN ungültig" : "Ungültige Eingabe");
+    } else if (st == 403) {
+        link_send_note("Ändern ist für diesen Benutzer nicht erlaubt");
+    } else if (st == 401) {
+        s_relogin = true;
+        link_send_note("Sitzung abgelaufen, bitte noch einmal");
+    } else {
+        char m[48];
+        snprintf(m, sizeof(m), "Fehler beim Speichern (HTTP %d)", st);
+        link_send_note(m);
+    }
+}
+
 // Der Server hat einen Ein-/Ausgangs-Befehl abgelehnt: lokale Aenderung zuruecknehmen (vor allem: nicht weitersenden)
 static void io_rejected(const cmd_t *c, int status)
 {
@@ -539,6 +621,7 @@ static void cmd_task(void *arg)
             speaking_sent = speaking;
             c = (cmd_t){ .cmd = "speaking", .ch_id = -1, .value = speaking };
         }
+        if (c.ch_id == -2) { if (s_prof_pending) profile_run(); continue; }    // Profil aendern
         if (!s_token[0]) continue;
         snprintf(url, sizeof(url), "%s/cmd", s_base);
         if (c.ch_id < 0)
@@ -564,45 +647,50 @@ static void cmd_task(void *arg)
 static bool login(const char *ip, uint16_t *rtp_port)
 {
     static char resp[384];
-    char url[96], body[200], mac[13];
+    char url[96], body[320], mac[13], jpin[40], jpw[140];
     net_get_mac_hex(mac);
     snprintf(url, sizeof(url), "%s/login", s_base);
+    json_str(jpin, sizeof(jpin), g_set.com_pin);
+    json_str(jpw, sizeof(jpw), g_set.com_pw);
     snprintf(body, sizeof(body),
-             "{\"pin\":\"%s\",\"deviceId\":\"%s\",\"deviceName\":\"Bodypack %s\",\"rtpPort\":%u,\"ssrc\":%lu}",
-             g_set.com_pin, mac, mac + 8, g_set.local_port, (unsigned long)rtp_get_ssrc());
+             "{\"pin\":%s,%s%s%s\"deviceId\":\"%s\",\"deviceName\":\"Bodypack %s\",\"rtpPort\":%u,\"ssrc\":%lu}",
+             jpin, g_set.com_pw[0] ? "\"password\":" : "", g_set.com_pw[0] ? jpw : "", g_set.com_pw[0] ? "," : "",
+             mac, mac + 8, g_set.local_port, (unsigned long)rtp_get_ssrc());
     int st = http_req(url, body, resp, sizeof(resp), 4000);
     if (st == 401) {
-        set_state(COM_PIN_WRONG, "PIN falsch");
+        // "pin": PIN unbekannt. "password-required": PIN stimmt, Passwort fehlt. "password": Passwort falsch.
+        char err[24] = "";
+        js_str(js_find(resp, "error"), err, sizeof(err));
+        if (!strcmp(err, "password-required")) set_state(COM_PASSWORD, "Passwort erforderlich");
+        else if (!strcmp(err, "password")) set_state(COM_PASSWORD, "Passwort falsch");
+        else set_state(COM_PIN_WRONG, "PIN falsch");
         return false;
     }
     if (st != 200) {
-        char m[48];
-        cJSON *e = cJSON_Parse(resp);
-        const cJSON *em = e ? cJSON_GetObjectItem(e, "error") : NULL;
-        snprintf(m, sizeof(m), "Login: HTTP %d %s", st, cJSON_IsString(em) ? em->valuestring : "");
-        cJSON_Delete(e);
+        char m[48], err[24] = "";
+        js_str(js_find(resp, "error"), err, sizeof(err));
+        snprintf(m, sizeof(m), "Login: HTTP %d %s", st, err);
         set_state(COM_ERROR, m);
         return false;
     }
-    cJSON *root = cJSON_Parse(resp);
-    const cJSON *tok = root ? cJSON_GetObjectItem(root, "token") : NULL;
-    const cJSON *rtp = root ? cJSON_GetObjectItem(root, "rtp") : NULL;
-    const cJSON *port = rtp ? cJSON_GetObjectItem(rtp, "port") : NULL;
-    const cJSON *user = root ? cJSON_GetObjectItem(root, "user") : NULL;
-    const cJSON *uname = user ? cJSON_GetObjectItem(user, "name") : NULL;
-    bool ok = cJSON_IsString(tok) && cJSON_IsNumber(port);
-    if (ok) {
-        strlcpy(s_token, tok->valuestring, sizeof(s_token));
-        *rtp_port = (uint16_t)port->valueint;
-        xSemaphoreTake(s_lock, portMAX_DELAY);
-        strlcpy(s_st.user, cJSON_IsString(uname) ? uname->valuestring : "", sizeof(s_st.user));
-        strlcpy(s_st.server_ip, ip, sizeof(s_st.server_ip));
-        xSemaphoreGive(s_lock);
-    } else {
+    if (!js_valid(resp)) { set_state(COM_ERROR, "Login-Antwort unvollstaendig"); return false; }
+    const char *tok = js_find(resp, "token"), *rtp = js_find(resp, "rtp"), *user = js_find(resp, "user");
+    const long port = js_int(js_find(rtp, "port"), -1);
+    if (!js_str(tok, s_token, sizeof(s_token)) || port <= 0 || port > 65535) {
+        s_token[0] = 0;
         set_state(COM_ERROR, "Login-Antwort unvollstaendig");
+        return false;
     }
-    cJSON_Delete(root);
-    return ok;
+    *rtp_port = (uint16_t)port;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (!js_str(js_find(user, "name"), s_st.user, sizeof(s_st.user))) s_st.user[0] = 0;
+    s_st.user_id = (int)js_int(js_find(user, "id"), -1);
+    const char *hp = js_find(user, "hasPassword");
+    s_st.has_pw = hp ? js_true(hp) : -1;                   // aeltere Server liefern das nicht
+    if (!js_str(js_find(user, "role"), s_st.role, sizeof(s_st.role))) s_st.role[0] = 0;
+    strlcpy(s_st.server_ip, ip, sizeof(s_st.server_ip));
+    xSemaphoreGive(s_lock);
+    return true;
 }
 
 static void com_task(void *arg)
@@ -615,7 +703,7 @@ static void com_task(void *arg)
         if (!g_set.com_on) { set_state(COM_OFF, ""); nap(2000); continue; }
         if (!net_is_connected()) { set_state(COM_NO_WIFI, "warte auf WLAN"); nap(500); continue; }
         if (!g_set.com_host[0]) strlcpy(g_set.com_host, COM_HOST_AUTO, sizeof(g_set.com_host));
-        if (!g_set.com_pin[0]) { set_state(COM_PIN_WRONG, "keine PIN eingetragen"); nap(2000); continue; }
+        if (!g_set.com_pin[0]) { set_state(COM_NO_PIN, "PIN am Display eingeben"); nap(60000); continue; }
 
         const bool autom = !strcmp(g_set.com_host, COM_HOST_AUTO);
         uint16_t http_port;
@@ -652,7 +740,12 @@ static void com_task(void *arg)
             }
         }
         if (!resumed) {
-            if (!login(ip, &rtp_port)) { nap(s_st.state == COM_PIN_WRONG ? 10000 : 3000); continue; }
+            if (!login(ip, &rtp_port)) {
+                // PIN oder Passwort falsch: erst nach einer neuen Eingabe wieder versuchen (com_restart weckt)
+                const bool auth = s_st.state == COM_PIN_WRONG || s_st.state == COM_PASSWORD;
+                nap(auth ? 600000 : 3000);
+                continue;
+            }
             strlcpy(s_srv_ip, ip, sizeof(s_srv_ip));
             s_srv_port = http_port;
         }
@@ -707,6 +800,18 @@ static void com_task(void *arg)
 }
 
 // ---------------------------------------------------------------- Schnittstelle
+void com_logout(void)                // Display "Abmelden": sofort als abgemeldet zeigen, der Task meldet am Server ab
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_st.user[0] = 0;
+    s_st.role[0] = 0;
+    s_st.user_id = -1;
+    s_st.has_pw = -1;
+    xSemaphoreGive(s_lock);
+    set_state(COM_NO_PIN, "Abgemeldet");
+    com_restart();
+}
+
 void com_restart(void)
 {
     s_restart = true;
@@ -793,6 +898,8 @@ esp_err_t com_init(void)
 {
     s_lock = xSemaphoreCreateMutex();
     s_q = xQueueCreate(16, sizeof(cmd_t));
+    s_st.user_id = -1;
+    s_st.has_pw = -1;
     if (!s_lock || !s_q) return ESP_ERR_NO_MEM;
     if (xTaskCreate(com_task, "com", 6144, NULL, 5, &s_task) != pdPASS ||
         xTaskCreate(cmd_task, "com_cmd", 4096, NULL, 5, NULL) != pdPASS) {

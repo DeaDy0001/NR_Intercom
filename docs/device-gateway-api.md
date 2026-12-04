@@ -53,10 +53,13 @@ Ohne Login. Dient zum Finden und Prüfen des Servers.
 
 ### `POST /device/v1/login`
 ```json
-{ "pin": "1234", "deviceId": "3cdc758b081c", "deviceName": "Bodypack", "rtpPort": 5004, "ssrc": 305419896 }
+{ "pin": "1234", "password": "geheim", "deviceId": "3cdc758b081c", "deviceName": "Bodypack", "rtpPort": 5004, "ssrc": 305419896 }
 ```
 - `pin`: PIN eines in NR_Com angelegten Benutzers (z. B. „Bodypack 1“), geprüft wie `POST /api/projects/:id/auth/pin`
   für das aktive Projekt.
+- `password` (optional): nur nötig, wenn der Benutzer zur PIN ein Passwort hinterlegt hat
+  (`databaseService.authenticateWithPin(projectId, pin, password)`). Das Gerät schickt es erst, nachdem der Server
+  `password-required` gemeldet und der Benutzer es am Display eingegeben hat; danach bei jedem Login.
 - `deviceId`: MAC-Adresse ohne Doppelpunkte. Ein neuer Login mit derselben `deviceId` ersetzt die alte Sitzung.
 - `rtpPort`: UDP-Port des Geräts (Senden **und** Empfangen). Die Geräte-IP nimmt der Server aus der TCP-Verbindung
   (`req.socket.remoteAddress`, ohne `::ffff:`).
@@ -64,11 +67,17 @@ Ohne Login. Dient zum Finden und Prüfen des Servers.
 
 Antwort `200`:
 ```json
-{ "token": "9f2c…", "user": { "id": 7, "name": "Bodypack 1" }, "rtp": { "port": 40123 }, "pollMs": 5000 }
+{ "token": "9f2c…", "user": { "id": 7, "name": "Bodypack 1", "role": "Regie", "hasPassword": false },
+  "rtp": { "port": 40123 }, "pollMs": 5000 }
 ```
 - `rtp.port`: UDP-Port des PlainTransports auf dem Server. Das Gerät sendet an `<server-ip>:<rtp.port>`.
+- `user.role` (optional): Anzeigename der Rolle, das Display zeigt ihn im Profil. `user.hasPassword` (optional):
+  ob ein Passwort hinterlegt ist (Profil: „Passwort ändern“ bzw. „festlegen“, „Passwort entfernen“).
 
-Fehler: `401 {"error":"pin"}` (falsche PIN), `503 {"error":"no-project"}` (kein aktives Projekt).
+Fehler: `401 {"error":"pin"}` (PIN unbekannt), `401 {"error":"password-required"}` (PIN stimmt, Passwort fehlt),
+`401 {"error":"password"}` (Passwort falsch), `503 {"error":"no-project"}` (kein aktives Projekt).
+Das Gerät versucht es nach `pin`/`password`/`password-required` **nicht** von selbst erneut, sondern wartet auf
+eine neue Eingabe am Display (sonst würde eine falsche PIN den Server im Takt anfragen).
 
 ### `GET /device/v1/state?token=…&since=<rev>&wait=<ms>`
 Long-Poll. Ist `rev` auf dem Server ungleich `since`, kommt die Antwort sofort. Sonst wartet der Server bis zu
@@ -237,8 +246,24 @@ Antwort `200` wie beim Login (`token` ggf. dasselbe, `rtp.port` ggf. neu), zusä
 - **Login mit derselben `deviceId`** (z. B. nach einem Neustart des Geräts, das Token ist dann weg) übernimmt die
   bestehende Sitzung **an Ort und Stelle**: neues Token, neue Adresse, Kanäle bleiben, keine Verlassen-/Beitreten-Ereignisse.
 
+### `POST /device/v1/profile`  (eigenes Profil ändern)
+Wie `PUT /api/projects/users/:userId/self` im Browser, nur für den angemeldeten Benutzer des Tokens.
+Immer genau **ein** Feld je Anfrage:
+```json
+{ "token": "…", "name": "Michael" }
+{ "token": "…", "pin": "4711" }
+{ "token": "…", "password": "neues-passwort" }
+{ "token": "…", "removePassword": true }
+```
+Antwort `200 {"ok":true,"user":{"id":7,"name":"Michael","role":"Regie","hasPassword":true}}`.
+Fehler: `400 {"error":"pin-taken"}` (PIN schon vergeben), `400 {"error":"pin"}` (PIN ungültig, nicht 4 Ziffern),
+`400 {"error":"name"}` bzw. `{"error":"password"}` (ungültig), `403 {"error":"forbidden"}` (Benutzer darf sich
+nicht selbst ändern), `401` (Token unbekannt). Nach einer neuen PIN oder einem neuen Passwort bleibt die Sitzung
+bestehen; das Gerät merkt sich die neuen Werte für den nächsten Login. Ein Name ändert auch `user` in `/state`.
+
 ### `POST /device/v1/logout`
 `{ "token": "…" }` → `200 {"ok":true}`. Räumt auf wie ein Socket-Disconnect.
+Am Display „Abmelden“: das Gerät meldet sich ab, vergisst PIN und Passwort und wartet auf eine neue PIN.
 
 ---
 

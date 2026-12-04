@@ -10,7 +10,10 @@
 //            CHSEL <i>           Kanal am Display hervorgehoben (-1 = keiner): dessen Teilnehmer mitschicken
 //            CHGET, SCAN, WIFI, COM, DISC   Kanalliste, WLAN-Suche, WLAN setzen, Server setzen, Server suchen
 //            IO in|invol|out|outvol <i> <wert>   externen Ein-/Ausgang bedienen;  IOGET = Liste neu schicken
-// C5 -> S3:  K 1 / K 0           Taster des Drehgebers (GP7) gedrueckt / losgelassen
+//            LOGIN <pin hex> <pw hex> / LOGOUT    anmelden (PIN, optional Passwort) / abmelden (PIN vergessen)
+//            PROF name|pin|password|nopassword <wert hex>   eigenes Profil am Server aendern (Ergebnis als T-Zeile)
+// C5 -> S3:  N st= ... pw= uid= role=<hex> pin=   Intercom-Status, Benutzer hat Passwort, ID, Rolle, PIN eingetragen
+//            K 1 / K 0           Taster des Drehgebers (GP7) gedrueckt / losgelassen
 //            AI i= o= v= st= n=<hex>            ein externer Eingang (hoeren, Lautstaerke, Zustand, Name)
 //            AO i= t= v= st= b=<hex> n=<hex>    ein externer Ausgang (Talk, Lautstaerke, Zustand, wer spricht, Name)
 //            AE i=<Anzahl> o=<Anzahl> ok=<1: Server liefert Ein-/Ausgaenge>

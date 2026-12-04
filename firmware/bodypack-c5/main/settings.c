@@ -9,7 +9,7 @@
 static const char *TAG = "settings";
 #define SETTINGS_NS      "nrb"
 #define SETTINGS_KEY     "cfg"
-#define SETTINGS_VERSION 7
+#define SETTINGS_VERSION 8
 
 settings_t g_set;
 
@@ -45,6 +45,7 @@ void settings_reset(void)
     strlcpy(g_set.com_host, "auto", sizeof(g_set.com_host));   // Server im Netzwerk suchen
     g_set.com_port   = 3002;
     g_set.com_pin[0] = 0;
+    g_set.com_pw[0]  = 0;
     g_set.com_on     = 1;
     g_set.rx_gain_db = 12;
     strlcpy(g_set.ota_code, "nrintercom", sizeof(g_set.ota_code));
@@ -76,6 +77,7 @@ void settings_load(void)
         if (g_set.opus_cplx > 5) g_set.opus_cplx = 5;            // mehr passt weder in CPU noch in den Stack
         if (blob.version < 6) g_set.rx_gain_db = def.rx_gain_db;
         if (blob.version < 7) memcpy(g_set.ota_code, def.ota_code, sizeof(g_set.ota_code));
+        if (blob.version < 8) g_set.com_pw[0] = 0;
         if (blob.version < 4) {                              // Intercom-Felder neu
             memcpy(g_set.com_host, def.com_host, sizeof(g_set.com_host));
             g_set.com_port = def.com_port;

@@ -136,7 +136,8 @@ Update über WLAN (später, im Gehäuse): `lcd wlan`. Das Werkzeug weigert sich,
 
 ## Bedienung
 
-**Leiste oben:** WLAN (Stärke und Name), Intercom-Zustand, Schloss, Akku.
+**Leiste oben:** WLAN-Empfang, daneben **dein Name** (angemeldeter Benutzer), Intercom-Zustand, Schloss, Akku.
+Den WLAN-Namen zeigt das Profil bzw. der Bereich „Netz“.
 Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): einmal tippen sperrt, **gedrückt halten** entsperrt.
 
 **Kanäle** (Startseite)
@@ -149,8 +150,24 @@ Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): e
 - **∞ DAUER** = Dauersenden: einmal tippen schaltet ein (Taste wird weiß, TALK rot), noch einmal tippen aus.
   Solange DAUER an ist, ändert TALK nichts. Beide schalten einen Kanal, der aus ist, zuerst ein.
 - Auf den **Namen des Kanals** tippen: Kanal hervorheben, siehe [Teilnehmerliste](#teilnehmerliste).
-- Ohne Server-Verbindung zeigt die Seite, was fehlt (kein WLAN, Server wird gesucht, PIN abgelehnt, Bodypack antwortet nicht)
+- Ohne Server-Verbindung zeigt die Seite, was fehlt (kein WLAN, Server wird gesucht, Bodypack antwortet nicht); ohne PIN den Ziffernblock zum Anmelden
   und bietet den passenden nächsten Schritt an. Darunter die Pegel von Mikrofon und Kopfhörer und eine TALK-Taste für den Test ohne Server.
+
+### Profil, Anmelden und Abmelden
+
+- **Name oben links antippen** → „Mein Profil“: Name, Rolle, Server, WLAN (Name und Stärke).
+- **Name**, **PIN** (4 Ziffern) und **Passwort** ändern, **Passwort entfernen** (nur wenn eines hinterlegt ist).
+  Der Bodypack merkt sich neue PIN bzw. neues Passwort selbst. Braucht den Server mit `POST /device/v1/profile`
+  (siehe `docs/prompt-com-dev-9.md`); ältere Server melden „Der Server kann das noch nicht (Update nötig)“.
+- **Abmelden**: zweimal tippen (zur Sicherheit). Der Bodypack meldet sich ab und vergisst PIN und Passwort.
+- **Anmelden**: Die Startseite zeigt dann einen **Ziffernblock**. Nach der vierten Ziffer meldet sich der Bodypack
+  sofort an. Falsche PIN → „PIN falsch – bitte nochmal“.
+- **PIN mit Passwort** (optional in NR_Com): Nach der PIN erscheint „Passwort eingeben“ (Tastatur, Zeichen werden als
+  `*` angezeigt, das zuletzt getippte ist kurz lesbar). „Andere PIN“ geht zurück zum Ziffernblock.
+  Braucht den Server mit Passwort-Login (Prompt 9); bis dahin klappt die Anmeldung nur für Benutzer ohne Passwort.
+- Links unten im Ziffernblock: **Netzwerk** (Server-Adresse, WLAN), falls der falsche Server gefunden wurde.
+
+![Profil, Ziffernblock, PIN falsch, Passwort, Passwort-Eingabe, Profil mit Passwort](../../docs/img/display-28b-profil.png)
 
 ### Teilnehmerliste
 

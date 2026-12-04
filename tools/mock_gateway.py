@@ -6,7 +6,8 @@ Zum Testen des Bodypacks, bevor das echte Gateway in NR_Com fertig ist.
 Nur Python-Standardbibliothek. Start (Windows):  py tools\\mock_gateway.py
                                      (Linux):    python3 tools/mock_gateway.py
 
-- HTTP auf Port 3002 (/device/v1/hello, login, state, cmd, logout)
+- HTTP auf Port 3002 (/device/v1/hello, login, state, cmd, profile, logout)
+- Benutzer: PIN 1234 (ohne Passwort, mit --pin aenderbar) und PIN 5678 mit Passwort 'geheim'
 - RTP auf Port 40000: Was das Bodypack beim Sprechen schickt, kommt als "Mix" zurueck (Echo),
   sofern das Bodypack in mindestens einem Kanal ist. So hoert man sich selbst mit voller Funk-Latenz.
 - Server-Suche: antwortet auf "NRCOM_DISCOVER" an UDP 3010 (Bodypack: Server "automatisch")
@@ -59,8 +60,20 @@ def bump():
     lock.notify_all()
 
 
-def new_session(dev_id, name, ip, rtp_port, ssrc):
+# Benutzer des Projekts (wie NR_Com: PIN eindeutig, Passwort optional). PIN aus --pin wird beim Start eingetragen.
+USERS = [
+    {"id": 7, "name": "Michael (Mock)", "role": "Regie", "pin": "1234", "password": None},
+    {"id": 12, "name": "Anna (Mock)", "role": "Bühne", "pin": "5678", "password": "geheim"},
+]
+
+
+def user_json(u):
+    return {"id": u["id"], "name": u["name"], "role": u["role"], "hasPassword": bool(u["password"])}
+
+
+def new_session(dev_id, name, ip, rtp_port, ssrc, user=None):
     return {
+        "user": user,
         "deviceId": dev_id, "name": name, "ip": ip, "rtpPort": rtp_port, "ssrc": ssrc,
         "last": time.time(),
         "ch": {c["id"]: {"joined": False, "talk": False, "volume": 100} for c in CHANNELS},
@@ -86,7 +99,7 @@ def state_of(s):
                             "flags": F_ME | F_DEVICE | (0 if st["talk"] else F_MIC_MUTED)})
             ch["members"] = sorted(mem, key=lambda m: m["name"].lower())[:20]
         chans.append(ch)
-    st = {"rev": rev, "user": f'{s["name"]} (Mock)', "channels": chans}
+    st = {"rev": rev, "user": s["user"]["name"] if s.get("user") else f'{s["name"]} (Mock)', "channels": chans}
     if s.get("io"):
         st["io"] = {"in": [{"id": e["id"], "name": e["name"], "on": s["in"][e["id"]]["on"], "vol": s["in"][e["id"]]["vol"],
                             "st": e["st"]} for e in IO_IN],
@@ -150,16 +163,25 @@ class Handler(BaseHTTPRequestHandler):
         b = self.body()
         ip = self.client_address[0].replace("::ffff:", "")
         if u.path == "/device/v1/login":
-            if str(b.get("pin", "")) != args.pin:
+            user = next((u for u in USERS if u["pin"] == str(b.get("pin", ""))), None)
+            if not user:
                 log(f"Login abgelehnt von {ip}: falsche PIN '{b.get('pin')}'")
                 return self.send_json(401, {"error": "pin"})
+            if user["password"]:
+                pw = b.get("password")
+                if not pw:
+                    log(f"Login {user['name']}: Passwort fehlt")
+                    return self.send_json(401, {"error": "password-required"})
+                if pw != user["password"]:
+                    log(f"Login {user['name']}: Passwort falsch")
+                    return self.send_json(401, {"error": "password"})
             token = secrets.token_hex(16)
             with lock:
                 old = None
                 for t in [t for t, s in sessions.items() if s["deviceId"] == b.get("deviceId")]:
                     old = sessions.pop(t)              # gleiche deviceId: Sitzung UEBERNEHMEN, nicht neu
                 s = new_session(b.get("deviceId", "?"), b.get("deviceName", "Bodypack"), ip,
-                                int(b.get("rtpPort", 5004)), int(b.get("ssrc", 0)))
+                                int(b.get("rtpPort", 5004)), int(b.get("ssrc", 0)), user)
                 if old:
                     s["ch"] = old["ch"]
                     s["in"] = old["in"]                # on/vol bleiben je Benutzer gespeichert, talk nie
@@ -172,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
                 sessions[token] = s
                 bump()
             log(f"Login: {s['name']} {ip} RTP-Port {s['rtpPort']} SSRC {s['ssrc']:#x}")
-            return self.send_json(200, {"token": token, "user": {"id": 7, "name": f"{s['name']} (Mock)"},
+            return self.send_json(200, {"token": token, "user": user_json(user),
                                         "rtp": {"port": args.rtp_port}, "pollMs": 5000})
         s = self.session(b.get("token", ""))
         if not s:
@@ -184,8 +206,33 @@ class Handler(BaseHTTPRequestHandler):
                 s["ssrc"] = int(b.get("ssrc", s["ssrc"]))
                 s["suspended"] = False
             log(f"Resume {s['name']}: {old_ip} -> {ip} (Kanaele bleiben, kein Ab-/Anmelden)")
-            return self.send_json(200, {"token": b.get("token"), "user": {"id": 7, "name": f"{s['name']} (Mock)"},
+            return self.send_json(200, {"token": b.get("token"), "user": user_json(s["user"]),
                                         "rtp": {"port": args.rtp_port}, "pollMs": 5000, "resumed": True})
+        if u.path == "/device/v1/profile":            # eigenes Profil aendern (wie PUT /api/projects/users/:id/self)
+            user = s["user"]
+            with lock:
+                if "name" in b:
+                    name = str(b["name"]).strip()
+                    if not name or len(name) > 60:
+                        return self.send_json(400, {"error": "name"})
+                    user["name"] = name
+                if "pin" in b:
+                    pin = str(b["pin"])
+                    if not pin.isdigit() or len(pin) != 4:
+                        return self.send_json(400, {"error": "pin"})
+                    if any(u is not user and u["pin"] == pin for u in USERS):
+                        return self.send_json(400, {"error": "pin-taken"})
+                    user["pin"] = pin
+                if b.get("removePassword"):
+                    user["password"] = None
+                elif "password" in b:
+                    pw = str(b["password"])
+                    if len(pw) < 4:
+                        return self.send_json(400, {"error": "password"})
+                    user["password"] = pw
+                bump()
+            log(f"Profil {user['name']}: {', '.join(k for k in b if k != 'token')} geaendert")
+            return self.send_json(200, {"ok": True, "user": user_json(user)})
         if u.path == "/device/v1/logout":
             with lock:
                 sessions.pop(b.get("token"), None)
@@ -364,6 +411,7 @@ def main():
     p.add_argument("--no-sim", action="store_true", help="keine simulierten Sprecher")
     p.add_argument("--autojoin", action="store_true", help="nach dem Login automatisch in Kanal 'Regie'")
     args = p.parse_args()
+    USERS[0]["pin"] = args.pin
 
     threading.Thread(target=rtp_loop, daemon=True).start()
     threading.Thread(target=reaper, daemon=True).start()

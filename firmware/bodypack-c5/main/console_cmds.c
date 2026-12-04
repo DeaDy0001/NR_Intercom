@@ -97,9 +97,10 @@ void console_print_status(void)
            (unsigned)esp_get_minimum_free_heap_size());
     com_status_t cs;
     com_get_status(&cs);
-    printf("Com  : %s%s%s | Server %s:%u (%s), PIN %s, Benutzer '%s', %d Kanaele\n", com_state_name(cs.state),
+    printf("Com  : %s%s%s | Server %s:%u (%s), PIN %s%s, Benutzer '%s'%s%s, %d Kanaele\n", com_state_name(cs.state),
            cs.msg[0] ? " - " : "", cs.msg, g_set.com_host, g_set.com_port, cs.server_ip[0] ? cs.server_ip : "-",
-           g_set.com_pin[0] ? "gesetzt" : "FEHLT", cs.user, cs.nch);
+           g_set.com_pin[0] ? "gesetzt" : "FEHLT", g_set.com_pw[0] ? " + Passwort" : "", cs.user,
+           cs.role[0] ? " Rolle " : "", cs.role, cs.nch);
     com_channel_t ch;
     for (int i = 0; com_get_channel(i, &ch); i++) {
         if (!ch.joined && !ch.talkers) continue;         // nur Kanaele mit etwas Interessantem

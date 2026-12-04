@@ -216,6 +216,11 @@ static void handle_line(char *line)
         if (!kv(line, "ip", s_st.com_ip, sizeof(s_st.com_ip)) || !strcmp(s_st.com_ip, "-")) s_st.com_ip[0] = 0;
         kvhex(line, "user", s_st.com_user, sizeof(s_st.com_user));
         kvhex(line, "msg", s_st.com_msg, sizeof(s_st.com_msg));
+        s_st.com_has_pw = kvi(line, "pw", -1);
+        s_st.com_uid = kvi(line, "uid", -1);
+        s_st.com_role[0] = 0;
+        kvhex(line, "role", s_st.com_role, sizeof(s_st.com_role));
+        s_st.com_pin_set = kvi(line, "pin", 1);
         s_last_rx = esp_timer_get_time();
         xSemaphoreGive(s_lock);
         return;
@@ -527,6 +532,28 @@ void link_com(bool on, int port, const char *host, const char *pin)
     hex_enc(host, hh, sizeof(hh));
     hex_enc(pin, hp, sizeof(hp));
     snprintf(b, sizeof(b), "COM %d %d %s %s\n", on ? 1 : 0, port, hh, hp);
+    send(b);
+}
+
+void link_login(const char *pin, const char *password)
+{
+    char b[200], hp[34], hw[132];
+    hex_enc(pin, hp, sizeof(hp));
+    hex_enc(password ? password : "", hw, sizeof(hw));
+    snprintf(b, sizeof(b), "LOGIN %s %s\n", hp, hw);
+    send(b);
+}
+
+void link_logout(void)
+{
+    send("LOGOUT\n");
+}
+
+void link_profile(const char *field, const char *value)
+{
+    char b[180], hv[132];
+    hex_enc(value ? value : "", hv, sizeof(hv));
+    snprintf(b, sizeof(b), "PROF %s %s\n", field, hv);
     send(b);
 }
 

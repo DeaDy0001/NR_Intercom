@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <ctype.h>
 #include "gfx.h"
 #include "ui.h"
 #include "plat.h"
@@ -55,7 +56,7 @@
 #define BAR_H  64                          // Titelzeile der Unterseiten
 
 typedef enum { SCR_HOME, SCR_IO, SCR_AUDIO, SCR_NET, SCR_SYS,  // die Bereiche der Leiste unten (I/O nur bei Bedarf)
-               SCR_WIFI, SCR_DISC, SCR_TEXT, SCR_INFO, SCR_TEST, SCR_TOUCH, SCR_COUNT } screen_t;
+               SCR_WIFI, SCR_DISC, SCR_TEXT, SCR_INFO, SCR_TEST, SCR_TOUCH, SCR_PROFILE, SCR_COUNT } screen_t;
 
 enum {
     ID_NONE, ID_TAB, ID_LOCK = ID_TAB + 5, ID_BACK, ID_HERO, ID_LOCAL_TALK,
@@ -63,10 +64,13 @@ enum {
     ID_BRIGHT, ID_DIM, ID_FLIP, ID_INFO, ID_TESTPAT, ID_TOUCHTEST,
     ID_WIFI_OPEN, ID_COM_TOGGLE, ID_COM_FIND, ID_COM_HOST, ID_COM_PORT, ID_COM_PIN,
     ID_RESCAN, ID_REDISC, ID_SRV_AUTO, ID_OTA_OK, ID_ANY,
+    ID_ME, ID_PROF_NAME, ID_PROF_PIN, ID_PROF_PW, ID_PROF_NOPW, ID_PROF_LOGOUT, ID_PROF_LOGIN,
+    ID_PW_ENTER, ID_PIN_OTHER,
     ID_CH_LISTEN = 100, ID_CH_TALK = 120, ID_CH_VOL = 140, ID_CH_SEL = 160, ID_CH_LATCH = 180,
     ID_BP_DEC = 200, ID_BP_INC = 220, ID_BP_SL = 240, ID_BP_CYC = 260, ID_BP_SEG = 280,   // SEG: + 4 * Eintrag + Wert
     ID_AP = 400, ID_SRV = 420,
     ID_IN_ON = 440, ID_IN_VOL = 460, ID_OUT_TALK = 480, ID_OUT_LATCH = 500, ID_OUT_VOL = 520,
+    ID_PIN_KEY = 560,                      // Ziffernblock der Anmeldung: + 0..9, + 10 = loeschen
 };
 
 // ---------------------------------------------------------------- Zustand
@@ -107,6 +111,13 @@ static int64_t s_clip_until;
 static uint32_t s_last_clips;
 static int s_ota_last = -1;
 static plat_info_t s_info;
+// Anmeldung am Display: 4-stellige PIN, danach evtl. Passwort
+#define PIN_LEN 4
+static char s_pin_in[PIN_LEN + 1];                    // bisher getippte Ziffern
+static bool s_pin_wait;                               // PIN abgeschickt, Antwort des Servers steht aus
+static int64_t s_pin_t;                               // wann abgeschickt
+static bool s_pin_bad;                                // die zuletzt getippte PIN wurde abgelehnt
+static int64_t s_logout_arm;                          // "Abmelden" einmal getippt: bis dahin nochmal tippen
 
 static const int DIM_S[] = { 0, 15, 30, 60, 300 };
 static const char *const DIM_N[] = { "nie", "15 s", "30 s", "1 min", "5 min" };
@@ -127,6 +138,12 @@ static int tab_of(screen_t s)
     return 0;
 }
 static bool com_online(void) { return s_c5.online && s_c5.com_state == COM_ST_ONLINE; }
+static bool com_login(void)                             // der Bodypack wartet auf PIN oder Passwort
+{
+    if (!s_c5.online) return false;
+    const int st = s_c5.com_state;
+    return st == COM_ST_NOPIN || st == COM_ST_PIN || st == COM_ST_PASSWORD || (s_pin_wait && st == COM_ST_SEARCH);
+}
 
 static void inval_content(void) { gfx_invalidate(0, CY, DISP_W, DISP_H - CY); }
 static void inval_status(void) { gfx_invalidate(0, 0, DISP_W, SB_H); }
@@ -378,6 +395,8 @@ static const char *com_state_text(int st)
     case COM_ST_SEARCH: return "sucht Server";
     case COM_ST_PIN:    return "PIN abgelehnt";
     case COM_ST_ONLINE: return "verbunden";
+    case COM_ST_NOPIN:  return "nicht angemeldet";
+    case COM_ST_PASSWORD: return "Passwort nötig";
     default:            return "Fehler";
     }
 }
@@ -802,8 +821,13 @@ static void draw_status(void)
     const bool wifi = s_c5.online && s_c5.wifi;
     icon_wifi(30, 37, 1.0f, rssi_bars(wifi, s_c5.rssi), C_TEXT, C_FAINT);
     if (!wifi) gfx_line(16, 14, 44, 40, 2.6f, s_c5.online ? C_DIM : C_WARN);
+    // daneben: wer hier angemeldet ist (tippen: Profil)
+    if (pressed(ID_ME)) gfx_rrect(4, 5, 196, 42, 14, C_SURF2);
     if (!s_c5.online) gfx_text(&font_xs, 58, 15, "Bodypack?", C_WARN);
-    else gfx_text_fit(&font_xs, 58, 15, 144, ALIGN_LEFT, wifi ? s_c5.ssid : "kein WLAN", wifi ? C_TEXT : C_DIM);
+    else if (s_c5.com_user[0] && !com_login()) {
+        gfx_text_fit(&font_xs, 58, 15, 140, ALIGN_LEFT, s_c5.com_user, com_online() ? C_TEXT : C_DIM);
+    } else if (com_login()) gfx_text(&font_xs, 58, 15, "Anmelden", C_ACCENT);
+    else gfx_text_fit(&font_xs, 58, 15, 140, ALIGN_LEFT, wifi ? "nicht angemeldet" : "kein WLAN", C_DIM);
     // Intercom
     color_t cc = C_FAINT;
     const char *ct = "aus";
@@ -813,6 +837,8 @@ static void draw_status(void)
         case COM_ST_SEARCH: cc = C_WARN; ct = "suche"; break;
         case COM_ST_NOWIFI: cc = C_WARN; ct = "wartet"; break;
         case COM_ST_PIN:    cc = C_TALK; ct = "PIN"; break;
+        case COM_ST_NOPIN:  cc = C_WARN; ct = "PIN"; break;
+        case COM_ST_PASSWORD: cc = C_WARN; ct = "Passw."; break;
         case COM_ST_OFF:    break;
         default:            cc = C_TALK; ct = "Fehler"; break;
         }
@@ -837,6 +863,7 @@ static void draw_status(void)
     }
     if (s_locked) gfx_fill_rect(0, SB_H - 2, DISP_W, 2, C_WARN);
 hits:
+    hit(ID_ME, 0, 0, 204, SB_H + 6, H_BTN);
     hit(ID_LOCK, 290, 0, 84, SB_H + 6, H_BTN);
 }
 
@@ -1071,8 +1098,11 @@ static void draw_focus(void)
     list_end();
 }
 
+static void draw_login(void);
+
 static void home_offline(void)
 {
+    if (com_login()) { draw_login(); return; }
     const c5_state_t *c = &s_c5;
     const char *title, *sub = "", *sub2 = "", *btn = NULL;
     color_t col = C_WARN;
@@ -1133,6 +1163,178 @@ static void home_offline(void)
         gfx_text(&font_l, tx + 36, by + (bh - font_l.line_h) / 2, "TALK", live ? C_TEXT : C_FAINT);
     }
     if (live) hit(ID_LOCAL_TALK, RX + 6, by - 4, RW - 12, bh + 10, H_PRESS);
+}
+
+// ---------------------------------------------------------------- Anmelden (PIN, optional Passwort)
+static void login_tick(void)                          // aus poll(): auf die Antwort zur abgeschickten PIN warten
+{
+    if (!s_pin_wait) return;
+    const int st = s_c5.com_state;
+    const int64_t age = s_now - s_pin_t;
+    if (age < 1500000 && st != COM_ST_ONLINE) return;    // der C5 braucht einen Moment, bis er neu anmeldet
+    if (st == COM_ST_SEARCH && age < 12000000) return;
+    s_pin_wait = false;
+    s_pin_bad = st == COM_ST_PIN;
+    s_pin_in[0] = 0;
+    if (st == COM_ST_ONLINE) { s_pin_bad = false; toast("Angemeldet"); }
+    inval_content();
+    inval_status();
+}
+
+static void pin_key(int k)                            // 0..9 Ziffer, 10 loeschen
+{
+    if (s_pin_wait) return;
+    size_t n = strlen(s_pin_in);
+    if (k == 10) { if (n) s_pin_in[n - 1] = 0; }
+    else if (n < PIN_LEN) {
+        s_pin_in[n] = (char)('0' + k);
+        s_pin_in[n + 1] = 0;
+        s_pin_bad = false;
+        if (n + 1 == PIN_LEN) {                           // vierte Ziffer: gleich anmelden
+            link_login(s_pin_in, "");
+            s_pin_wait = true;
+            s_pin_t = s_now;
+        }
+    }
+    inval_content();
+}
+
+static void draw_login(void)
+{
+    const c5_state_t *c = &s_c5;
+    const bool pw = c->com_state == COM_ST_PASSWORD && !s_pin_wait;
+    const char *title = pw ? "Passwort" : "Anmelden";
+    const char *sub;
+    color_t sc = C_DIM;
+    if (s_pin_wait) sub = "PIN wird geprüft ...";
+    else if (pw) { sub = c->com_msg[0] ? c->com_msg : "Für diese PIN ist ein Passwort hinterlegt"; sc = C_WARN; }
+    else if (s_pin_bad || c->com_state == COM_ST_PIN) { sub = "PIN falsch – bitte nochmal"; sc = C_TALK; }
+    else sub = "Deine 4-stellige PIN eingeben";
+    const int y = CY + 18;
+    s_area = (rect_t){ 0, y, DISP_W, 150 };
+    if (gfx_visible(0, y, DISP_W, 150)) {
+        gfx_text_box(&font_l, 0, y, DISP_W, ALIGN_CENTER, title, C_TEXT);
+        gfx_text_fit(&font_s, 20, y + 52, DISP_W - 40, ALIGN_CENTER, sub, sc);
+        // vier Punkte: getippte Ziffern (bei "Passwort" ist die PIN schon angenommen)
+        const int n = pw ? PIN_LEN : (int)strlen(s_pin_in), dx = 58, x0 = DISP_W / 2 - dx * (PIN_LEN - 1) / 2;
+        const color_t on = pw ? C_LISTEN : s_pin_bad ? C_TALK : C_ACCENT;
+        for (int i = 0; i < PIN_LEN; i++) {
+            if (i < n) gfx_circle(x0 + i * dx, y + 118, 13, on);
+            else { gfx_circle(x0 + i * dx, y + 118, 13, C_SURF3); gfx_circle(x0 + i * dx, y + 118, 10, C_BG); }
+        }
+    }
+    if (s_pin_wait) anim(DISP_W / 2 - 40, y + 50, 80, 40);
+    if (pw) {
+        const int by = CY + 200;
+        button(ID_PW_ENTER, RX + 20, by, RW - 40, 76, "Passwort eingeben", &font_m, C_ACCENT, C_BLACK);
+        button(ID_PIN_OTHER, RX + 20, by + 96, RW - 40, 64, "Andere PIN", &font_s, C_SURF2, C_TEXT);
+        s_area = (rect_t){ 0, by + 180, DISP_W, 60 };
+        if (gfx_visible(0, by + 180, DISP_W, 60))
+            gfx_text_box(&font_xs, 0, by + 184, DISP_W, ALIGN_CENTER, "Das Passwort steht im Profil auf NR_Com", C_FAINT);
+        return;
+    }
+    // Ziffernblock 3 x 4
+    const int kw = 132, kh = 74, gap = 10, x0 = (DISP_W - 3 * kw - 2 * gap) / 2, y0 = CY + CH - 4 * kh - 3 * gap - 12;
+    for (int r = 0; r < 4; r++) {
+        for (int col = 0; col < 3; col++) {
+            int k;
+            if (r < 3) k = 1 + r * 3 + col;
+            else if (col == 0) k = -1;                    // links unten frei: Netzwerk-Einstellungen
+            else k = col == 1 ? 0 : 10;
+            const int x = x0 + col * (kw + gap), yy = y0 + r * (kh + gap);
+            const int id = k < 0 ? ID_HERO : ID_PIN_KEY + k;
+            if (gfx_visible(x, yy, kw, kh)) {
+                const bool p = pressed(id);
+                gfx_rrect(x, yy, kw, kh, 18, p ? C_SURF3 : k >= 0 && k <= 9 ? C_SURF2 : C_SURF);
+                if (k >= 0 && k <= 9) {
+                    const char t[2] = { (char)('0' + k), 0 };
+                    gfx_text_box(&font_l, x, yy + (kh - font_l.line_h) / 2, kw, ALIGN_CENTER, t,
+                                 s_pin_wait ? C_FAINT : C_TEXT);
+                } else if (k == 10) {
+                    const int cx = x + kw / 2, cy = yy + kh / 2;
+                    gfx_line(cx - 16, cy, cx + 14, cy, 3, C_TEXT);
+                    gfx_line(cx - 16, cy, cx - 7, cy - 9, 3, C_TEXT);
+                    gfx_line(cx - 16, cy, cx - 7, cy + 9, 3, C_TEXT);
+                } else {
+                    gfx_text_box(&font_xs, x, yy + (kh - font_xs.line_h) / 2, kw, ALIGN_CENTER, "Netzwerk", C_DIM);
+                }
+            }
+            hit(id, x - gap / 2, yy - gap / 2, kw + gap, kh + gap, H_BTN);
+        }
+    }
+}
+
+static void prof_initials(const char *name, char *out)  // "Max Muster" -> "MM"
+{
+    int n = 0;
+    bool start = true;
+    for (const char *p = name; *p && n < 2; p++) {
+        if (*p == ' ') { start = true; continue; }
+        if (start && ((uint8_t)*p & 0xC0) != 0x80) {
+            if ((uint8_t)*p < 0x80) out[n++] = (char)toupper((uint8_t)*p);
+            start = false;
+        }
+    }
+    if (!n) out[n++] = '?';
+    out[n] = 0;
+}
+
+static void draw_profile(void)
+{
+    const c5_state_t *c = &s_c5;
+    char b[64];
+    draw_bar("Mein Profil");
+    list_begin(CY + BAR_H, DISP_H - CY - BAR_H);
+    const bool on = com_online(), known = c->com_user[0] && !com_login();
+    // Kopf: Kreis mit Anfangsbuchstaben, Name, Rolle
+    const int hh = 150;
+    s_area = (rect_t){ RX, s_ly, RW, hh };
+    if (gfx_visible(RX, s_ly, RW, hh)) {
+        gfx_rrect(RX, s_ly, RW, hh, 22, C_SURF);
+        char ini[4];
+        prof_initials(known ? c->com_user : "?", ini);
+        gfx_circle(RX + 74, s_ly + hh / 2, 46, on ? C_ACCENT : C_SURF3);
+        gfx_text_box(&font_l, RX + 28, s_ly + (hh - font_l.line_h) / 2, 92, ALIGN_CENTER, ini, on ? C_BLACK : C_DIM);
+        gfx_text_fit(&font_l, RX + 140, s_ly + 30, RW - 160, ALIGN_LEFT, known ? c->com_user : "Nicht angemeldet", C_TEXT);
+        if (c->com_role[0]) snprintf(b, sizeof(b), "%s", c->com_role);
+        else if (on) b[0] = 0;
+        else snprintf(b, sizeof(b), "%s", c->online ? com_state_text(c->com_state) : "Bodypack fehlt");
+        gfx_text_fit(&font_s, RX + 140, s_ly + 80, RW - 160, ALIGN_LEFT, b, C_DIM);
+        if (on) {
+            gfx_circle(RX + 148, s_ly + 120, 5, C_LISTEN);
+            gfx_text_fit(&font_xs, RX + 162, s_ly + 108, RW - 180, ALIGN_LEFT, "online", C_LISTEN);
+        }
+    }
+    s_ly += hh + 10;
+    if (!on) {
+        if (com_login()) row_value(ID_PROF_LOGIN, "Mit PIN anmelden", "", C_DIM, true);
+        else if (c->online && c->com_msg[0]) { grp_begin(); row_info("Meldung", c->com_msg, C_DIM); grp_end(); }
+    } else {
+        sec("Profil ändern");
+        grp_begin();
+        row_value(ID_PROF_NAME, "Name", c->com_user, C_ACCENT, true);
+        row_value(ID_PROF_PIN, "PIN", "ändern", C_ACCENT, true);
+        row_value(ID_PROF_PW, "Passwort", c->com_has_pw == 1 ? "ändern" : c->com_has_pw == 0 ? "keins · festlegen" : "festlegen",
+                  C_ACCENT, true);
+        if (c->com_has_pw == 1) row_value(ID_PROF_NOPW, "Passwort entfernen", "", C_TALK, true);
+        grp_end();
+    }
+    sec("Verbindung");
+    grp_begin();
+    row_info("Server", on && c->com_ip[0] ? c->com_ip : "–", on ? C_TEXT : C_DIM);
+    if (c->wifi) snprintf(b, sizeof(b), "%.32s · %d dBm", c->ssid, c->rssi);
+    else snprintf(b, sizeof(b), "%s", c->online ? "nicht verbunden" : "–");
+    row_value(ID_WIFI_OPEN, "WLAN", b, c->wifi ? C_TEXT : C_WARN, true);
+    if (on && c->com_uid >= 0) { snprintf(b, sizeof(b), "%d", c->com_uid); row_info("Benutzer-Nr.", b, C_DIM); }
+    grp_end();
+    if (on || (c->online && c->com_pin_set && c->com_state != COM_ST_NOPIN)) {
+        const bool arm = s_now < s_logout_arm;
+        s_ly += 6;
+        button(ID_PROF_LOGOUT, RX, s_ly, RW, 72, arm ? "Wirklich abmelden? Nochmal tippen" : "Abmelden", &font_m,
+               arm ? C_TALK : C_SURF2, arm ? C_TEXT : C_TALK);
+        s_ly += 72 + 10;
+    }
+    list_end();
 }
 
 static void draw_home(void)
@@ -1474,7 +1676,7 @@ static void draw_disc(void)
 // ---------------------------------------------------------------- Texteingabe mit Bildschirmtastatur
 enum { K_SHIFT = 1, K_BKSP, K_MODE, K_MODE2, K_SPACE, K_OK };
 enum { KB_FULL, KB_DIGITS };
-enum { TX_WIFI_PASS, TX_COM_HOST, TX_COM_PORT, TX_COM_PIN };
+enum { TX_WIFI_PASS, TX_COM_HOST, TX_COM_PORT, TX_COM_PIN, TX_LOGIN_PW, TX_PROF_NAME, TX_PROF_PIN, TX_PROF_PW };
 typedef struct { short x, y, w, h; int code; } kbkey_t;
 
 #define KB_ROWS 4
@@ -1486,6 +1688,8 @@ static struct {
     char buf[65];
     int  max, mode, target, layer;
     bool shift;
+    bool mask;                   // Passwort: Punkte statt Zeichen (das zuletzt getippte kurz sichtbar)
+    int64_t t_type;              // wann zuletzt getippt
     screen_t back;
     int  hot;                    // Index der beruehrten Taste, -1 = keine
     int64_t t_hot, t_rep;
@@ -1551,6 +1755,8 @@ static void text_open(const char *title, const char *init, int max, int mode, in
     s_tx.back = back;
     s_tx.layer = 0;
     s_tx.shift = false;
+    s_tx.mask = target == TX_LOGIN_PW || target == TX_PROF_PW;
+    s_tx.t_type = 0;
     s_tx.hot = -1;
     kb_build();
     go(SCR_TEXT);
@@ -1570,6 +1776,31 @@ static void text_finish(bool ok)
         case TX_COM_HOST: snprintf(s_cs.host, sizeof(s_cs.host), "%.47s", s_tx.buf[0] ? s_tx.buf : "auto"); break;
         case TX_COM_PORT: s_cs.port = clampi(atoi(s_tx.buf), 1, 65535); break;
         case TX_COM_PIN:  snprintf(s_cs.pin, sizeof(s_cs.pin), "%.15s", s_tx.buf); break;
+        case TX_LOGIN_PW:
+            if (!s_tx.buf[0]) { toast("Kein Passwort eingegeben"); return; }
+            link_login(s_c5.com_pin, s_tx.buf);
+            s_pin_wait = true;
+            s_pin_t = s_now;
+            go(SCR_HOME);
+            return;
+        case TX_PROF_NAME:
+            if (!s_tx.buf[0]) { toast("Der Name darf nicht leer sein"); return; }
+            link_profile("name", s_tx.buf);
+            go(SCR_PROFILE);
+            toast("Wird gespeichert ...");
+            return;
+        case TX_PROF_PIN:
+            if (strlen(s_tx.buf) != PIN_LEN) { toast("Die PIN hat 4 Ziffern"); return; }
+            link_profile("pin", s_tx.buf);
+            go(SCR_PROFILE);
+            toast("Wird gespeichert ...");
+            return;
+        case TX_PROF_PW:
+            if (strlen(s_tx.buf) < 4) { toast("Mindestens 4 Zeichen"); return; }
+            link_profile("password", s_tx.buf);
+            go(SCR_PROFILE);
+            toast("Wird gespeichert ...");
+            return;
         }
         cs_apply();
         go(s_tx.back);
@@ -1605,6 +1836,7 @@ static void kb_apply(int i)
         if ((int)n < s_tx.max) {
             s_tx.buf[n] = code == K_SPACE ? ' ' : (char)code;
             s_tx.buf[n + 1] = 0;
+            s_tx.t_type = s_now;
         }
         if (s_tx.shift) { s_tx.shift = false; kb_build(); }
         break;
@@ -1619,10 +1851,20 @@ static void draw_text(void)
     const int fy = CY + BAR_H + 16, fh = 76;
     if (gfx_visible(RX, fy, RW, fh + 40)) {
         gfx_rrect_frame(RX, fy, RW, fh, 18, 2, C_ACCENT, C_SURF);
-        const int tw = gfx_text_width(&font_m, s_tx.buf), room = RW - 44;
+        char shown[66];
+        if (s_tx.mask) {                                  // Passwort: '*' je Zeichen, das letzte 1 s lang lesbar
+            size_t n = 0, len = strlen(s_tx.buf);
+            const bool last = s_now - s_tx.t_type < 1000000;
+            for (size_t i = 0; i < len && n < sizeof(shown) - 1; i++) {
+                if (((uint8_t)s_tx.buf[i] & 0xC0) == 0x80) continue;
+                shown[n++] = last && i == len - 1 ? s_tx.buf[i] : '*';
+            }
+            shown[n] = 0;
+        } else snprintf(shown, sizeof(shown), "%s", s_tx.buf);
+        const int tw = gfx_text_width(&font_m, shown), room = RW - 44;
         const int tx = tw > room ? RX + 22 + room - tw : RX + 22;                // langer Text: das Ende zeigen
         gfx_clip(RX + 14, fy, RW - 28, fh);
-        gfx_text(&font_m, tx, fy + (fh - font_m.line_h) / 2, s_tx.buf, C_TEXT);
+        gfx_text(&font_m, tx, fy + (fh - font_m.line_h) / 2, shown, C_TEXT);
         if ((s_now / 500000) % 2 == 0) gfx_fill_rect(tx + tw + 3, fy + 20, 3, fh - 40, C_ACCENT);
         gfx_clip_none();
         char b[40];
@@ -1827,6 +2069,7 @@ static void draw(void)
     case SCR_TEXT:  draw_text(); break;
     case SCR_INFO:  draw_info(); break;
     case SCR_TOUCH: draw_touchtest(); break;
+    case SCR_PROFILE: draw_profile(); break;
     default: break;
     }
     draw_status();
@@ -1968,6 +2211,7 @@ static void click(const hit_t *h)
         inval_rect(&h->area);
         return;
     }
+    if (id >= ID_PIN_KEY && id <= ID_PIN_KEY + 10) { pin_key(id - ID_PIN_KEY); return; }
     if (id >= ID_AP && id < ID_AP + LINK_MAX_AP) {
         const link_ap_t *a = &s_aps[id - ID_AP];
         snprintf(s_wifi_sel, sizeof(s_wifi_sel), "%s", a->ssid);
@@ -2001,6 +2245,7 @@ static void click(const hit_t *h)
     case ID_BACK:
         if (s_scr == SCR_TEXT) text_finish(false);
         else if (s_scr == SCR_WIFI || s_scr == SCR_DISC) go(SCR_NET);
+        else if (s_scr == SCR_PROFILE) go(SCR_HOME);
         else go(SCR_SYS);
         break;
     case ID_ANY: go(SCR_SYS); break;
@@ -2008,11 +2253,31 @@ static void click(const hit_t *h)
     case ID_FOCUS_PREV: if (s_focus > 0) set_focus(s_focus - 1); break;
     case ID_FOCUS_NEXT: if (s_focus >= 0 && s_focus < s_nch - 1) set_focus(s_focus + 1); break;
     case ID_HERO:
-        if (!s_cs.on || s_c5.com_state == COM_ST_OFF) { s_cs.on = 1; cs_apply(); inval_content(); }
+        if (com_login()) go(SCR_NET);                     // Ziffernblock: Taste "Netzwerk"
+        else if (!s_cs.on || s_c5.com_state == COM_ST_OFF) { s_cs.on = 1; cs_apply(); inval_content(); }
         else if (s_c5.com_state == COM_ST_NOWIFI) { link_scan(); go(SCR_WIFI); }
-        else if (s_c5.com_state == COM_ST_PIN) open_com_text(TX_COM_PIN);
         else go(SCR_NET);
         break;
+    case ID_ME: s_scroll[SCR_PROFILE] = 0; s_logout_arm = 0; go(SCR_PROFILE); break;
+    case ID_PROF_LOGIN: s_pin_in[0] = 0; go(SCR_HOME); break;
+    case ID_PROF_NAME: text_open("Name", s_c5.com_user, 31, KB_FULL, TX_PROF_NAME, SCR_PROFILE); break;
+    case ID_PROF_PIN:  text_open("Neue PIN (4 Ziffern)", "", PIN_LEN, KB_DIGITS, TX_PROF_PIN, SCR_PROFILE); break;
+    case ID_PROF_PW:   text_open("Neues Passwort", "", 63, KB_FULL, TX_PROF_PW, SCR_PROFILE); break;
+    case ID_PROF_NOPW: link_profile("nopassword", ""); toast("Wird gespeichert ..."); break;
+    case ID_PROF_LOGOUT:
+        if (s_now < s_logout_arm) {
+            s_logout_arm = 0;
+            link_logout();
+            s_pin_in[0] = 0;
+            s_pin_bad = s_pin_wait = false;
+            go(SCR_HOME);
+        } else {
+            s_logout_arm = s_now + 4000000;
+            inval_rect(&h->area);
+        }
+        break;
+    case ID_PW_ENTER: text_open("Passwort", "", 63, KB_FULL, TX_LOGIN_PW, SCR_HOME); break;
+    case ID_PIN_OTHER: link_logout(); s_pin_in[0] = 0; s_pin_bad = false; inval_content(); break;
     case ID_DIM: s_set.dim = (s_set.dim + 1) % 5; s_set_dirty = true; inval_rect(&h->area); break;
     case ID_FLIP:
         s_set.flip = !s_set.flip;
@@ -2287,6 +2552,7 @@ static void key_back(void)                          // Drehgeber links druecken:
     case SCR_WIFI: case SCR_DISC: go(SCR_NET); break;
     case SCR_INFO: case SCR_TEST: case SCR_TOUCH: go(SCR_SYS); break;
     case SCR_HOME: set_focus(-1); break;
+    case SCR_PROFILE: go(SCR_HOME); break;
     default: go(SCR_HOME); break;
     }
 }
@@ -2419,6 +2685,7 @@ static void poll(void)
     static float mic_last, out_last, peak_last;
     link_get(&s_c5);
     ota_check_new_version(s_c5.online);
+    login_tick();
     link_channel_t ch[LINK_MAX_CH];
     memset(ch, 0, sizeof(ch));
     const int n = link_get_channels(ch, LINK_MAX_CH, NULL);
@@ -2452,7 +2719,8 @@ static void poll(void)
     uint32_t h = 2166136261u;
     const int bars = rssi_bars(c->online && c->wifi, c->rssi);
     FH(h, c->online); FH(h, c->wifi); FH(h, bars); FH(h, c->com_state); FH(h, s_bat_pct); FH(h, s_locked);
-    h = fnv(h, c->ssid, strlen(c->ssid));
+    h = fnv(h, c->com_user, strlen(c->com_user));
+    { const bool lg = com_login(); FH(h, lg); }
     if (h != sig_status) { sig_status = h; inval_status(); }
     // Inhalt: alles, was sich selten aendert
     h = 2166136261u;
@@ -2463,6 +2731,9 @@ static void poll(void)
     h = fnv(h, c->com_ip, strlen(c->com_ip)); h = fnv(h, c->com_user, strlen(c->com_user));
     h = fnv(h, c->com_msg, strlen(c->com_msg)); h = fnv(h, s_cs.host, strlen(s_cs.host)); h = fnv(h, s_cs.pin, strlen(s_cs.pin));
     h = fnv(h, s_bp_val, sizeof(s_bp_val));
+    h = fnv(h, c->com_role, strlen(c->com_role)); FH(h, c->com_has_pw); FH(h, c->com_uid); FH(h, c->com_pin_set);
+    h = fnv(h, s_pin_in, strlen(s_pin_in)); FH(h, s_pin_wait); FH(h, s_pin_bad);
+    { const bool arm = s_now < s_logout_arm; FH(h, arm); }
     for (int i = 0; i < s_nch; i++) {
         h = fnv(h, s_ch[i].name, strlen(s_ch[i].name));
         FH(h, s_ch[i].joined); FH(h, s_ch[i].talk); FH(h, s_ch[i].volume); FH(h, s_ch[i].talkers); FH(h, s_ch_latch[i]);

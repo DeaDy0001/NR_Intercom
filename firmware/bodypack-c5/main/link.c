@@ -88,11 +88,14 @@ static void send_com(void)
 {
     com_status_t st;
     com_get_status(&st);
-    char b[320], user[68], msg[100];
+    char b[360], user[68], msg[100], role[52];
     hex_enc(st.user, user, sizeof(user));
     hex_enc(st.msg, msg, sizeof(msg));
-    snprintf(b, sizeof(b), "N st=%d nch=%d rev=%lu ip=%s user=%s msg=%s\n", st.state, st.nch,
-             (unsigned long)st.rev, st.server_ip[0] ? st.server_ip : "-", user, msg);
+    hex_enc(st.role, role, sizeof(role));
+    // pw: Benutzer hat ein Passwort (1/0, -1 unbekannt), uid: Benutzer-ID, role: Rolle, pin: eine PIN ist eingetragen
+    snprintf(b, sizeof(b), "N st=%d nch=%d rev=%lu ip=%s user=%s msg=%s pw=%d uid=%d role=%s pin=%d\n", st.state, st.nch,
+             (unsigned long)st.rev, st.server_ip[0] ? st.server_ip : "-", user, msg, st.has_pw, st.user_id, role,
+             g_set.com_pin[0] ? 1 : 0);
     send_line(b);
 }
 
@@ -319,6 +322,32 @@ static void handle_line(char *line)
         if (sel != s_sel) { s_sel = sel; s_sel_t = esp_timer_get_time(); }
         com_watch(sel);                                  // der Server schickt die Teilnehmer nur fuer diesen Kanal
         s_send_members = true;
+    } else if (!strcmp(cmd, "LOGIN")) {                  // LOGIN <pin hex> <passwort hex>: anmelden (Intercom ein)
+        char *pin = strtok(NULL, " \r\n"), *pw = strtok(NULL, " \r\n");
+        if (pin) {
+            hex_dec(pin, g_set.com_pin, sizeof(g_set.com_pin));
+            hex_dec(pw ? pw : "-", g_set.com_pw, sizeof(g_set.com_pw));
+            g_set.com_on = 1;
+            settings_save();
+            ESP_LOGI(TAG, "Anmelden vom Display (PIN %d Zeichen, %s Passwort)", (int)strlen(g_set.com_pin),
+                     g_set.com_pw[0] ? "mit" : "ohne");
+            com_restart();
+            s_send_settings = true;
+        }
+    } else if (!strcmp(cmd, "LOGOUT")) {                 // abmelden: PIN und Passwort vergessen
+        g_set.com_pin[0] = 0;
+        g_set.com_pw[0] = 0;
+        settings_save();
+        ESP_LOGI(TAG, "Abmelden vom Display");
+        com_logout();
+        s_send_settings = true;
+    } else if (!strcmp(cmd, "PROF")) {                   // PROF name|pin|password|nopassword <wert hex>
+        char *f = strtok(NULL, " \r\n"), *v = strtok(NULL, " \r\n");
+        static char val[66];
+        if (f && (!strcmp(f, "name") || !strcmp(f, "pin") || !strcmp(f, "password") || !strcmp(f, "nopassword"))) {
+            hex_dec(v ? v : "-", val, sizeof(val));
+            com_profile(f, val);
+        }
     } else if (!strcmp(cmd, "IO")) {                     // IO in|invol|out|outvol <index> <wert>
         char *c = strtok(NULL, " \r\n"), *i = strtok(NULL, " \r\n"), *v = strtok(NULL, " \r\n");
         if (c && i && v && (!strcmp(c, "in") || !strcmp(c, "invol") || !strcmp(c, "out") || !strcmp(c, "outvol")))

@@ -169,6 +169,37 @@ bool link_discover_busy(void) { return discovering; }
 int link_get_servers(link_server_t *o, int max) { const int n = nsrv < max ? nsrv : max; memcpy(o, srvs, (size_t)n * sizeof(*o)); return discovering ? 0 : n; }
 
 // ---- Bedienung nachstellen
+// Anmeldung wie am Server: PIN 4711 ohne Passwort, PIN 1234 mit Passwort "geheim"
+void link_login(const char *pin, const char *pw)
+{
+    printf("  -> LOGIN '%s' '%s'\n", pin, pw);
+    snprintf(st.com_pin, sizeof(st.com_pin), "%s", pin);
+    st.com_msg[0] = 0;
+    if (!strcmp(pin, "4711") || (!strcmp(pin, "1234") && !strcmp(pw, "geheim"))) {
+        st.com_state = COM_ST_ONLINE;
+        snprintf(st.com_user, sizeof(st.com_user), "%s", !strcmp(pin, "4711") ? "Michael" : "Anna Berger");
+        st.com_has_pw = !strcmp(pin, "1234"); st.com_uid = !strcmp(pin, "4711") ? 7 : 12;
+    } else if (!strcmp(pin, "1234")) {
+        st.com_state = COM_ST_PASSWORD;
+        snprintf(st.com_msg, sizeof(st.com_msg), "%s", pw[0] ? "Passwort falsch" : "Passwort erforderlich");
+    } else {
+        st.com_state = COM_ST_PIN;
+    }
+}
+void link_logout(void)
+{
+    printf("  -> LOGOUT\n");
+    st.com_pin[0] = 0; st.com_user[0] = 0; st.com_role[0] = 0; st.com_uid = -1; st.com_has_pw = -1;
+    st.com_state = COM_ST_NOPIN; st.com_pin_set = false;
+    snprintf(st.com_msg, sizeof(st.com_msg), "PIN am Display eingeben");
+}
+void link_profile(const char *f, const char *v)
+{
+    printf("  -> PROF %s '%s'\n", f, v);
+    if (!strcmp(f, "name")) snprintf(st.com_user, sizeof(st.com_user), "%s", v);
+    snprintf(note, sizeof(note), "Gespeichert");
+}
+
 static void run(int ms)
 {
     for (int t = 0; t < ms; t += 10) { now_us += 10000; ui_step(); }
@@ -183,6 +214,15 @@ static void tp(touch_type_t t, int x, int y)
 static void tap(int x, int y)
 {
     tp(TP_DOWN, x, y); run(60); tp(TP_UP, x, y); run(160);
+}
+
+#define PROF_LOGOUT_Y 582
+static void pin_tap(int k)                       // Ziffernblock der Anmeldung (wie in draw_login)
+{
+    const int kw = 132, kh = 74, gap = 10, x0 = (DISP_W - 3 * kw - 2 * gap) / 2;
+    const int y0 = 52 + (DISP_H - 52 - 84) - 4 * kh - 3 * gap - 12;
+    const int r = k == 0 ? 3 : (k - 1) / 3, c = k == 0 ? 1 : (k - 1) % 3;
+    tap(x0 + c * (kw + gap) + kw / 2, y0 + r * (kh + gap) + kh / 2);
 }
 
 static void drag(int x0, int y0, int x1, int y1)
@@ -237,6 +277,8 @@ int main(int argc, char **argv)
     snprintf(st.com_pin, sizeof(st.com_pin), "4711");
     snprintf(st.com_ip, sizeof(st.com_ip), "192.168.10.20");
     snprintf(st.com_user, sizeof(st.com_user), "Michael");
+    snprintf(st.com_role, sizeof(st.com_role), "Regie");
+    st.com_uid = 7; st.com_has_pw = 0; st.com_pin_set = true;
     add_ch("Regie", true, false, 80, 0);
     add_ch("Bühne", true, true, 70, 0);
     add_ch("Licht", true, false, 55, 1);
@@ -353,6 +395,18 @@ int main(int argc, char **argv)
     tap(400, 330); run(200); shot("42-io-dauer");
     snprintf(note, sizeof(note), "Kein Recht für diesen Ein-/Ausgang"); outs[0].talk = false; run(300); shot("43-io-abgelehnt");
     run(2500); tap(48, 600); run(200);
+    // Profil: Name antippen, abmelden, mit PIN (und Passwort) wieder anmelden
+    tap(100, 26); run(300); shot("44-profil");
+    drag(240, 500, 240, 100); shot("45-profil-unten");
+    tap(240, PROF_LOGOUT_Y); run(200); shot("46-abmelden-nochmal");
+    tap(240, PROF_LOGOUT_Y); run(300); shot("47-anmelden");
+    pin_tap(9); pin_tap(9); run(200); shot("48-pin-halb");
+    pin_tap(9); pin_tap(9); run(2000); shot("49-pin-falsch");
+    pin_tap(1); pin_tap(2); pin_tap(3); pin_tap(4); run(2000); shot("50-passwort");
+    tap(240, 290); run(200); type("geheim"); run(300); shot("51-passwort-tippen");
+    tap(432, DISP_H - 40); run(2000); shot("52-angemeldet");
+    tap(100, 26); run(300); shot("53-profil-mit-passwort");
+    tap(40, 84); run(200);
     ota_pct = 42; run(200); shot("21-update");
     ota_pct = -1; run(200);
     return 0;

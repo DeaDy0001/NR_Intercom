@@ -220,7 +220,7 @@ static void draw_header(void)
         sc = C_LISTEN;
     } else if (s_c5.com_state != COM_ST_OFF) {
         snprintf(st, sizeof(st), "WLAN ok · Intercom: %s",
-                 s_c5.com_state == COM_ST_PIN ? "PIN?" : s_c5.com_state == COM_ST_NOWIFI ? "warte" : "sucht");
+                 s_c5.com_state == COM_ST_PIN || s_c5.com_state == COM_ST_NOPIN ? "PIN?" : s_c5.com_state == COM_ST_PASSWORD ? "Passw." : s_c5.com_state == COM_ST_NOWIFI ? "warte" : "sucht");
         sc = C_WARN;
     } else {
         snprintf(st, sizeof(st), "WLAN %d dBm · %s", s_c5.rssi, s_c5.band_5g ? "5 GHz" : "2,4 GHz");
@@ -331,7 +331,7 @@ static void draw_menu(void)
         if (i == MI_BP || i == MI_BPSTAT) snprintf(val, sizeof(val), "%s", s_c5.online ? "verbunden" : "offline");
         if (i == MI_WIFI) snprintf(val, sizeof(val), "%.20s", !s_c5.online ? "--" : s_c5.wifi ? s_c5.ssid : "nicht verbunden");
         if (i == MI_COMSET) snprintf(val, sizeof(val), "%s", !s_c5.online ? "--" : s_c5.com_state == COM_ST_ONLINE ? "verbunden" :
-                                     s_c5.com_state == COM_ST_OFF ? "aus" : s_c5.com_state == COM_ST_PIN ? "PIN falsch" : "sucht");
+                                     s_c5.com_state == COM_ST_OFF ? "aus" : s_c5.com_state == COM_ST_PIN ? "PIN falsch" : s_c5.com_state == COM_ST_NOPIN ? "PIN fehlt" : s_c5.com_state == COM_ST_PASSWORD ? "Passwort" : "sucht");
         if (val[0]) gfx_text_box(&font_m, 300, y, DISP_W - 330, ALIGN_RIGHT, val, sel ? C_ACCENT : C_DIM);
     }
 }
@@ -490,6 +490,8 @@ static const char *com_state_text(int st)
     case COM_ST_NOWIFI: return "wartet auf WLAN";
     case COM_ST_SEARCH: return "sucht Server";
     case COM_ST_PIN:    return "PIN abgelehnt";
+    case COM_ST_NOPIN:  return "keine PIN";
+    case COM_ST_PASSWORD: return "Passwort nötig";
     case COM_ST_ONLINE: return "verbunden";
     default:            return "Fehler";
     }

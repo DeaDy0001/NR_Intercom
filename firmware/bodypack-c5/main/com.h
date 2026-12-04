@@ -13,6 +13,8 @@ typedef enum {
     COM_PIN_WRONG,     // Login abgelehnt
     COM_ONLINE,        // angemeldet, Kanalliste aktuell
     COM_ERROR,         // sonstiger Fehler (siehe msg)
+    COM_NO_PIN,        // abgemeldet: keine PIN eingetragen, wartet auf die Eingabe am Display
+    COM_PASSWORD,      // PIN stimmt, der Benutzer hat aber ein Passwort: fehlt oder falsch (siehe msg)
 } com_state_t;
 
 #define COM_MAX_CH   16
@@ -71,6 +73,9 @@ typedef struct {
     int         nin, nout;   // externe Ein-/Ausgaenge
     uint32_t    io_rev;      // aendert sich nur, wenn sich an den Ein-/Ausgaengen etwas aendert
     bool        io_ok;       // der Server liefert Ein-/Ausgaenge ("io" in /state)
+    int         user_id;     // -1 = unbekannt
+    int         has_pw;      // Benutzer hat ein Passwort: 1 ja, 0 nein, -1 unbekannt (Server zu alt)
+    char        role[24];    // Rolle des Benutzers (leer = unbekannt)
 } com_status_t;
 
 #define COM_HOST_AUTO "auto"          // Server automatisch suchen (Broadcast, dann nr-com.local)
@@ -86,6 +91,10 @@ typedef struct {
 esp_err_t com_init(void);
 int       com_discover(com_server_t *out, int max, int ms);   // blockiert ms Millisekunden
 void      com_restart(void);                        // nach Aenderung von Host/Port/PIN/Ein-Aus
+// Eigenes Profil am Server aendern (POST /device/v1/profile): field = "name" | "pin" | "password" | "nopassword".
+// Laeuft im Hintergrund, das Ergebnis kommt als Meldung ans Display.
+void      com_profile(const char *field, const char *value);
+void com_logout(void);              // PIN/Passwort sind schon geloescht: sofort "abgemeldet", dann am Server abmelden
 void      com_get_status(com_status_t *st);
 int       com_get_channels(com_channel_t *out, int max);
 bool      com_get_channel(int idx, com_channel_t *out);       // ein Kanal (ohne grosses Feld auf dem Stack)

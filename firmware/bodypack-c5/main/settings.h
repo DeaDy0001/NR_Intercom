@@ -62,6 +62,8 @@ typedef struct {
     uint8_t  rx_gain_db;    // Hoerverstaerkung fuer den Empfang (Intercom-Mix), 0..24 dB, mit Begrenzer
     // ab Version 7
     char     ota_code[16];  // Update-Code fuer Updates ueber WLAN (muss im Werkzeug gleich sein)
+    // ab Version 8
+    char     com_pw[64];    // Passwort zur PIN (optional, leer = keins)
 } settings_t;
 
 extern settings_t g_set;
