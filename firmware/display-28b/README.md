@@ -141,14 +141,14 @@ Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): e
 
 **Kanäle** (Startseite)
 
-- Jeder Kanal ist eine Kachel. Grüner Rand = wird gehört, roter Rand = du sprichst.
+- Jeder Kanal ist eine Kachel, **immer 2 Spalten** (4 Kacheln je Bildschirm). Ab dem 5. Kanal nach unten rollen.
+  Grüner Rand = wird gehört, roter Rand = du sprichst.
   Spricht jemand anderes, steht oben rechts ein **grüner Sprechpunkt mit dem Namen**.
 - Auf **AN / AUS** tippen: Hören an/aus. Regler: Lautstärke dieses Kanals.
+- **TALK** = sprechen, solange gedrückt (Push-to-Talk).
+- **∞ DAUER** = Dauersenden: einmal tippen schaltet ein (Taste wird weiß, TALK rot), noch einmal tippen aus.
+  Solange DAUER an ist, ändert TALK nichts. Beide schalten einen Kanal, der aus ist, zuerst ein.
 - Auf den **Namen des Kanals** tippen: Kanal hervorheben, siehe [Teilnehmerliste](#teilnehmerliste).
-- **TALK**: je nach Einstellung *Talk-Taste* (Audio-Seite) **halten** (sprechen, solange gedrückt) oder **umschalten** (jeder Druck wechselt).
-  TALK auf einem Kanal, der aus ist, schaltet ihn zuerst ein.
-- 1 oder 2 Kanäle: große Kacheln untereinander. 3 und 4: Raster 2 × 2. Mehr: weitere Seiten, oben auf den Kacheln nach links/rechts wischen
-  oder unten auf die Punkte tippen.
 - Ohne Server-Verbindung zeigt die Seite, was fehlt (kein WLAN, Server wird gesucht, PIN abgelehnt, Bodypack antwortet nicht)
   und bietet den passenden nächsten Schritt an. Darunter die Pegel von Mikrofon und Kopfhörer und eine TALK-Taste für den Test ohne Server.
 
@@ -213,7 +213,7 @@ Die Touch-Sperre gilt nur für den Touch, die Drehgeber bleiben bedienbar.
 | | drehen | drücken | lang drücken |
 |---|---|---|---|
 | **links** | Kopfhörer-Lautstärke (überall) | eine Ebene zurück (bis zur Kanalübersicht) | nächster Bereich: Kanäle → Audio → Netz → System |
-| **rechts**, Kanäle | Kanal hervorheben (mit Teilnehmerliste), nach dem letzten Kanal weiter auf die Leiste unten (Audio, Netz, System) | Hören an/aus bzw. Bereich öffnen | Talk umschalten |
+| **rechts**, Kanäle | Kanal hervorheben (mit Teilnehmerliste), nach dem letzten Kanal weiter auf die Leiste unten (Audio, Netz, System) | Hören an/aus bzw. Bereich öffnen | Dauersenden an/aus |
 | **rechts**, sonst | blauer Rahmen wandert über Knöpfe, Regler und Zeilen, die Liste rollt mit | antippen | zurück |
 | **rechts**, Regler | (nach dem Drücken, gelber Rahmen) Wert ändern | fertig | |
 | **rechts**, Tastatur | Taste wählen | Taste tippen | OK |
@@ -240,7 +240,7 @@ Der Rahmen erscheint beim ersten Drehen und verschwindet, sobald man das Display
 sh firmware/display-28b/sim/build.sh
 ```
 
-baut `ui.c`, `gfx.c` und `fonts.c` mit gcc, stellt Bodypack und Finger nach und schreibt 43 Bilder nach
+baut `ui.c`, `gfx.c` und `fonts.c` mit gcc, stellt Bodypack und Finger nach und schreibt 44 Bilder nach
 `firmware/display-28b/sim/out`. So lässt sich jede Änderung an der Oberfläche ohne Board ansehen (braucht gcc und Python mit Pillow).
 
 ### Selbst bauen

@@ -1,7 +1,8 @@
 // NR_Intercom Bodypack - Touch-Oberflaeche fuer das Waveshare ESP32-S3-Touch-LCD-2.8B (480 x 640 hochkant)
 //
 // Vier Bereiche in der Leiste unten:
-//   Kanäle   Kacheln je Intercom-Kanal: Hören an/aus, Lautstärke, grosse TALK-Taste.
+//   Kanäle   Kacheln je Intercom-Kanal (immer 2 Spalten, ab dem 5. Kanal rollen): Hören an/aus, Lautstärke,
+//            TALK (sprechen, solange gehalten) und DAUER (∞, bleibt an bis zum naechsten Tippen).
 //            Auf den Namen tippen hebt den Kanal hervor: Teilnehmerliste mit Sprechpunkt und Mute-Symbolen
 //   I/O      (nur wenn der Server sie liefert) externe Ein-/Ausgänge am Server-PC: Eingänge hören mit Lautstärke,
 //            auf Ausgänge sprechen (TALK halten oder DAUER), Anzeige, wer gerade spricht
@@ -57,12 +58,12 @@ typedef enum { SCR_HOME, SCR_IO, SCR_AUDIO, SCR_NET, SCR_SYS,  // die Bereiche d
                SCR_WIFI, SCR_DISC, SCR_TEXT, SCR_INFO, SCR_TEST, SCR_TOUCH, SCR_COUNT } screen_t;
 
 enum {
-    ID_NONE, ID_TAB, ID_LOCK = ID_TAB + 5, ID_BACK, ID_HERO, ID_LOCAL_TALK, ID_PAGE,
+    ID_NONE, ID_TAB, ID_LOCK = ID_TAB + 5, ID_BACK, ID_HERO, ID_LOCAL_TALK,
     ID_FOCUS_BACK, ID_FOCUS_PREV, ID_FOCUS_NEXT,
     ID_BRIGHT, ID_DIM, ID_FLIP, ID_INFO, ID_TESTPAT, ID_TOUCHTEST,
     ID_WIFI_OPEN, ID_COM_TOGGLE, ID_COM_FIND, ID_COM_HOST, ID_COM_PORT, ID_COM_PIN,
     ID_RESCAN, ID_REDISC, ID_SRV_AUTO, ID_OTA_OK, ID_ANY,
-    ID_CH_LISTEN = 100, ID_CH_TALK = 120, ID_CH_VOL = 140, ID_CH_SEL = 160,
+    ID_CH_LISTEN = 100, ID_CH_TALK = 120, ID_CH_VOL = 140, ID_CH_SEL = 160, ID_CH_LATCH = 180,
     ID_BP_DEC = 200, ID_BP_INC = 220, ID_BP_SL = 240, ID_BP_CYC = 260, ID_BP_SEG = 280,   // SEG: + 4 * Eintrag + Wert
     ID_AP = 400, ID_SRV = 420,
     ID_IN_ON = 440, ID_IN_VOL = 460, ID_OUT_TALK = 480, ID_OUT_LATCH = 500, ID_OUT_VOL = 520,
@@ -76,7 +77,8 @@ static bool s_set_dirty;
 static c5_state_t s_c5;
 static link_channel_t s_ch[LINK_MAX_CH];
 static int s_nch;
-static int s_page;
+static int s_home_scroll;                             // Rollstand der Kanaluebersicht (waehrend ein Kanal hervorgehoben ist)
+static bool s_ch_latch[LINK_MAX_CH];                  // Dauersenden in diesem Kanal (nur hier gemerkt)
 static int s_kf_id = 0;                   // Drehgeber: ausgewaehlte Flaeche (ID), 0 = keine
 static bool s_kf_show;                    // Rahmen zeigen (nach dem ersten Drehen, bis zur naechsten Beruehrung)
 static bool s_kf_edit;                    // Regler wird gerade mit dem Drehgeber veraendert
@@ -148,16 +150,28 @@ static void go(screen_t s)
     gfx_invalidate_all();
 }
 
+#define TILE_GAP 10                                   // Kacheln der Kanaluebersicht: 2 Spalten, 2 Reihen je Bildschirm
+#define TILE_H   ((CH - 3 * TILE_GAP) / 2)
+
 static void set_focus(int i)                          // Kanal hervorheben (-1 = zurueck zur Uebersicht)
 {
     if (i == s_focus) return;
+    const int prev = s_focus;
     s_focus = i;
     s_nmem = -1;
     s_focus_t = s_now;
     s_sig_content = 0;                                // die Liste des neuen Kanals in jedem Fall neu zeichnen
+    if (prev < 0 && i >= 0) s_home_scroll = s_scroll[SCR_HOME];   // Uebersicht verlassen: Rollstand merken
     s_scroll[SCR_HOME] = 0;
+    if (i < 0) {                                      // zurueck zur Uebersicht: alter Rollstand, Kachel sichtbar
+        s_scroll[SCR_HOME] = s_home_scroll;
+        if (prev >= 0) {
+            const int top = (prev / 2) * (TILE_H + TILE_GAP), vis = CH - TILE_GAP;
+            if (top < s_scroll[SCR_HOME]) s_scroll[SCR_HOME] = top;
+            else if (top + TILE_H > s_scroll[SCR_HOME] + vis) s_scroll[SCR_HOME] = top + TILE_H - vis;
+        }
+    }
     s_vel = 0;
-    if (i >= 0 && i / 4 != s_page) s_page = i / 4;
     link_select(i);
     gfx_invalidate(0, CY, DISP_W, CH);
 }
@@ -197,7 +211,7 @@ static struct {
 static void hit_ex(int id, int x, int y, int w, int h, int kind, int pad)
 {
     if (!s_collect || s_nhits >= MAX_HITS) return;
-    if (s_nnav < MAX_HITS && id != ID_LOCK && id != ID_ANY && id != ID_PAGE && kind != H_PRESS)
+    if (s_nnav < MAX_HITS && id != ID_LOCK && id != ID_ANY && kind != H_PRESS)
         s_nav[s_nnav++] = (hit_t){ .id = id, .r = { x, y, w, h }, .area = s_area, .kind = (uint8_t)kind,
                                    .pad = (uint8_t)pad, .scroll = s_in_list };
     if (s_in_list) {                                   // nur der sichtbare Teil ist bedienbar
@@ -408,6 +422,42 @@ static void icon_headphone_small(int cx, int cy, color_t c, bool off)
     gfx_rrect(cx - 11, cy, 6, 9, 2, c);
     gfx_rrect(cx + 5, cy, 6, 9, 2, c);
     if (off) gfx_line(cx - 10, cy - 9, cx + 10, cy + 10, 2.6f, C_TALK);
+}
+
+static void icon_latch(float cx, float cy, float a, float t, color_t c)   // ∞: Dauersenden (Lemniskate)
+{
+    float px = 0, py = 0;
+    for (int k = 0; k <= 32; k++) {
+        const float u = (float)k * 6.2831853f / 32.0f, sn = sinf(u), cs = cosf(u), q = 1.0f + sn * sn;
+        const float x = cx + a * cs / q, y = cy + a * sn * cs / q;
+        if (k) gfx_line(px, py, x, y, t, c);
+        px = x; py = y;
+    }
+}
+
+// Sprechtasten eines Kanals bzw. Ausgangs: links TALK (halten), rechts DAUER (∞)
+static void talk_pair(int x, int y, int w, int h, bool talk, bool latch, bool enabled, bool p_talk, bool p_latch,
+                      bool big, color_t bg)
+{
+    const int dw = big ? 132 : 76, gap = 8, tw_btn = w - dw - gap;
+    const color_t tf = talk || enabled ? C_TEXT : C_FAINT;
+    gfx_rrect(x, y, tw_btn, h, 16, talk ? C_TALK : p_talk ? C_SURF3 : C_SURF2);
+    const font_t *f = big ? &font_l : &font_m;
+    const int tw = gfx_text_width(f, "TALK"), mic = big ? 36 : 30, tx = x + (tw_btn - tw - mic) / 2;
+    icon_mic(tx + 10, y + h / 2 - 3, tf);
+    gfx_text(f, tx + mic, y + (h - f->line_h) / 2, "TALK", tf);
+    const int dx = x + w - dw;
+    if (latch) gfx_rrect(dx, y, dw, h, 16, C_TEXT);
+    else gfx_rrect_frame(dx, y, dw, h, 16, 2, enabled ? C_FAINT : C_LINE, p_latch ? C_SURF3 : bg);
+    const color_t lc = latch ? C_BLACK : enabled ? C_TEXT : C_FAINT;
+    if (big) {                                         // breit: Zeichen und Wort nebeneinander
+        const int ww = gfx_text_width(&font_s, "DAUER"), lx = dx + (dw - ww - 30) / 2;
+        icon_latch((float)lx + 11, (float)(y + h / 2), 11, 2.6f, lc);
+        gfx_text(&font_s, lx + 30, y + (h - font_s.line_h) / 2, "DAUER", lc);
+    } else {                                           // schmal: Zeichen ueber dem Wort
+        icon_latch((float)(dx + dw / 2), (float)(y + h / 2 - 10), 13, 3.0f, lc);
+        gfx_text_box(&font_xs, dx, y + h / 2 + 4, dw, ALIGN_CENTER, "DAUER", lc);
+    }
 }
 
 static void speak_dot(int cx, int cy)                 // gruener Sprechpunkt
@@ -878,19 +928,16 @@ static void tile(int i, int x, int y, int w, int h)
         snprintf(v, sizeof(v), "%d", c->volume);
         gfx_text_box(&font_m, x + w - 16 - 80, py + 6, 80, ALIGN_RIGHT, v, on ? C_TEXT : C_FAINT);
         slider_draw(x + 26, y + 122, w - 52, (float)c->volume / 100.0f, on ? C_TEXT : C_FAINT, pressed(ID_CH_VOL + i));
-        // TALK
+        // TALK (halten) und DAUER
         const int by = y + 148, bh = h - 148 - 10;
-        const color_t tb = talk ? C_TALK : pressed(ID_CH_TALK + i) ? C_SURF3 : C_SURF2;
-        const color_t tf = talk ? C_TEXT : on ? C_TEXT : C_DIM;
-        gfx_rrect(x + 10, by, w - 20, bh, 18, tb);
-        const int tw = gfx_text_width(&font_l, "TALK"), tx = x + (w - tw - 36) / 2;
-        icon_mic(tx + 10, by + bh / 2 - 3, tf);
-        gfx_text(&font_l, tx + 36, by + (bh - font_l.line_h) / 2, "TALK", tf);
+        talk_pair(x + 10, by, w - 20, bh, talk, talk && s_ch_latch[i], on, pressed(ID_CH_TALK + i), pressed(ID_CH_LATCH + i),
+                  false, bg);
     }
     hit(ID_CH_SEL + i, x, y, w, 102, H_BTN);
     hit(ID_CH_LISTEN + i, x, y + 46, 136, 56, H_BTN);
     hit_ex(ID_CH_VOL + i, x, y + 100, w, 44, H_SLIDER, 26);
-    hit(ID_CH_TALK + i, x + 4, y + 144, w - 8, h - 146, H_PRESS);
+    hit(ID_CH_TALK + i, x + 4, y + 144, w - 20 - 76 - 4, h - 146, H_PRESS);
+    hit(ID_CH_LATCH + i, x + w - 10 - 76 - 4, y + 144, 76 + 10, h - 146, H_BTN);
 }
 
 // Hervorgehobener Kanal: oben die Bedienung, darunter alle Teilnehmer untereinander
@@ -959,17 +1006,15 @@ static void draw_focus(void)
         slider_draw(x + 152, py + 23, w - 152 - 86, (float)c->volume / 100.0f, on ? C_TEXT : C_FAINT, pressed(ID_CH_VOL + i));
         snprintf(b, sizeof(b), "%d", c->volume);
         gfx_text_box(&font_m, x + w - 16 - 60, py + 6, 60, ALIGN_RIGHT, b, on ? C_TEXT : C_FAINT);
-        // TALK
+        // TALK (halten) und DAUER
         const int by = y + 104, bh = h - 104 - 10;
-        const color_t tf = talk || on ? C_TEXT : C_DIM;
-        gfx_rrect(x + 10, by, w - 20, bh, 18, talk ? C_TALK : pressed(ID_CH_TALK + i) ? C_SURF3 : C_SURF2);
-        const int tw = gfx_text_width(&font_l, "TALK"), tx = x + (w - tw - 36) / 2;
-        icon_mic(tx + 10, by + bh / 2 - 3, tf);
-        gfx_text(&font_l, tx + 36, by + (bh - font_l.line_h) / 2, "TALK", tf);
+        talk_pair(x + 10, by, w - 20, bh, talk, talk && s_ch_latch[i], on, pressed(ID_CH_TALK + i), pressed(ID_CH_LATCH + i),
+                  true, bg);
     }
     hit(ID_CH_LISTEN + i, x, y + 44, 132, 58, H_BTN);
     hit_ex(ID_CH_VOL + i, x + 126, y + 46, w - 126 - 60, 54, H_SLIDER, 26);
-    hit(ID_CH_TALK + i, x + 4, y + 100, w - 8, h - 102, H_PRESS);
+    hit(ID_CH_TALK + i, x + 4, y + 100, w - 20 - 132 - 4, h - 102, H_PRESS);
+    hit(ID_CH_LATCH + i, x + w - 10 - 132 - 4, y + 100, 132 + 10, h - 102, H_BTN);
 
     // Teilnehmer
     y += h + 8;
@@ -1100,27 +1145,17 @@ static void draw_home(void)
         gfx_text_box(&font_s, 0, CY + 240, DISP_W, ALIGN_CENTER, "Im Projekt ist kein Kanal freigegeben", C_DIM);
         return;
     }
-    const int gap = 10;
-    if (n <= 2) {
-        const int h = (CH - gap * (n + 1)) / n;
-        for (int i = 0; i < n; i++) tile(i, RX, CY + gap + i * (h + gap), RW, h);
-        return;
+    // immer 2 Spalten, 2 Reihen je Bildschirm; ab dem 5. Kanal nach unten rollen
+    const int w = (RW - TILE_GAP) / 2;
+    list_begin(CY, CH);
+    const int y0 = CY + TILE_GAP - s_scroll[SCR_HOME];
+    for (int i = 0; i < n; i++) {
+        const int y = y0 + (i / 2) * (TILE_H + TILE_GAP);
+        if (y + TILE_H > CY && y < CY + CH) tile(i, RX + (i & 1) * (w + TILE_GAP), y, w, TILE_H);
+        else hit(ID_CH_SEL + i, RX + (i & 1) * (w + TILE_GAP), y, w, 102, H_BTN);   // fuer den Drehgeber
     }
-    const int pages = (n + 3) / 4;
-    s_page = clampi(s_page, 0, pages - 1);
-    const int dots = pages > 1 ? 26 : 0;
-    const int w = (RW - gap) / 2, h = (CH - dots - gap * 3) / 2;
-    for (int k = 0; k < 4; k++) {
-        const int i = s_page * 4 + k;
-        if (i >= n) break;
-        tile(i, RX + (k & 1) * (w + gap), CY + gap + (k >> 1) * (h + gap), w, h);
-    }
-    if (pages > 1) {
-        const int y = CY + CH - dots / 2 - 4, x0 = DISP_W / 2 - (pages - 1) * 11;
-        for (int p = 0; p < pages; p++) gfx_circle(x0 + p * 22, y, p == s_page ? 6 : 4, p == s_page ? C_TEXT : C_FAINT);
-        s_area = (rect_t){ 0, CY + CH - dots - 6, DISP_W, dots + 6 };
-        hit(ID_PAGE, 120, CY + CH - dots - 10, 240, dots + 10, H_BTN);
-    }
+    s_ly = y0 + ((n + 1) / 2) * (TILE_H + TILE_GAP) - 10;                         // list_end rechnet 10 dazu
+    list_end();
 }
 
 // ---------------------------------------------------------------- externe Ein-/Ausgaenge (Audio-I/O am Server-PC)
@@ -1182,21 +1217,13 @@ static void io_out_card(int i)
         snprintf(b, sizeof(b), "%d %%", e->vol);
         gfx_text_box(&font_s, x + w - 16 - 96, y + 65, 96, ALIGN_RIGHT, b, ok ? C_TEXT : C_FAINT);
         // TALK (halten) und DAUER (bleibt an)
-        const int by = y + 112, bh = h - 112 - 10, dw = 136, tw_btn = w - 20 - dw - 8;
-        const color_t tf = talk || ok ? C_TEXT : C_FAINT;
-        gfx_rrect(x + 10, by, tw_btn, bh, 18, talk ? C_TALK : pressed(ID_OUT_TALK + i) ? C_SURF3 : C_SURF2);
-        const int tw = gfx_text_width(&font_l, "TALK"), tx = x + 10 + (tw_btn - tw - 36) / 2;
-        icon_mic(tx + 10, by + bh / 2 - 3, tf);
-        gfx_text(&font_l, tx + 36, by + (bh - font_l.line_h) / 2, "TALK", tf);
-        const int dx = x + w - 10 - dw;
-        if (latch) gfx_rrect(dx, by, dw, bh, 18, C_TEXT);
-        else gfx_rrect_frame(dx, by, dw, bh, 18, 2, ok ? C_FAINT : C_LINE, pressed(ID_OUT_LATCH + i) ? C_SURF3 : bg);
-        gfx_text_box(&font_s, dx, by + (bh - font_s.line_h) / 2, dw, ALIGN_CENTER, "DAUER", latch ? C_BLACK : ok ? C_TEXT : C_FAINT);
+        const int by = y + 112, bh = h - 112 - 10;
+        talk_pair(x + 10, by, w - 20, bh, talk, latch, ok, pressed(ID_OUT_TALK + i), pressed(ID_OUT_LATCH + i), true, bg);
     }
     if (ok) hit_ex(ID_OUT_VOL + i, x, y + 50, w - 100, 56, H_SLIDER, 26);
     if (ok || talk) {
-        hit(ID_OUT_TALK + i, x + 4, y + 108, w - 8 - 136 - 8, h - 110, H_PRESS);
-        hit(ID_OUT_LATCH + i, x + w - 10 - 136 - 4, y + 108, 144, h - 110, H_BTN);
+        hit(ID_OUT_TALK + i, x + 4, y + 108, w - 20 - 132 - 4, h - 110, H_PRESS);
+        hit(ID_OUT_LATCH + i, x + w - 10 - 132 - 4, y + 108, 132 + 10, h - 110, H_BTN);
     }
     s_ly += h + 10;
 }
@@ -1810,20 +1837,30 @@ static void draw(void)
 }
 
 // ---------------------------------------------------------------- Aktionen
+// TALK: sprechen, solange gehalten. Laeuft schon Dauersenden, aendert TALK nichts.
 static void ch_talk_press(int i)
 {
-    if (i < 0 || i >= s_nch) return;
+    if (i < 0 || i >= s_nch || s_ch_latch[i]) return;
     if (!s_ch[i].joined) { link_channel(i, "join", 0); s_ch[i].joined = true; }
-    const int on = s_c5.latch ? !s_ch[i].talk : 1;         // "umschalten": jeder Druck wechselt
-    link_channel(i, "talk", on);
-    s_ch[i].talk = on;
+    link_channel(i, "talk", 1);
+    s_ch[i].talk = true;
 }
 
 static void ch_talk_release(int i)
 {
-    if (i < 0 || i >= s_nch || s_c5.latch) return;
-    link_channel(i, "talk", 0);                            // "halten": loslassen beendet
+    if (i < 0 || i >= s_nch || s_ch_latch[i]) return;
+    link_channel(i, "talk", 0);
     s_ch[i].talk = false;
+}
+
+// DAUER: Dauersenden an/aus (tippen)
+static void ch_latch_toggle(int i)
+{
+    if (i < 0 || i >= s_nch) return;
+    const bool on = !(s_ch[i].talk && s_ch_latch[i]);
+    s_ch_latch[i] = on;
+    if (on && !s_ch[i].joined) { link_channel(i, "join", 0); s_ch[i].joined = true; }
+    if (s_ch[i].talk != on) { link_channel(i, "talk", on); s_ch[i].talk = on; }
 }
 
 static void local_talk(bool press)
@@ -1895,6 +1932,7 @@ static void click(const hit_t *h)
         return;
     }
     if (id >= ID_CH_SEL && id < ID_CH_SEL + LINK_MAX_CH) { set_focus(id - ID_CH_SEL); return; }
+    if (id >= ID_CH_LATCH && id < ID_CH_LATCH + LINK_MAX_CH) { ch_latch_toggle(id - ID_CH_LATCH); inval_rect(&h->area); return; }
     if (id >= ID_IN_ON && id < ID_IN_ON + LINK_MAX_IO) {           // Eingang hoeren an/aus
         const int i = id - ID_IN_ON;
         if (i < s_nin) { s_in[i].on = !s_in[i].on; link_io("in", i, s_in[i].on); }
@@ -1969,7 +2007,6 @@ static void click(const hit_t *h)
     case ID_FOCUS_BACK: set_focus(-1); break;
     case ID_FOCUS_PREV: if (s_focus > 0) set_focus(s_focus - 1); break;
     case ID_FOCUS_NEXT: if (s_focus >= 0 && s_focus < s_nch - 1) set_focus(s_focus + 1); break;
-    case ID_PAGE: s_page = (s_page + 1) % ((s_nch + 3) / 4); inval_content(); break;
     case ID_HERO:
         if (!s_cs.on || s_c5.com_state == COM_ST_OFF) { s_cs.on = 1; cs_apply(); inval_content(); }
         else if (s_c5.com_state == COM_ST_NOWIFI) { link_scan(); go(SCR_WIFI); }
@@ -2021,7 +2058,7 @@ static void press(const hit_t *h, bool down)
 static bool in_view(int y) { return y >= s_view.y && y < s_view.y + s_view.h; }
 static bool has_list(void)
 {
-    if (s_scr == SCR_HOME) return s_focus >= 0 && s_nmem > 0 && com_online();     // Teilnehmerliste
+    if (s_scr == SCR_HOME) return com_online() && (s_focus < 0 ? s_nch > 4 : s_nmem > 0);   // Kanaele bzw. Teilnehmer
     return s_scr != SCR_TEXT && s_scr != SCR_TEST && s_scr != SCR_TOUCH;
 }
 
@@ -2154,11 +2191,6 @@ void ui_touch(const touch_ev_t *ev)
     if (s_scr == SCR_HOME && abs(dx) > 70 && abs(dx) > 2 * abs(dy) && (h->id == ID_NONE || h->kind == H_BTN) && com_online()) {
         if (s_focus >= 0) {                                                        // wischen: naechster Kanal
             set_focus(clampi(s_focus + (dx < 0 ? 1 : -1), 0, s_nch - 1));
-            return;
-        }
-        if (s_nch > 4) {                                                           // wischen: naechste Seite
-            s_page = clampi(s_page + (dx < 0 ? 1 : -1), 0, (s_nch + 3) / 4 - 1);
-            inval_content();
             return;
         }
     }
@@ -2355,9 +2387,8 @@ void ui_key(key_type_t type, int value)
     case KEY_ENC2_LONG:
         if (s_scr == SCR_TEXT) { text_finish(true); break; }       // Tastatur: OK
         if (kf_uses_channels()) {
-            if (s_focus >= 0 && s_focus < s_nch) {         // Talk umschalten
-                if (!s_ch[s_focus].joined) link_channel(s_focus, "join", 0);
-                link_channel(s_focus, "talk", !s_ch[s_focus].talk);
+            if (s_focus >= 0 && s_focus < s_nch) {         // Dauersenden umschalten
+                ch_latch_toggle(s_focus);
                 inval_content();
             }
             break;
@@ -2391,8 +2422,9 @@ static void poll(void)
     link_channel_t ch[LINK_MAX_CH];
     memset(ch, 0, sizeof(ch));
     const int n = link_get_channels(ch, LINK_MAX_CH, NULL);
-    const bool hold = s_tp.down && s_tp.h.id >= ID_CH_LISTEN && s_tp.h.id < ID_CH_VOL + LINK_MAX_CH;
+    const bool hold = s_tp.down && s_tp.h.id >= ID_CH_LISTEN && s_tp.h.id < ID_CH_LATCH + LINK_MAX_CH;
     if (!hold) { memcpy(s_ch, ch, sizeof(s_ch)); s_nch = n; }   // waehrend ein Kanal bedient wird, gilt die eigene Anzeige
+    for (int i = 0; i < LINK_MAX_CH; i++) if (i >= s_nch || !s_ch[i].talk) s_ch_latch[i] = false;
     bp_sync();
     cs_sync();
     // externe Ein-/Ausgaenge; waehrend einer bedient wird, gilt die eigene Anzeige
@@ -2433,7 +2465,7 @@ static void poll(void)
     h = fnv(h, s_bp_val, sizeof(s_bp_val));
     for (int i = 0; i < s_nch; i++) {
         h = fnv(h, s_ch[i].name, strlen(s_ch[i].name));
-        FH(h, s_ch[i].joined); FH(h, s_ch[i].talk); FH(h, s_ch[i].volume); FH(h, s_ch[i].talkers);
+        FH(h, s_ch[i].joined); FH(h, s_ch[i].talk); FH(h, s_ch[i].volume); FH(h, s_ch[i].talkers); FH(h, s_ch_latch[i]);
         h = fnv(h, s_ch[i].speaker, strlen(s_ch[i].speaker));
     }
     if (s_focus >= 0) {

@@ -263,10 +263,13 @@ int main(int argc, char **argv)
     nch = 4;
     add_ch("Kamera", true, false, 60, 0); add_ch("Video", false, false, 60, 0); add_ch("Inspizienz", true, false, 90, 2);
     run(300);
-    drag(400, 105, 100, 112);
+    drag(240, 450, 240, 150);                       // 7 Kanaele: nach unten rollen
     shot("04-seite-2");
+    drag(240, 150, 240, 520);
     nch = 4; gen++; run(300);
 
+    tap(190, 250); run(200); shot("04b-dauer");     // DAUER auf "Regie"
+    tap(190, 250); run(200);
     tap(180, 600); shot("05-audio");
     drag(240, 480, 240, 140); shot("06-audio-unten");
     tap(300, 600); shot("07-netz");
