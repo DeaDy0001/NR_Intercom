@@ -60,6 +60,7 @@ Ohne Login. Dient zum Finden und Prüfen des Servers.
 - `password` (optional): nur nötig, wenn der Benutzer zur PIN ein Passwort hinterlegt hat
   (`databaseService.authenticateWithPin(projectId, pin, password)`). Das Gerät schickt es erst, nachdem der Server
   `password-required` gemeldet und der Benutzer es am Display eingegeben hat; danach bei jedem Login.
+- `force` (optional, `true`): ein **anderes** Bodypack mit derselben PIN abmelden und selbst übernehmen (siehe `409 in-use`).
 - `deviceId`: MAC-Adresse ohne Doppelpunkte. Ein neuer Login mit derselben `deviceId` ersetzt die alte Sitzung.
 - `rtpPort`: UDP-Port des Geräts (Senden **und** Empfangen). Die Geräte-IP nimmt der Server aus der TCP-Verbindung
   (`req.socket.remoteAddress`, ohne `::ffff:`).
@@ -75,7 +76,17 @@ Antwort `200`:
   ob ein Passwort hinterlegt ist (Profil: „Passwort ändern“ bzw. „festlegen“, „Passwort entfernen“).
 
 Fehler: `401 {"error":"pin"}` (PIN unbekannt), `401 {"error":"password-required"}` (PIN stimmt, Passwort fehlt),
-`401 {"error":"password"}` (Passwort falsch), `503 {"error":"no-project"}` (kein aktives Projekt).
+`401 {"error":"password"}` (Passwort falsch), `503 {"error":"no-project"}` (kein aktives Projekt),
+`409 {"error":"in-use","device":{"name":"Bodypack 1"}}` (mit der PIN ist schon ein **anderes** Bodypack angemeldet:
+das Display fragt „Bodypack 1 nutzt schon deine PIN. Dort abmelden und hier weitermachen?“, bei Ja derselbe Login mit
+`"force": true`). Ein Login mit derselben `deviceId` ist nie ein Konflikt.
+
+**Ein Bodypack je Benutzer.** Wer mit `force` abgelöst wurde, bekommt bei `/state`, `/cmd`, `/profile`, `/logout`
+(und `/resume`) `401 {"error":"replaced","by":"Bodypack 2"}`. Das Gerät meldet sich dann **nicht** von selbst neu an
+(sonst werfen sich zwei Geräte gegenseitig hinaus), sondern zeigt „Angemeldet auf Bodypack 2“ mit „Hier wieder
+anmelden“ (Login mit `force`) und „Abmelden“. `401 {"error":"token"}` wird wie bisher mit einem neuen Login beantwortet.
+Ist ein Bodypack angemeldet, steuert ein Browser mit derselben PIN nur noch (Kanäle, Lautstärken); ein wartender
+`/state` antwortet dann sofort.
 Das Gerät versucht es nach `pin`/`password`/`password-required` **nicht** von selbst erneut, sondern wartet auf
 eine neue Eingabe am Display (sonst würde eine falsche PIN den Server im Takt anfragen).
 

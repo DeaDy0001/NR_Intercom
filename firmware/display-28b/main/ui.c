@@ -65,7 +65,7 @@ enum {
     ID_WIFI_OPEN, ID_COM_TOGGLE, ID_COM_FIND, ID_COM_HOST, ID_COM_PORT, ID_COM_PIN,
     ID_RESCAN, ID_REDISC, ID_SRV_AUTO, ID_OTA_OK, ID_ANY,
     ID_ME, ID_PROF_NAME, ID_PROF_PIN, ID_PROF_PW, ID_PROF_NOPW, ID_PROF_LOGOUT, ID_PROF_LOGIN,
-    ID_PW_ENTER, ID_PIN_OTHER,
+    ID_PW_ENTER, ID_PIN_OTHER, ID_FORCE,
     ID_CH_LISTEN = 100, ID_CH_TALK = 120, ID_CH_VOL = 140, ID_CH_SEL = 160, ID_CH_LATCH = 180,
     ID_BP_DEC = 200, ID_BP_INC = 220, ID_BP_SL = 240, ID_BP_CYC = 260, ID_BP_SEG = 280,   // SEG: + 4 * Eintrag + Wert
     ID_AP = 400, ID_SRV = 420,
@@ -142,7 +142,8 @@ static bool com_login(void)                             // der Bodypack wartet a
 {
     if (!s_c5.online) return false;
     const int st = s_c5.com_state;
-    return st == COM_ST_NOPIN || st == COM_ST_PIN || st == COM_ST_PASSWORD || (s_pin_wait && st == COM_ST_SEARCH);
+    return st == COM_ST_NOPIN || st == COM_ST_PIN || st == COM_ST_PASSWORD || st == COM_ST_INUSE ||
+           st == COM_ST_REPLACED || (s_pin_wait && st == COM_ST_SEARCH);
 }
 
 static void inval_content(void) { gfx_invalidate(0, CY, DISP_W, DISP_H - CY); }
@@ -397,6 +398,8 @@ static const char *com_state_text(int st)
     case COM_ST_ONLINE: return "verbunden";
     case COM_ST_NOPIN:  return "nicht angemeldet";
     case COM_ST_PASSWORD: return "Passwort nötig";
+    case COM_ST_INUSE:  return "PIN auf anderem Bodypack";
+    case COM_ST_REPLACED: return "abgelöst";
     default:            return "Fehler";
     }
 }
@@ -839,6 +842,8 @@ static void draw_status(void)
         case COM_ST_PIN:    cc = C_TALK; ct = "PIN"; break;
         case COM_ST_NOPIN:  cc = C_WARN; ct = "PIN"; break;
         case COM_ST_PASSWORD: cc = C_WARN; ct = "Passw."; break;
+        case COM_ST_INUSE:  cc = C_WARN; ct = "belegt"; break;
+        case COM_ST_REPLACED: cc = C_WARN; ct = "abgelöst"; break;
         case COM_ST_OFF:    break;
         default:            cc = C_TALK; ct = "Fehler"; break;
         }
@@ -1199,9 +1204,39 @@ static void pin_key(int k)                            // 0..9 Ziffer, 10 loesche
     inval_content();
 }
 
+static void draw_takeover(void)                       // PIN auf einem anderen Bodypack: nachfragen statt selbst anmelden
+{
+    const c5_state_t *c = &s_c5;
+    const bool rep = c->com_state == COM_ST_REPLACED;
+    const char *other = c->com_msg[0] ? c->com_msg : "einem anderen Bodypack";
+    char l1[64], l2[72];
+    if (rep) {
+        snprintf(l1, sizeof(l1), "Angemeldet auf %.40s", other);
+        snprintf(l2, sizeof(l2), "Dort wurde mit deiner PIN angemeldet.");
+    } else {
+        snprintf(l1, sizeof(l1), "%.40s nutzt schon deine PIN.", other);
+        snprintf(l2, sizeof(l2), "Dort abmelden und hier weitermachen?");
+    }
+    const int y = CY + 18, h = 200;
+    s_area = (rect_t){ RX, y, RW, h };
+    if (gfx_visible(RX, y, RW, h)) {
+        gfx_rrect(RX, y, RW, h, 22, C_SURF);
+        gfx_arc(DISP_W / 2, y + 52, 30, 4, 0, 360, C_WARN);
+        gfx_text_box(&font_l, DISP_W / 2 - 30, y + 52 - font_l.line_h / 2, 60, ALIGN_CENTER, "!", C_WARN);
+        gfx_text_box(&font_l, RX, y + 94, RW, ALIGN_CENTER, rep ? "Abgemeldet" : "Schon angemeldet", C_TEXT);
+        gfx_text_fit(&font_s, RX + 16, y + 140, RW - 32, ALIGN_CENTER, l1, C_DIM);
+        gfx_text_fit(&font_s, RX + 16, y + 168, RW - 32, ALIGN_CENTER, l2, C_DIM);
+    }
+    const int by = y + h + 24;
+    button(ID_FORCE, RX + 20, by, RW - 40, 76, rep ? "Hier wieder anmelden" : "Ja, hier weitermachen", &font_m,
+           C_ACCENT, C_BLACK);
+    button(ID_PIN_OTHER, RX + 20, by + 96, RW - 40, 64, rep ? "Abmelden" : "Nein, andere PIN", &font_s, C_SURF2, C_TEXT);
+}
+
 static void draw_login(void)
 {
     const c5_state_t *c = &s_c5;
+    if (!s_pin_wait && (c->com_state == COM_ST_INUSE || c->com_state == COM_ST_REPLACED)) { draw_takeover(); return; }
     const bool pw = c->com_state == COM_ST_PASSWORD && !s_pin_wait;
     const char *title = pw ? "Passwort" : "Anmelden";
     const char *sub;
@@ -2277,6 +2312,7 @@ static void click(const hit_t *h)
         }
         break;
     case ID_PW_ENTER: text_open("Passwort", "", 63, KB_FULL, TX_LOGIN_PW, SCR_HOME); break;
+    case ID_FORCE: link_login_force(); s_pin_wait = true; s_pin_t = s_now; inval_content(); break;
     case ID_PIN_OTHER: link_logout(); s_pin_in[0] = 0; s_pin_bad = false; inval_content(); break;
     case ID_DIM: s_set.dim = (s_set.dim + 1) % 5; s_set_dirty = true; inval_rect(&h->area); break;
     case ID_FLIP:

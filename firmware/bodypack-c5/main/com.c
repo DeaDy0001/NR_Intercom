@@ -47,6 +47,8 @@ static char s_token[48];
 static char s_base[64];                        // http://<ip>:<port>/device/v1
 static volatile bool s_restart;
 static volatile bool s_relogin;
+static volatile bool s_hold;      // PIN auf anderem Bodypack bzw. abgeloest: erst nach einer Eingabe am Display anmelden
+static volatile bool s_force;     // naechster Login mit "force": das andere Bodypack abmelden
 
 const char *com_state_name(com_state_t s)
 {
@@ -58,6 +60,8 @@ const char *com_state_name(com_state_t s)
     case COM_ONLINE:    return "verbunden";
     case COM_NO_PIN:    return "abgemeldet";
     case COM_PASSWORD:  return "Passwort noetig";
+    case COM_IN_USE:    return "PIN schon auf anderem Bodypack";
+    case COM_REPLACED:  return "von anderem Bodypack abgeloest";
     default:            return "Fehler";
     }
 }
@@ -424,6 +428,21 @@ static void my_ip(char out[16])
 // Sitzung fortsetzen statt neu anmelden: nach Funkloch, AP-Wechsel, Wechsel WLAN <-> LAN (Basisstation).
 // Der Server leitet nur das Audio auf die neue Adresse um, ohne Verlassen/Beitreten bei den anderen.
 // 1 = fortgesetzt, 0 = Sitzung unbekannt (-> neu anmelden), -1 = Server nicht erreichbar
+// 401 {"error":"replaced","by":"Bodypack 2"}: ein anderes Bodypack hat mit unserer PIN uebernommen.
+// Nicht von selbst neu anmelden (sonst werfen sich beide Geraete gegenseitig hinaus), am Display nachfragen.
+static bool check_replaced(int st, const char *resp)
+{
+    if (st != 401 || !resp) return false;
+    char err[16] = "", by[40] = "";
+    js_str(js_find(resp, "error"), err, sizeof(err));
+    if (strcmp(err, "replaced")) return false;
+    js_str(js_find(resp, "by"), by, sizeof(by));
+    s_hold = true;
+    s_relogin = true;
+    set_state(COM_REPLACED, by[0] ? by : "anderes Bodypack");
+    return true;
+}
+
 static int resume(uint16_t *rtp_port)
 {
     static char resp[384];
@@ -432,6 +451,7 @@ static int resume(uint16_t *rtp_port)
     snprintf(body, sizeof(body), "{\"token\":\"%s\",\"rtpPort\":%u,\"ssrc\":%lu}", s_token, g_set.local_port,
              (unsigned long)rtp_get_ssrc());
     int st = http_req(url, body, resp, sizeof(resp), 4000);
+    if (check_replaced(st, resp)) return -2;
     if (st == 401 || st == 404) return 0;        // abgelaufen bzw. Server kennt 'resume' (noch) nicht
     if (st != 200) return -1;
     cJSON *root = cJSON_Parse(resp);
@@ -575,6 +595,8 @@ static void profile_run(void)
         link_send_note(!strcmp(s_prof_field, "pin") ? "PIN ungültig" : "Ungültige Eingabe");
     } else if (st == 403) {
         link_send_note("Ändern ist für diesen Benutzer nicht erlaubt");
+    } else if (check_replaced(st, resp)) {
+        link_send_note("Auf einem anderen Bodypack angemeldet");
     } else if (st == 401) {
         s_relogin = true;
         link_send_note("Sitzung abgelaufen, bitte noch einmal");
@@ -630,7 +652,7 @@ static void cmd_task(void *arg)
             snprintf(body, sizeof(body), "{\"token\":\"%s\",\"cmd\":\"%s\",\"channel\":%d,\"value\":%d}", s_token,
                      c.cmd, c.ch_id, c.value);
         int st = http_req(url, body, resp, sizeof(resp), 3000);
-        if (st == 401) s_relogin = true;
+        if (st == 401 && !check_replaced(st, resp)) s_relogin = true;
         if (st == 400 && !strcmp(c.cmd, "speaking")) {
             speaking_supported = false;
             ESP_LOGI(TAG, "Server kennt 'speaking' nicht: Sprechanzeige laeuft dort ueber Talk");
@@ -652,11 +674,21 @@ static bool login(const char *ip, uint16_t *rtp_port)
     snprintf(url, sizeof(url), "%s/login", s_base);
     json_str(jpin, sizeof(jpin), g_set.com_pin);
     json_str(jpw, sizeof(jpw), g_set.com_pw);
+    const bool force = s_force;
+    s_force = false;
     snprintf(body, sizeof(body),
-             "{\"pin\":%s,%s%s%s\"deviceId\":\"%s\",\"deviceName\":\"Bodypack %s\",\"rtpPort\":%u,\"ssrc\":%lu}",
+             "{\"pin\":%s,%s%s%s%s\"deviceId\":\"%s\",\"deviceName\":\"Bodypack %s\",\"rtpPort\":%u,\"ssrc\":%lu}",
              jpin, g_set.com_pw[0] ? "\"password\":" : "", g_set.com_pw[0] ? jpw : "", g_set.com_pw[0] ? "," : "",
-             mac, mac + 8, g_set.local_port, (unsigned long)rtp_get_ssrc());
+             force ? "\"force\":true," : "", mac, mac + 8, g_set.local_port, (unsigned long)rtp_get_ssrc());
     int st = http_req(url, body, resp, sizeof(resp), 4000);
+    if (st == 409) {
+        // "in-use": mit dieser PIN ist schon ein ANDERES Bodypack angemeldet -> am Display nachfragen
+        char name[40] = "";
+        js_str(js_find(js_find(resp, "device"), "name"), name, sizeof(name));
+        s_hold = true;
+        set_state(COM_IN_USE, name[0] ? name : "anderes Bodypack");
+        return false;
+    }
     if (st == 401) {
         // "pin": PIN unbekannt. "password-required": PIN stimmt, Passwort fehlt. "password": Passwort falsch.
         char err[24] = "";
@@ -704,6 +736,7 @@ static void com_task(void *arg)
         if (!net_is_connected()) { set_state(COM_NO_WIFI, "warte auf WLAN"); nap(500); continue; }
         if (!g_set.com_host[0]) strlcpy(g_set.com_host, COM_HOST_AUTO, sizeof(g_set.com_host));
         if (!g_set.com_pin[0]) { set_state(COM_NO_PIN, "PIN am Display eingeben"); nap(60000); continue; }
+        if (s_hold) { nap(600000); continue; }    // Zustand IN_USE/REPLACED bleibt stehen, bis das Display antwortet
 
         const bool autom = !strcmp(g_set.com_host, COM_HOST_AUTO);
         uint16_t http_port;
@@ -730,6 +763,9 @@ static void com_task(void *arg)
             if (rs == 1) {
                 resumed = true;
                 ESP_LOGI(TAG, "Sitzung fortgesetzt (kein Ab-/Anmelden)");
+            } else if (rs == -2) {
+                go_offline();
+                continue;
             } else if (rs == 0) {
                 ESP_LOGW(TAG, "Sitzung nicht mehr bekannt, melde neu an");
                 go_offline();
@@ -779,6 +815,7 @@ static void com_task(void *arg)
                 nap(300);
                 continue;
             }
+            if (check_replaced(st, buf)) { ESP_LOGW(TAG, "von einem anderen Bodypack abgeloest"); expired = true; break; }
             if (st == 401) { ESP_LOGW(TAG, "Sitzung abgelaufen, neu anmelden"); expired = true; break; }
             if (++fails >= 3) { set_state(COM_SEARCH, "Verbindung unterbrochen, setze fort ..."); break; }
             nap(1000);
@@ -812,8 +849,15 @@ void com_logout(void)                // Display "Abmelden": sofort als abgemelde
     com_restart();
 }
 
-void com_restart(void)
+void com_force(void)
 {
+    s_force = true;
+    com_restart();
+}
+
+void com_restart(void)                // nur nach einer Eingabe (Display, Konsole): gibt auch IN_USE/REPLACED frei
+{
+    s_hold = false;
     s_restart = true;
     if (s_task) xTaskNotifyGive(s_task);
 }

@@ -334,6 +334,9 @@ static void handle_line(char *line)
             com_restart();
             s_send_settings = true;
         }
+    } else if (!strcmp(cmd, "FORCE")) {                  // trotzdem anmelden: anderes Bodypack mit derselben PIN abmelden
+        ESP_LOGI(TAG, "Anmelden vom Display: anderes Bodypack abloesen");
+        com_force();
     } else if (!strcmp(cmd, "LOGOUT")) {                 // abmelden: PIN und Passwort vergessen
         g_set.com_pin[0] = 0;
         g_set.com_pw[0] = 0;

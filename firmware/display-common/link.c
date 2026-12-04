@@ -544,6 +544,11 @@ void link_login(const char *pin, const char *password)
     send(b);
 }
 
+void link_login_force(void)
+{
+    send("FORCE\n");
+}
+
 void link_logout(void)
 {
     send("LOGOUT\n");

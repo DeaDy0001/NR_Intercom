@@ -186,6 +186,11 @@ void link_login(const char *pin, const char *pw)
         st.com_state = COM_ST_PIN;
     }
 }
+void link_login_force(void)
+{
+    printf("  -> FORCE\n");
+    st.com_state = COM_ST_ONLINE; st.com_msg[0] = 0;
+}
 void link_logout(void)
 {
     printf("  -> LOGOUT\n");
@@ -407,6 +412,11 @@ int main(int argc, char **argv)
     tap(432, DISP_H - 40); run(2000); shot("52-angemeldet");
     tap(100, 26); run(300); shot("53-profil-mit-passwort");
     tap(40, 84); run(200);
+    // zweites Bodypack mit derselben PIN
+    st.com_state = COM_ST_REPLACED; snprintf(st.com_msg, sizeof(st.com_msg), "Bodypack 2"); run(400); shot("54-abgeloest");
+    tap(240, 52 + 18 + 200 + 24 + 38); run(2000); shot("55-wieder-angemeldet");
+    st.com_state = COM_ST_INUSE; snprintf(st.com_msg, sizeof(st.com_msg), "Bodypack 1"); run(400); shot("56-schon-angemeldet");
+    st.com_state = COM_ST_ONLINE; st.com_msg[0] = 0; run(400);
     ota_pct = 42; run(200); shot("21-update");
     ota_pct = -1; run(200);
     return 0;

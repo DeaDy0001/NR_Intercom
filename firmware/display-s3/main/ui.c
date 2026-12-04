@@ -492,6 +492,8 @@ static const char *com_state_text(int st)
     case COM_ST_PIN:    return "PIN abgelehnt";
     case COM_ST_NOPIN:  return "keine PIN";
     case COM_ST_PASSWORD: return "Passwort nötig";
+    case COM_ST_INUSE:  return "PIN auf anderem Bodypack";
+    case COM_ST_REPLACED: return "abgelöst";
     case COM_ST_ONLINE: return "verbunden";
     default:            return "Fehler";
     }

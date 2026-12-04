@@ -166,6 +166,11 @@ Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): e
   `*` angezeigt, das zuletzt getippte ist kurz lesbar). „Andere PIN“ geht zurück zum Ziffernblock.
   Braucht den Server mit Passwort-Login (Prompt 9); bis dahin klappt die Anmeldung nur für Benutzer ohne Passwort.
 - Links unten im Ziffernblock: **Netzwerk** (Server-Adresse, WLAN), falls der falsche Server gefunden wurde.
+- **Ein Bodypack je Benutzer:** Ist mit der PIN schon ein anderes Bodypack angemeldet, fragt das Display
+  „Bodypack 1 nutzt schon deine PIN. Dort abmelden und hier weitermachen?“ (**Ja** übernimmt, **Nein** führt zurück
+  zum Ziffernblock). Das abgelöste Bodypack zeigt „Abgemeldet – Angemeldet auf Bodypack 2“ mit
+  **Hier wieder anmelden** und **Abmelden**. Es meldet sich nie von selbst wieder an, damit sich zwei Geräte
+  nicht gegenseitig hinauswerfen. Ein PC mit derselben PIN steuert dann nur noch das Bodypack (Kanäle, Lautstärke).
 
 ![Profil, Ziffernblock, PIN falsch, Passwort, Passwort-Eingabe, Profil mit Passwort](../../docs/img/display-28b-profil.png)
 

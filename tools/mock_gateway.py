@@ -8,6 +8,7 @@ Nur Python-Standardbibliothek. Start (Windows):  py tools\\mock_gateway.py
 
 - HTTP auf Port 3002 (/device/v1/hello, login, state, cmd, profile, logout)
 - Benutzer: PIN 1234 (ohne Passwort, mit --pin aenderbar) und PIN 5678 mit Passwort 'geheim'
+- Ein Bodypack je Benutzer: zweites Geraet mit derselben PIN -> 409 in-use, mit force: das alte bekommt 401 replaced
 - RTP auf Port 40000: Was das Bodypack beim Sprechen schickt, kommt als "Mix" zurueck (Echo),
   sofern das Bodypack in mindestens einem Kanal ist. So hoert man sich selbst mit voller Funk-Latenz.
 - Server-Suche: antwortet auf "NRCOM_DISCOVER" an UDP 3010 (Bodypack: Server "automatisch")
@@ -65,6 +66,9 @@ USERS = [
     {"id": 7, "name": "Michael (Mock)", "role": "Regie", "pin": "1234", "password": None},
     {"id": 12, "name": "Anna (Mock)", "role": "Bühne", "pin": "5678", "password": "geheim"},
 ]
+
+
+replaced = {}          # Token eines abgeloesten Geraets -> Name des Geraets, das uebernommen hat
 
 
 def user_json(u):
@@ -129,6 +133,12 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return {}
 
+    def no_session(self, token):
+        by = replaced.get(token)
+        if by:
+            return self.send_json(401, {"error": "replaced", "by": by})
+        return self.send_json(401, {"error": "token"})
+
     def session(self, token):
         with lock:
             s = sessions.get(token)
@@ -147,7 +157,7 @@ class Handler(BaseHTTPRequestHandler):
             wait = min(int((q.get("wait") or ["0"])[0] or 0), 5000) / 1000.0
             s = self.session(token)
             if not s:
-                return self.send_json(401, {"error": "token"})
+                return self.no_session(token)
             with lock:
                 end = time.time() + wait
                 while rev == since and time.time() < end:
@@ -175,6 +185,17 @@ class Handler(BaseHTTPRequestHandler):
                 if pw != user["password"]:
                     log(f"Login {user['name']}: Passwort falsch")
                     return self.send_json(401, {"error": "password"})
+            with lock:
+                other = [(t, o) for t, o in sessions.items()
+                         if o.get("user") is user and o["deviceId"] != b.get("deviceId")]
+            if other and not b.get("force"):
+                log(f"Login {user['name']}: schon auf {other[0][1]['name']} angemeldet -> 409")
+                return self.send_json(409, {"error": "in-use", "device": {"name": other[0][1]["name"]}})
+            with lock:
+                for t, o in other:                     # force: das andere Bodypack abloesen
+                    sessions.pop(t, None)
+                    replaced[t] = b.get("deviceName", "Bodypack")
+                    log(f"Login {user['name']}: {o['name']} abgeloest")
             token = secrets.token_hex(16)
             with lock:
                 old = None
@@ -198,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
                                         "rtp": {"port": args.rtp_port}, "pollMs": 5000})
         s = self.session(b.get("token", ""))
         if not s:
-            return self.send_json(401, {"error": "token"})
+            return self.no_session(b.get("token", ""))
         if u.path == "/device/v1/resume":
             with lock:
                 old_ip = s["ip"]

@@ -93,7 +93,9 @@ typedef struct {
 
 enum { COM_ST_OFF, COM_ST_NOWIFI, COM_ST_SEARCH, COM_ST_PIN, COM_ST_ONLINE, COM_ST_ERROR,
        COM_ST_NOPIN,      // abgemeldet, wartet auf die PIN
-       COM_ST_PASSWORD }; // PIN stimmt, Passwort fehlt oder ist falsch
+       COM_ST_PASSWORD,   // PIN stimmt, Passwort fehlt oder ist falsch
+       COM_ST_INUSE,      // mit der PIN ist schon ein anderes Bodypack angemeldet (com_msg = dessen Name)
+       COM_ST_REPLACED }; // ein anderes Bodypack hat uebernommen (com_msg = dessen Name)
 
 esp_err_t link_init(void);
 void      link_get(c5_state_t *st);
@@ -118,6 +120,7 @@ int       link_get_scan(link_ap_t *out, int max);
 void      link_wifi(const char *ssid, const char *pass);
 void      link_com(bool on, int port, const char *host, const char *pin);
 void      link_login(const char *pin, const char *password);              // anmelden (Passwort optional, "" = keins)
+void      link_login_force(void);                                         // trotzdem anmelden, das andere Bodypack abmelden
 void      link_logout(void);                                              // abmelden, PIN vergessen
 void      link_profile(const char *field, const char *value);             // name | pin | password | nopassword
 

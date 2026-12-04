@@ -15,6 +15,8 @@ typedef enum {
     COM_ERROR,         // sonstiger Fehler (siehe msg)
     COM_NO_PIN,        // abgemeldet: keine PIN eingetragen, wartet auf die Eingabe am Display
     COM_PASSWORD,      // PIN stimmt, der Benutzer hat aber ein Passwort: fehlt oder falsch (siehe msg)
+    COM_IN_USE,        // mit der PIN ist schon ein anderes Bodypack angemeldet (msg = dessen Name), wartet auf "ja"
+    COM_REPLACED,      // ein anderes Bodypack hat uebernommen (msg = dessen Name), meldet sich NICHT von selbst an
 } com_state_t;
 
 #define COM_MAX_CH   16
@@ -94,6 +96,7 @@ void      com_restart(void);                        // nach Aenderung von Host/P
 // Eigenes Profil am Server aendern (POST /device/v1/profile): field = "name" | "pin" | "password" | "nopassword".
 // Laeuft im Hintergrund, das Ergebnis kommt als Meldung ans Display.
 void      com_profile(const char *field, const char *value);
+void com_force(void);               // trotzdem anmelden: das andere Bodypack mit derselben PIN abmelden
 void com_logout(void);              // PIN/Passwort sind schon geloescht: sofort "abgemeldet", dann am Server abmelden
 void      com_get_status(com_status_t *st);
 int       com_get_channels(com_channel_t *out, int max);
