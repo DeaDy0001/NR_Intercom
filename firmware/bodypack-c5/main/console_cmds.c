@@ -68,15 +68,15 @@ void console_print_status(void)
            (unsigned long)as.rx_overflows, (unsigned long)as.tx_underruns);
     char tgt[24];
     rtp_target_str(tgt, sizeof(tgt));
-    printf("RTP  : Ziel %s, lokal %u, Codec %s, Paket %d ms, Jitterbuffer Ziel %d ms (aktuell %lu ms)\n",
-           tgt, g_set.local_port,
-           g_set.codec == CODEC_OPUS ? "Opus" : "L16", g_set.frame_ms, g_set.jb_ms,
-           (unsigned long)rs.jb_depth_ms);
+    printf("RTP  : Ziel %s, lokal %u, Codec %s, Paket %d ms (Empfang %lu ms)\n", tgt, g_set.local_port,
+           g_set.codec == CODEC_OPUS ? "Opus" : "L16", g_set.frame_ms, (unsigned long)rs.rx_frame_ms);
+    printf("       Jitterbuffer: Ziel %lu ms (passt sich an, mindestens %d ms), aktuell %lu ms, leergelaufen %lu\n",
+           (unsigned long)rs.jb_target_ms, g_set.jb_ms, (unsigned long)rs.jb_depth_ms, (unsigned long)rs.rx_underruns);
     if (g_set.codec == CODEC_OPUS) {
         printf("       Opus %d kbit/s, Komplexitaet %d, %s\n", g_set.opus_kbps, g_set.opus_cplx,
                g_set.opus_voip ? "voip+FEC" : "lowdelay");
     }
-    printf("       TX %lu (%lu Byte), RX %lu, verloren %lu (FEC %lu), zu spaet %lu, verworfen %lu, Resync %lu, fehlerhaft %lu\n",
+    printf("       TX %lu (%lu Byte), RX %lu, verloren %lu (FEC %lu), zu spaet %lu, Latenz abgebaut %lu, Resync %lu, fehlerhaft %lu\n",
            (unsigned long)rs.tx_packets, (unsigned long)rs.tx_bytes, (unsigned long)rs.rx_packets,
            (unsigned long)rs.rx_lost, (unsigned long)rs.rx_fec, (unsigned long)rs.rx_late,
            (unsigned long)rs.rx_dropped, (unsigned long)rs.rx_resyncs, (unsigned long)rs.rx_bad);

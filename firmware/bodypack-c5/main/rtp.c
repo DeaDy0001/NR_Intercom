@@ -61,6 +61,15 @@ static float    s_rx_peak;
 static bool     s_dec_idle;                  // letztes Paket war Stille (nicht dekodiert)
 static uint32_t s_cand_ssrc;                 // moeglicher neuer Strom
 static int      s_cand_n;
+// Anpassungsfaehiger Jitterbuffer (alles in Samples)
+#define JB_MAX_SAMP     (160 * AUDIO_RATE / 1000)   // hoechstens 160 ms Ziel
+#define JB_EXTRA_STEP   (10 * AUDIO_RATE / 1000)    // je Leerlaufen 10 ms mehr Reserve ...
+#define JB_EXTRA_MAX    (80 * AUDIO_RATE / 1000)    // ... bis 80 ms
+static int      s_jb_target;                 // aktuelles Ziel
+static int      s_jb_extra;                  // Reserve aus Leerlaeufen
+static int      s_win_min = 1 << 30;         // kleinste Fuellung im laufenden Fenster
+static int64_t  s_win_t, s_underrun_t, s_drop_t, s_excess_t;
+static int      s_drop_budget;               // so viel Latenz soll abgebaut werden
 
 void rtp_update_target(void)
 {
@@ -115,6 +124,8 @@ void rtp_get_stats(rtp_stats_t *st)
         if (s_jb[i].used) depth += s_jb[i].nsamp;
     }
     st->jb_depth_ms = depth * 1000 / AUDIO_RATE;
+    st->jb_target_ms = (uint32_t)(s_jb_target * 1000 / AUDIO_RATE);
+    st->rx_frame_ms = (uint32_t)(s_last_n * 1000 / AUDIO_RATE);
     st->rx_peak_db = s_rx_peak > 1e-6f ? 20.0f * log10f(s_rx_peak) : -120.0f;
     st->jitter_ms = s_jitter * 1000.0f / AUDIO_RATE;
     st->enc_us_avg = s_enc_n ? (uint32_t)(s_enc_sum / s_enc_n) : 0;
@@ -137,6 +148,8 @@ static void jb_reset_locked(void)
     for (int i = 0; i < JB_SLOTS; i++) s_jb[i].used = false;
     s_playing = false;
     s_have_seq = false;
+    s_drop_budget = 0;
+    s_excess_t = 0;
 }
 
 static int tx_frame_samples(void)
@@ -357,23 +370,79 @@ static int conceal(const jb_slot_t *next, int16_t *out)
     return r > 0 ? r : 0;
 }
 
+// Ziel des Jitterbuffers: mindestens die Einstellung, sonst gross genug fuer den gemessenen Jitter.
+// Kommen die Pakete stossweise (z. B. 4 auf einmal, dann 40 ms nichts), braucht der Puffer etwa die
+// Dauer eines Stosses. Der RFC-3550-Jitter liegt dann bei ca. 40 % davon -> Faktor 3 plus ein Paket.
+static int jb_target(void)
+{
+    const int base = g_set.jb_ms * AUDIO_RATE / 1000;
+    int t = (int)(s_jitter * 3.0f) + s_last_n;
+    if (t < base) t = base;
+    t += s_jb_extra;
+    int cap = (JB_SLOTS - 6) * s_last_n;          // so viele Pakete passen in den Puffer
+    if (cap > JB_MAX_SAMP) cap = JB_MAX_SAMP;
+    if (t > cap) t = cap;
+    return t;
+}
+
 // Holt das naechste Paket aus dem Jitterbuffer und dekodiert es (oder verdeckt einen Verlust).
 static int play_one(int16_t *out)
 {
     int n = 0;
+    const int64_t now = esp_timer_get_time();
     xSemaphoreTake(s_lock, portMAX_DELAY);
     int depth = 0, frames = 0;
     for (int i = 0; i < JB_SLOTS; i++) {
         if (s_jb[i].used) { depth += s_jb[i].nsamp; frames++; }
     }
-    const int target = g_set.jb_ms * AUDIO_RATE / 1000;
-    if (!s_playing && s_have_seq && frames > 0 && depth >= target) s_playing = true;
+    const int target = jb_target();
+    s_jb_target = target;
+    // Reserve langsam wieder abbauen, wenn 10 s lang nichts leergelaufen ist (2 ms je Sekunde)
+    if (s_jb_extra > 0 && now - s_underrun_t > 10000000 && now - s_win_t >= 1000000)
+        s_jb_extra = s_jb_extra > 96 ? s_jb_extra - 96 : 0;
+    if (!s_playing && s_have_seq && frames > 0 && depth >= target) {
+        s_playing = true;
+        s_win_min = 1 << 30;
+        s_win_t = now;
+        s_drop_budget = 0;
+    }
     if (s_playing) {
         if (frames == 0) {
-            s_playing = false;                     // Strom abgerissen -> neu vorpuffern
+            // leergelaufen: kurz still, neu vorpuffern, und kuenftig etwas mehr Reserve
+            s_playing = false;
+            s_st.rx_underruns++;
+            s_underrun_t = now;
+            s_jb_extra = s_jb_extra + JB_EXTRA_STEP > JB_EXTRA_MAX ? JB_EXTRA_MAX : s_jb_extra + JB_EXTRA_STEP;
         } else {
-            // Latenz abbauen, wenn der Puffer deutlich zu voll ist (Taktdrift, Burst)
-            while (depth > target + 3 * s_last_n && frames > 1) {
+            // Latenz abbauen nur, wenn der Puffer eine ganze Sekunde lang DURCHGEHEND zu voll war
+            // (Taktdrift, nach einem Stau). Kurze Stoesse fuellen ihn nur kurz, das ist kein Grund.
+            if (depth < s_win_min) s_win_min = depth;
+            if (now - s_win_t >= 1000000) {
+                const int excess = s_win_min - target;
+                s_drop_budget = excess > s_last_n ? excess - s_last_n / 2 : 0;
+                if (s_drop_budget) s_excess_t = s_excess_t ? s_excess_t : now;
+                else s_excess_t = 0;
+                s_win_min = 1 << 30;
+                s_win_t = now;
+            }
+            if (s_drop_budget >= s_last_n && frames > 1 && now - s_drop_t >= 100000) {
+                jb_slot_t *sl = &s_jb[s_next_seq % JB_SLOTS];
+                // bevorzugt ein Stille-Paket weglassen (unhoerbar), nach 2 s notfalls auch ein anderes
+                const bool silent = sl->used && sl->seq == s_next_seq && sl->pt != RTP_PT_L16 && sl->len <= 3;
+                if (silent || now - s_excess_t > 2000000) {
+                    if (sl->used && sl->seq == s_next_seq) {
+                        sl->used = false;
+                        depth -= sl->nsamp;
+                        frames--;
+                        s_drop_budget -= sl->nsamp;
+                        s_st.rx_dropped++;
+                    }
+                    s_next_seq++;
+                    s_drop_t = now;
+                }
+            }
+            // Notbremse: viel zu voll (z. B. nach einem langen Stau) -> sofort auf das Ziel
+            while (depth > target + JB_MAX_SAMP && frames > 1) {
                 jb_slot_t *sl = &s_jb[s_next_seq % JB_SLOTS];
                 if (sl->used && sl->seq == s_next_seq) {
                     sl->used = false;

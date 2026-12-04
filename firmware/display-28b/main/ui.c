@@ -265,7 +265,7 @@ static const bp_item_t s_bp[BI_COUNT] = {
     [BI_CODEC]  = { "codec",  "Codec",          0, 1, 1, N_CODEC, NULL },
     [BI_KBPS]   = { "kbps",   "Opus-Bitrate",   16, 128, 8, NULL, "%d kbit/s" },
     [BI_FRAME]  = { "frame",  "Paketlänge",     5, 20, 5, NULL, "%d ms" },
-    [BI_JB]     = { "jb",     "Jitterbuffer",   5, 200, 5, NULL, "%d ms" },
+    [BI_JB]     = { "jb",     "Jitterbuffer min.", 5, 200, 5, NULL, "%d ms" },
 };
 
 static int s_bp_val[BI_COUNT];

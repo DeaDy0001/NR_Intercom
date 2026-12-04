@@ -34,6 +34,9 @@ typedef struct {
     float    rx_peak_db;      // Spitzenpegel des dekodierten Empfangs (letzte ~0,5 s)
     uint32_t rx_silence;      // Stille-Pakete, ohne Decoder ausgegeben (spart CPU)
     uint32_t jb_depth_ms;     // aktuelle Fuellung des Jitterbuffers
+    uint32_t jb_target_ms;    // aktuelles Ziel (passt sich dem Jitter an, mindestens g_set.jb_ms)
+    uint32_t rx_underruns;    // Puffer leergelaufen, kurze Pause und neu vorgepuffert
+    uint32_t rx_frame_ms;     // Paketlaenge des Empfangs
     float    jitter_ms;       // RFC-3550-Jitter
     uint32_t enc_us_avg, enc_us_max;   // Opus-Encoder Rechenzeit pro Paket
     uint32_t dec_us_avg, dec_us_max;   // Opus-Decoder Rechenzeit pro Paket
