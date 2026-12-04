@@ -226,7 +226,7 @@ static void pin_tap(int k)                       // Ziffernblock der Anmeldung (
 {
     const int kw = 132, kh = 74, gap = 10, x0 = (DISP_W - 3 * kw - 2 * gap) / 2;
     const int y0 = 52 + (DISP_H - 52 - 84) - 4 * kh - 3 * gap - 12;
-    const int r = k == 0 ? 3 : (k - 1) / 3, c = k == 0 ? 1 : (k - 1) % 3;
+    const int r = k == 0 || k >= 10 ? 3 : (k - 1) / 3, c = k == 0 ? 1 : k == 10 ? 0 : k == 11 ? 2 : (k - 1) % 3;
     tap(x0 + c * (kw + gap) + kw / 2, y0 + r * (kh + gap) + kh / 2);
 }
 
@@ -406,8 +406,9 @@ int main(int argc, char **argv)
     tap(240, PROF_LOGOUT_Y); run(200); shot("46-abmelden-nochmal");
     tap(240, PROF_LOGOUT_Y); run(300); shot("47-anmelden");
     pin_tap(9); pin_tap(9); run(200); shot("48-pin-halb");
-    pin_tap(9); pin_tap(9); run(2000); shot("49-pin-falsch");
-    pin_tap(1); pin_tap(2); pin_tap(3); pin_tap(4); run(2000); shot("50-passwort");
+    pin_tap(9); pin_tap(9); pin_tap(9); pin_tap(9); run(200); shot("48b-pin-lang");
+    pin_tap(11); run(2000); shot("49-pin-falsch");
+    pin_tap(1); pin_tap(2); pin_tap(3); pin_tap(4); pin_tap(11); run(2000); shot("50-passwort");
     tap(240, 290); run(200); type("geheim"); run(300); shot("51-passwort-tippen");
     tap(432, DISP_H - 40); run(2000); shot("52-angemeldet");
     tap(100, 26); run(300); shot("53-profil-mit-passwort");

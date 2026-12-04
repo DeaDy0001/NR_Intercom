@@ -70,7 +70,7 @@ enum {
     ID_BP_DEC = 200, ID_BP_INC = 220, ID_BP_SL = 240, ID_BP_CYC = 260, ID_BP_SEG = 280,   // SEG: + 4 * Eintrag + Wert
     ID_AP = 400, ID_SRV = 420,
     ID_IN_ON = 440, ID_IN_VOL = 460, ID_OUT_TALK = 480, ID_OUT_LATCH = 500, ID_OUT_VOL = 520,
-    ID_PIN_KEY = 560,                      // Ziffernblock der Anmeldung: + 0..9, + 10 = loeschen
+    ID_PIN_KEY = 560,                      // Ziffernblock der Anmeldung: + 0..9, + 10 = loeschen, + 11 = OK
 };
 
 // ---------------------------------------------------------------- Zustand
@@ -112,8 +112,10 @@ static uint32_t s_last_clips;
 static int s_ota_last = -1;
 static plat_info_t s_info;
 // Anmeldung am Display: 4-stellige PIN, danach evtl. Passwort
-#define PIN_LEN 4
-static char s_pin_in[PIN_LEN + 1];                    // bisher getippte Ziffern
+#define PIN_MIN 4                                     // NR_Com: PIN mindestens 4 Ziffern, beim Anmelden bis 15
+#define PIN_MAX 15
+#define PIN_PROF_MAX 8                                // im Profil (POST /profile) 4-8 Ziffern
+static char s_pin_in[PIN_MAX + 1];                    // bisher getippte Ziffern
 static bool s_pin_wait;                               // PIN abgeschickt, Antwort des Servers steht aus
 static int64_t s_pin_t;                               // wann abgeschickt
 static bool s_pin_bad;                                // die zuletzt getippte PIN wurde abgelehnt
@@ -1186,20 +1188,20 @@ static void login_tick(void)                          // aus poll(): auf die Ant
     inval_status();
 }
 
-static void pin_key(int k)                            // 0..9 Ziffer, 10 loeschen
+static void pin_key(int k)                            // 0..9 Ziffer, 10 loeschen, 11 OK
 {
     if (s_pin_wait) return;
     size_t n = strlen(s_pin_in);
     if (k == 10) { if (n) s_pin_in[n - 1] = 0; }
-    else if (n < PIN_LEN) {
+    else if (k == 11) {
+        if (n < PIN_MIN) { toast("Die PIN hat mindestens 4 Ziffern"); return; }
+        link_login(s_pin_in, "");
+        s_pin_wait = true;
+        s_pin_t = s_now;
+    } else if (n < PIN_MAX) {
         s_pin_in[n] = (char)('0' + k);
         s_pin_in[n + 1] = 0;
         s_pin_bad = false;
-        if (n + 1 == PIN_LEN) {                           // vierte Ziffer: gleich anmelden
-            link_login(s_pin_in, "");
-            s_pin_wait = true;
-            s_pin_t = s_now;
-        }
     }
     inval_content();
 }
@@ -1244,20 +1246,24 @@ static void draw_login(void)
     if (s_pin_wait) sub = "PIN wird geprüft ...";
     else if (pw) { sub = c->com_msg[0] ? c->com_msg : "Für diese PIN ist ein Passwort hinterlegt"; sc = C_WARN; }
     else if (s_pin_bad || c->com_state == COM_ST_PIN) { sub = "PIN falsch – bitte nochmal"; sc = C_TALK; }
-    else sub = "Deine 4-stellige PIN eingeben";
+    else sub = "PIN eingeben, dann OK";
     const int y = CY + 18;
     s_area = (rect_t){ 0, y, DISP_W, 150 };
     if (gfx_visible(0, y, DISP_W, 150)) {
         gfx_text_box(&font_l, 0, y, DISP_W, ALIGN_CENTER, title, C_TEXT);
         gfx_text_fit(&font_s, 20, y + 52, DISP_W - 40, ALIGN_CENTER, sub, sc);
-        // vier Punkte: getippte Ziffern (bei "Passwort" ist die PIN schon angenommen)
-        const int n = pw ? PIN_LEN : (int)strlen(s_pin_in), dx = 58, x0 = DISP_W / 2 - dx * (PIN_LEN - 1) / 2;
+        // Punkte: getippte Ziffern, mindestens vier (bei "Passwort" ist die PIN schon angenommen)
+        const int n = pw ? clampi((int)strlen(c->com_pin), PIN_MIN, PIN_MAX) : (int)strlen(s_pin_in);
+        const int shown = n > PIN_MIN ? n : PIN_MIN, dx = shown <= 4 ? 58 : shown <= 8 ? 44 : 28;
+        const int r = shown <= 8 ? 13 : 10, x0 = DISP_W / 2 - dx * (shown - 1) / 2;
         const color_t on = pw ? C_LISTEN : s_pin_bad ? C_TALK : C_ACCENT;
-        for (int i = 0; i < PIN_LEN; i++) {
-            if (i < n) gfx_circle(x0 + i * dx, y + 118, 13, on);
-            else { gfx_circle(x0 + i * dx, y + 118, 13, C_SURF3); gfx_circle(x0 + i * dx, y + 118, 10, C_BG); }
+        for (int i = 0; i < shown; i++) {
+            if (i < n) gfx_circle(x0 + i * dx, y + 118, r, on);
+            else { gfx_circle(x0 + i * dx, y + 118, r, C_SURF3); gfx_circle(x0 + i * dx, y + 118, r - 3, C_BG); }
         }
     }
+    // rechts oben: Netzwerk-Einstellungen (falscher Server, anderes WLAN)
+    if (!pw) button(ID_HERO, DISP_W - RX - 92, y - 6, 92, 44, "Netz", &font_xs, C_SURF, C_DIM);
     if (s_pin_wait) anim(DISP_W / 2 - 40, y + 50, 80, 40);
     if (pw) {
         const int by = CY + 200;
@@ -1274,13 +1280,12 @@ static void draw_login(void)
         for (int col = 0; col < 3; col++) {
             int k;
             if (r < 3) k = 1 + r * 3 + col;
-            else if (col == 0) k = -1;                    // links unten frei: Netzwerk-Einstellungen
-            else k = col == 1 ? 0 : 10;
+            else k = col == 0 ? 10 : col == 1 ? 0 : 11;  // unten: loeschen, 0, OK
             const int x = x0 + col * (kw + gap), yy = y0 + r * (kh + gap);
-            const int id = k < 0 ? ID_HERO : ID_PIN_KEY + k;
+            const int id = ID_PIN_KEY + k;
             if (gfx_visible(x, yy, kw, kh)) {
-                const bool p = pressed(id);
-                gfx_rrect(x, yy, kw, kh, 18, p ? C_SURF3 : k >= 0 && k <= 9 ? C_SURF2 : C_SURF);
+                const bool p = pressed(id), ok_on = (int)strlen(s_pin_in) >= PIN_MIN && !s_pin_wait;
+                gfx_rrect(x, yy, kw, kh, 18, p ? C_SURF3 : k == 11 ? (ok_on ? C_ACCENT : C_SURF) : k <= 9 ? C_SURF2 : C_SURF);
                 if (k >= 0 && k <= 9) {
                     const char t[2] = { (char)('0' + k), 0 };
                     gfx_text_box(&font_l, x, yy + (kh - font_l.line_h) / 2, kw, ALIGN_CENTER, t,
@@ -1291,7 +1296,8 @@ static void draw_login(void)
                     gfx_line(cx - 16, cy, cx - 7, cy - 9, 3, C_TEXT);
                     gfx_line(cx - 16, cy, cx - 7, cy + 9, 3, C_TEXT);
                 } else {
-                    gfx_text_box(&font_xs, x, yy + (kh - font_xs.line_h) / 2, kw, ALIGN_CENTER, "Netzwerk", C_DIM);
+                    gfx_text_box(&font_m, x, yy + (kh - font_m.line_h) / 2, kw, ALIGN_CENTER, "OK",
+                                 ok_on ? C_BLACK : C_FAINT);
                 }
             }
             hit(id, x - gap / 2, yy - gap / 2, kw + gap, kh + gap, H_BTN);
@@ -1825,7 +1831,7 @@ static void text_finish(bool ok)
             toast("Wird gespeichert ...");
             return;
         case TX_PROF_PIN:
-            if (strlen(s_tx.buf) != PIN_LEN) { toast("Die PIN hat 4 Ziffern"); return; }
+            if (strlen(s_tx.buf) < PIN_MIN) { toast("Die PIN hat 4 bis 8 Ziffern"); return; }
             link_profile("pin", s_tx.buf);
             go(SCR_PROFILE);
             toast("Wird gespeichert ...");
@@ -2246,7 +2252,7 @@ static void click(const hit_t *h)
         inval_rect(&h->area);
         return;
     }
-    if (id >= ID_PIN_KEY && id <= ID_PIN_KEY + 10) { pin_key(id - ID_PIN_KEY); return; }
+    if (id >= ID_PIN_KEY && id <= ID_PIN_KEY + 11) { pin_key(id - ID_PIN_KEY); return; }
     if (id >= ID_AP && id < ID_AP + LINK_MAX_AP) {
         const link_ap_t *a = &s_aps[id - ID_AP];
         snprintf(s_wifi_sel, sizeof(s_wifi_sel), "%s", a->ssid);
@@ -2296,7 +2302,7 @@ static void click(const hit_t *h)
     case ID_ME: s_scroll[SCR_PROFILE] = 0; s_logout_arm = 0; go(SCR_PROFILE); break;
     case ID_PROF_LOGIN: s_pin_in[0] = 0; go(SCR_HOME); break;
     case ID_PROF_NAME: text_open("Name", s_c5.com_user, 31, KB_FULL, TX_PROF_NAME, SCR_PROFILE); break;
-    case ID_PROF_PIN:  text_open("Neue PIN (4 Ziffern)", "", PIN_LEN, KB_DIGITS, TX_PROF_PIN, SCR_PROFILE); break;
+    case ID_PROF_PIN:  text_open("Neue PIN (4 bis 8 Ziffern)", "", PIN_PROF_MAX, KB_DIGITS, TX_PROF_PIN, SCR_PROFILE); break;
     case ID_PROF_PW:   text_open("Neues Passwort", "", 63, KB_FULL, TX_PROF_PW, SCR_PROFILE); break;
     case ID_PROF_NOPW: link_profile("nopassword", ""); toast("Wird gespeichert ..."); break;
     case ID_PROF_LOGOUT:

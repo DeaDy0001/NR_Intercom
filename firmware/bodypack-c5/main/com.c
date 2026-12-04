@@ -443,8 +443,11 @@ static bool check_replaced(int st, const char *resp)
     return true;
 }
 
+static int s_resume_http;         // letzter Fehler beim Fortsetzen (0 = keine Antwort)
+
 static int resume(uint16_t *rtp_port)
 {
+    s_resume_http = 0;
     static char resp[384];
     char url[96], body[160];
     snprintf(url, sizeof(url), "%s/resume", s_base);
@@ -452,8 +455,10 @@ static int resume(uint16_t *rtp_port)
              (unsigned long)rtp_get_ssrc());
     int st = http_req(url, body, resp, sizeof(resp), 4000);
     if (check_replaced(st, resp)) return -2;
-    if (st == 401 || st == 404) return 0;        // abgelaufen bzw. Server kennt 'resume' (noch) nicht
-    if (st != 200) return -1;
+    // 401 token: unbekannt / Gnadenfrist vorbei, 404: Server kennt 'resume' (noch) nicht, 400: rtpPort abgelehnt
+    // -> normaler Login (mit derselben deviceId uebernimmt der Server die Sitzung ebenfalls ohne Ab-/Anmelden)
+    if (st == 401 || st == 404 || st == 400) return 0;
+    if (st != 200) { s_resume_http = st; return -1; }    // z. B. 503 audio: gleich noch einmal versuchen
     cJSON *root = cJSON_Parse(resp);
     const cJSON *tok = root ? cJSON_GetObjectItem(root, "token") : NULL;
     const cJSON *rtp = root ? cJSON_GetObjectItem(root, "rtp") : NULL;
@@ -770,8 +775,11 @@ static void com_task(void *arg)
                 ESP_LOGW(TAG, "Sitzung nicht mehr bekannt, melde neu an");
                 go_offline();
             } else {
-                set_state(COM_SEARCH, "Server antwortet nicht");
-                nap(1000);
+                char m[48];
+                if (s_resume_http) snprintf(m, sizeof(m), "Fortsetzen: Server meldet HTTP %d", s_resume_http);
+                else snprintf(m, sizeof(m), "Server antwortet nicht");
+                set_state(COM_SEARCH, m);
+                nap(s_resume_http ? 2000 : 1000);
                 continue;
             }
         }

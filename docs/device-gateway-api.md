@@ -248,7 +248,9 @@ Der Server übernimmt die neue Geräte-Adresse (IP aus der TCP-Verbindung, `rtpP
 um. **Kanäle, Talk-Zustand und Online-Status bleiben, es gibt keine Verlassen-/Beitreten-Ereignisse und keine Töne
 bei den anderen Benutzern.**
 Antwort `200` wie beim Login (`token` ggf. dasselbe, `rtp.port` ggf. neu), zusätzlich `"resumed": true`.
-`401` → Sitzung nicht mehr bekannt (Gnadenfrist abgelaufen) → normaler Login.
+`401 {"error":"token"}` → Sitzung nicht mehr bekannt (Gnadenfrist abgelaufen) → normaler Login.
+`401 {"error":"replaced","by":"…"}` → abgelöst (siehe login). `400 {"error":"rtpPort"}` → normaler Login.
+`503 {"error":"audio"}` → kurz warten, noch einmal versuchen. Umgesetzt in NR_Com `de2819b`.
 
 ### Gnadenfrist und Übernahme
 - **15 s ohne Aufruf:** Die Sitzung **ruht**. Kein RTP mehr, aber der Benutzer bleibt online und in seinen Kanälen.

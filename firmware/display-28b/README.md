@@ -156,16 +156,16 @@ Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): e
 ### Profil, Anmelden und Abmelden
 
 - **Name oben links antippen** → „Mein Profil“: Name, Rolle, Server, WLAN (Name und Stärke).
-- **Name**, **PIN** (4 Ziffern) und **Passwort** ändern, **Passwort entfernen** (nur wenn eines hinterlegt ist).
+- **Name**, **PIN** (4 bis 8 Ziffern) und **Passwort** ändern, **Passwort entfernen** (nur wenn eines hinterlegt ist).
   Der Bodypack merkt sich neue PIN bzw. neues Passwort selbst. Braucht den Server mit `POST /device/v1/profile`
   (siehe `docs/prompt-com-dev-9.md`); ältere Server melden „Der Server kann das noch nicht (Update nötig)“.
 - **Abmelden**: zweimal tippen (zur Sicherheit). Der Bodypack meldet sich ab und vergisst PIN und Passwort.
-- **Anmelden**: Die Startseite zeigt dann einen **Ziffernblock**. Nach der vierten Ziffer meldet sich der Bodypack
-  sofort an. Falsche PIN → „PIN falsch – bitte nochmal“.
+- **Anmelden**: Die Startseite zeigt dann einen **Ziffernblock**. PIN tippen (mindestens 4 Ziffern, auch länger),
+  dann **OK**. Falsche PIN → „PIN falsch – bitte nochmal“.
 - **PIN mit Passwort** (optional in NR_Com): Nach der PIN erscheint „Passwort eingeben“ (Tastatur, Zeichen werden als
   `*` angezeigt, das zuletzt getippte ist kurz lesbar). „Andere PIN“ geht zurück zum Ziffernblock.
   Braucht den Server mit Passwort-Login (Prompt 9); bis dahin klappt die Anmeldung nur für Benutzer ohne Passwort.
-- Links unten im Ziffernblock: **Netzwerk** (Server-Adresse, WLAN), falls der falsche Server gefunden wurde.
+- Rechts oben: **Netz** (Server-Adresse, WLAN), falls der falsche Server gefunden wurde.
 - **Ein Bodypack je Benutzer:** Ist mit der PIN schon ein anderes Bodypack angemeldet, fragt das Display
   „Bodypack 1 nutzt schon deine PIN. Dort abmelden und hier weitermachen?“ (**Ja** übernimmt, **Nein** führt zurück
   zum Ziffernblock). Das abgelöste Bodypack zeigt „Abgemeldet – Angemeldet auf Bodypack 2“ mit
