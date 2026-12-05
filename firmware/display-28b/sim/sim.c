@@ -301,22 +301,22 @@ int main(int argc, char **argv)
     run(300);
     shot("01-kanaele");
 
-    tp(TP_DOWN, 120, 480); run(120);              // TALK auf "Licht" halten
+    tp(TP_DOWN, 342, 262); run(120);              // TALK auf "Licht" halten
     shot("02-talk-gehalten");
-    tp(TP_UP, 120, 480); run(200);
+    tp(TP_UP, 342, 262); run(200);
 
     nch = 2; gen++; st.com_nch = 2; run(300);
     shot("03-zwei-kanaele");
     nch = 4;
     add_ch("Kamera", true, false, 60, 0); add_ch("Video", false, false, 60, 0); add_ch("Inspizienz", true, false, 90, 2);
-    run(300);
+    run(300); shot("03b-sieben-kanaele");
     drag(240, 450, 240, 150);                       // 7 Kanaele: nach unten rollen
     shot("04-seite-2");
     drag(240, 150, 240, 520);
     nch = 4; gen++; run(300);
 
-    tap(190, 250); run(200); shot("04b-dauer");     // DAUER auf "Regie"
-    tap(190, 250); run(200);
+    tap(431, 96); run(200); shot("04b-dauer");      // DAUER auf "Regie"
+    tap(431, 96); run(200);
     tap(180, 600); shot("05-audio");
     drag(240, 480, 240, 140); shot("06-audio-unten");
     tap(300, 600); shot("07-netz");
@@ -354,7 +354,7 @@ int main(int argc, char **argv)
     add_mem("Anna", MEM_SPEAKING); add_mem("Bernhard", MEM_MIC_MUTED); add_mem("Bodypack 1", MEM_ME | MEM_MIC_MUTED | MEM_DEVICE);
     add_mem("Christoph (Licht)", MEM_MIC_MUTED | MEM_HS_MUTED); add_mem("Daniela", 0); add_mem("Emil", MEM_MIC_MUTED);
     add_mem("Franziska Kamera 2", MEM_HS_MUTED | MEM_MIC_MUTED); add_mem("Gregor", MEM_MIC_MUTED); add_mem("Hannah", MEM_MIC_MUTED);
-    tap(100, 100); run(300); shot("23-teilnehmer");
+    tap(150, 75); run(300); shot("23-teilnehmer");
     mems[4].flags = MEM_SPEAKING; run(300); shot("24-teilnehmer-zwei-sprechen");
     drag(240, 500, 240, 380); shot("25-teilnehmer-gerollt");
     mem_ok = false; nmem = 0; tap(442, 80); run(300); shot("26-teilnehmer-alter-server");

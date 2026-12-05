@@ -142,9 +142,10 @@ Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): e
 
 **Kanäle** (Startseite)
 
-- Jeder Kanal ist eine Kachel, **immer 2 Spalten** (4 Kacheln je Bildschirm). Ab dem 5. Kanal nach unten rollen.
+- Jeder Kanal ist eine **flache Zeile**, alle untereinander in einer Spalte: **6 Kanäle je Bildschirm**, ab dem 7.
+  nach unten rollen. Von links: Hören (AN/AUS), Name mit Lautstärke-Regler, TALK, DAUER.
   Grüner Rand = wird gehört, roter Rand = du sprichst.
-  Spricht jemand anderes, steht oben rechts ein **grüner Sprechpunkt mit dem Namen**.
+  Spricht jemand anderes, steht rechts neben dem Namen ein **grüner Sprechpunkt mit dem Namen** (sonst die Lautstärke).
 - Auf **AN / AUS** tippen: Hören an/aus. Regler: Lautstärke dieses Kanals.
 - **TALK** = sprechen, solange gedrückt (Push-to-Talk).
 - **∞ DAUER** = Dauersenden: einmal tippen schaltet ein (Taste wird weiß, TALK rot), noch einmal tippen aus.
@@ -197,7 +198,7 @@ Die Daten kommen vom NR_Com-Server (`speaker` und `members` im Device-Gateway, s
 [device-gateway-api.md](../../docs/device-gateway-api.md); was der Server dafür können muss, steht in
 [prompt-com-dev-7.md](../../docs/prompt-com-dev-7.md)). Der C5 holt die Liste immer nur für den einen hervorgehobenen
 Kanal, das spart Arbeitsspeicher.
-Liefert der Server sie noch nicht, steht in der Liste ein Hinweis, und die Kacheln zeigen nur den Sprechpunkt ohne Namen.
+Liefert der Server sie noch nicht, steht in der Liste ein Hinweis, und die Zeilen zeigen nur den Sprechpunkt ohne Namen.
 Zum Ausprobieren ohne Server: `python tools/mock_gateway.py` lässt zufällig Benutzer sprechen und stumm schalten.
 
 ### Externe Ein- und Ausgänge (Bereich „I/O“)
