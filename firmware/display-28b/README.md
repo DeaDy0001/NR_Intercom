@@ -143,14 +143,15 @@ Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): e
 **Kanäle** (Startseite)
 
 - Jeder Kanal ist eine **flache Zeile**, alle untereinander in einer Spalte: **6 Kanäle je Bildschirm**, ab dem 7.
-  nach unten rollen. Von links: Hören (AN/AUS), Name mit Lautstärke-Regler, TALK, DAUER.
+  nach unten rollen. Von links: **ÖFFNEN** (Kanal mit Teilnehmerliste), Name mit Lautstärke-Regler,
+  dann drei gleich große Tasten **Hören (AN/AUS)**, **TALK**, **DAUER**.
   Grüner Rand = wird gehört, roter Rand = du sprichst.
   Spricht jemand anderes, steht rechts neben dem Namen ein **grüner Sprechpunkt mit dem Namen** (sonst die Lautstärke).
 - Auf **AN / AUS** tippen: Hören an/aus. Regler: Lautstärke dieses Kanals.
 - **TALK** = sprechen, solange gedrückt (Push-to-Talk).
 - **∞ DAUER** = Dauersenden: einmal tippen schaltet ein (Taste wird weiß, TALK rot), noch einmal tippen aus.
   Solange DAUER an ist, ändert TALK nichts. Beide schalten einen Kanal, der aus ist, zuerst ein.
-- Auf den **Namen des Kanals** tippen: Kanal hervorheben, siehe [Teilnehmerliste](#teilnehmerliste).
+- **ÖFFNEN** oder den **Namen des Kanals** tippen: Kanal hervorheben, siehe [Teilnehmerliste](#teilnehmerliste).
 - Ohne Server-Verbindung zeigt die Seite, was fehlt (kein WLAN, Server wird gesucht, Bodypack antwortet nicht); ohne PIN den Ziffernblock zum Anmelden
   und bietet den passenden nächsten Schritt an. Darunter die Pegel von Mikrofon und Kopfhörer und eine TALK-Taste für den Test ohne Server.
 
