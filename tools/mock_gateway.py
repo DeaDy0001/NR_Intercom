@@ -8,6 +8,8 @@ Nur Python-Standardbibliothek. Start (Windows):  py tools\\mock_gateway.py
 
 - HTTP auf Port 3002 (/device/v1/hello, login, state, cmd, profile, logout)
 - Benutzer: PIN 1234 (ohne Passwort, mit --pin aenderbar) und PIN 5678 mit Passwort 'geheim'
+- Direkt-Knoepfe: /users, /direct, cmd direct, &direct=1; ab und zu ruft "Anna" das Bodypack direkt (ohne --no-sim).
+  --direct-full liefert in &direct=1 auch targets/isolate/duck/reply (der echte Server liefert sie (noch) nicht)
 - Ein Bodypack je Benutzer: zweites Geraet mit derselben PIN -> 409 in-use, mit force: das alte bekommt 401 replaced
 - RTP auf Port 40000: Was das Bodypack beim Sprechen schickt, kommt als "Mix" zurueck (Echo),
   sofern das Bodypack in mindestens einem Kanal ist. So hoert man sich selbst mit voller Funk-Latenz.
@@ -71,6 +73,47 @@ USERS = [
 replaced = {}          # Token eines abgeloesten Geraets -> Name des Geraets, das uebernommen hat
 
 
+# Personen fuer Direkt-Knoepfe (GET /users) und eigene Knoepfe je Benutzer
+PEOPLE = [{"id": 8, "name": "Anna"}, {"id": 9, "name": "Bernhard"}, {"id": 10, "name": "Christoph (Licht)"},
+          {"id": 11, "name": "Daniela (offline)"}, {"id": 13, "name": "Emil"}, {"id": 14, "name": "Franziska Kamera 2"}]
+DIRECT_BASE = 800000000
+next_button = [30]
+
+
+def person(i):
+    return next((p for p in PEOPLE if p["id"] == i), None)
+
+
+def direct_list(u):
+    full = args.direct_full
+    out = []
+    for b in u.setdefault("buttons", []):
+        e = {"id": b["id"], "name": b["name"], "key": b["key"], "mode": b["mode"], "active": b.get("active", False)}
+        if full:
+            e.update(targets=b["targets"], isolate=b["isolate"], duck=b["duck"], reply=b["reply"])
+        out.append(e)
+    return out
+
+
+def direct_channels(s):
+    u = s.get("user") or {}
+    chans = []
+    for b in u.get("buttons", []):
+        if b.get("active"):
+            chans.append({"id": DIRECT_BASE + b["id"], "name": b["name"], "color": "#a855f7", "joined": True,
+                          "talk": s.get("dtalk", True), "volume": 100, "talkers": 0, "speaker": "",
+                          "direct": {"role": "owner", "from": u.get("name", "?"), "reply": b["reply"],
+                                     "isolate": b["isolate"],
+                                     "with": [person(t)["name"] for t in b["targets"] if person(t)][:8]}})
+    c = s.get("dcall")
+    if c:
+        chans.append({"id": DIRECT_BASE + 99, "name": "Direkt: " + c["from"], "color": "#a855f7", "joined": True,
+                      "talk": c.get("talk", False), "volume": 100, "talkers": 1, "speaker": c["from"],
+                      "direct": {"role": "target", "from": c["from"], "reply": c["reply"], "isolate": True,
+                                 "with": [c["from"]]}})
+    return chans
+
+
 def user_json(u):
     return {"id": u["id"], "name": u["name"], "role": u["role"], "hasPassword": bool(u["password"])}
 
@@ -103,12 +146,15 @@ def state_of(s):
                             "flags": F_ME | F_DEVICE | (0 if st["talk"] else F_MIC_MUTED)})
             ch["members"] = sorted(mem, key=lambda m: m["name"].lower())[:20]
         chans.append(ch)
+    chans += direct_channels(s)
     st = {"rev": rev, "user": s["user"]["name"] if s.get("user") else f'{s["name"]} (Mock)', "channels": chans}
     if s.get("io"):
         st["io"] = {"in": [{"id": e["id"], "name": e["name"], "on": s["in"][e["id"]]["on"], "vol": s["in"][e["id"]]["vol"],
                             "st": e["st"]} for e in IO_IN],
                     "out": [{"id": e["id"], "name": e["name"], "talk": s["out"][e["id"]]["talk"],
                              "vol": s["out"][e["id"]]["vol"], "busy": e["busy"], "st": e["st"]} for e in IO_OUT]}
+    if s.get("direct_q") and s.get("user"):
+        st["direct"] = direct_list(s["user"])
     return st
 
 
@@ -164,8 +210,15 @@ class Handler(BaseHTTPRequestHandler):
                     lock.wait(end - time.time())
                 if (q.get("io") or ["0"])[0] == "1":
                     s["io"] = True
+                s["direct_q"] = (q.get("direct") or ["0"])[0] == "1"
                 st = state_of(s)
             return self.send_json(200, st)
+        if u.path == "/device/v1/users":
+            token = (q.get("token") or [""])[0]
+            s = self.session(token)
+            if not s:
+                return self.no_session(token)
+            return self.send_json(200, {"users": PEOPLE})
         self.send_json(404, {"error": "not-found"})
 
     def do_POST(self):
@@ -260,8 +313,87 @@ class Handler(BaseHTTPRequestHandler):
                 bump()
             log(f"Logout: {s['name']}")
             return self.send_json(200, {"ok": True})
+        if u.path == "/device/v1/direct":            # Direkt-Knoepfe anlegen / aendern / loeschen
+            user, op, bt = s["user"], b.get("op"), b.get("button") or {}
+            lst = user.setdefault("buttons", [])
+            with lock:
+                if op == "delete":
+                    old = next((x for x in lst if x["id"] == bt.get("id")), None)
+                    if not old:
+                        return self.send_json(404, {"error": "button"})
+                    lst.remove(old)
+                elif op == "save":
+                    name, targets, key = str(bt.get("name") or "").strip(), bt.get("targets") or [], bt.get("key")
+                    bad = None
+                    if not name or len(name) > 24:
+                        bad = "Name fehlt oder ist länger als 24 Zeichen"
+                    elif not 1 <= len(targets) <= 8:
+                        bad = "1 bis 8 Personen wählen"
+                    elif any(not person(t) for t in targets):
+                        bad = "Unbekannte Person"
+                    elif key is not None and not (isinstance(key, int) and 1 <= key <= 9):
+                        bad = "Taste muss 1-9 sein"
+                    elif "id" not in bt and len(lst) >= 24:
+                        bad = "Höchstens 24 Knöpfe"
+                    if bad:
+                        return self.send_json(400, {"error": "invalid", "message": bad})
+                    nb = {"name": name, "targets": targets, "isolate": bt.get("isolate", True), "duck": bt.get("duck", 30),
+                          "reply": bt.get("reply", True), "mode": bt.get("mode", "ptt"), "key": key, "active": False}
+                    if key is not None:
+                        for x in lst:
+                            if x["key"] == key and x.get("id") != bt.get("id"):
+                                x["key"] = None
+                    if "id" in bt:
+                        old = next((x for x in lst if x["id"] == bt["id"]), None)
+                        if not old:
+                            return self.send_json(404, {"error": "button"})
+                        old.update(nb)
+                    else:
+                        nb["id"] = next_button[0]
+                        next_button[0] += 1
+                        lst.append(nb)
+                else:
+                    return self.send_json(400, {"error": "op"})
+                bump()
+                r = rev
+            log(f"{s['name']}: Direkt-Knopf {op} {bt.get('name') or bt.get('id')}")
+            return self.send_json(200, {"ok": True, "rev": r, "direct": direct_list(user)})
         if u.path == "/device/v1/cmd":
             cmd, ch, val = b.get("cmd"), b.get("channel"), b.get("value")
+            if cmd == "direct":                         # eigenen Direkt-Knopf druecken / loslassen
+                btn = next((x for x in s["user"].get("buttons", []) if x["id"] == b.get("button")), None)
+                if not btn:
+                    return self.send_json(404, {"error": "button"})
+                offline = [person(t)["name"] for t in btn["targets"] if person(t) and "offline" in person(t)["name"]]
+                if val and len(offline) == len(btn["targets"]):
+                    return self.send_json(409, {"error": "offline"})
+                with lock:
+                    btn["active"] = bool(val)
+                    s["dtalk"] = True
+                    bump()
+                    r = rev
+                log(f"{s['name']}: Direkt {btn['name']} {'an' if val else 'aus'}")
+                res = {"ok": True, "rev": r}
+                if val and offline:
+                    res["offline"] = offline
+                return self.send_json(200, res)
+            if isinstance(ch, int) and ch >= DIRECT_BASE:   # Direkt-Kanal: nur talk
+                if cmd != "talk":
+                    return self.send_json(400, {"error": "cmd"})
+                with lock:
+                    c = s.get("dcall")
+                    if c and ch == DIRECT_BASE + 99:
+                        if not c["reply"]:
+                            return self.send_json(403, {"error": "reply-off"})
+                        c["talk"] = bool(val)
+                    elif any(x.get("active") and DIRECT_BASE + x["id"] == ch for x in s["user"].get("buttons", [])):
+                        s["dtalk"] = bool(val)
+                    else:
+                        return self.send_json(404, {"error": "channel"})
+                    bump()
+                    r = rev
+                log(f"{s['name']}: talk Direkt {ch - DIRECT_BASE} = {val}")
+                return self.send_json(200, {"ok": True, "rev": r})
             if cmd == "speaking":                       # Sprech-Anzeige, ohne Kanal
                 log(f"{s['name']}: spricht {'JA' if val else 'nein'}")
                 return self.send_json(200, {"ok": True, "rev": rev})
@@ -370,6 +502,22 @@ def discovery_loop():
             log(f"Server-Suche von {addr[0]} beantwortet")
 
 
+def direct_call_loop():
+    """Etwa jede Minute ruft "Anna" alle angemeldeten Bodypacks 10 s lang direkt (Gerufener: lila Zeile, antworten)."""
+    while True:
+        time.sleep(random.uniform(45, 75))
+        with lock:
+            for s in sessions.values():
+                s["dcall"] = {"from": "Anna", "reply": True, "talk": False}
+            bump()
+        log("Anna ruft direkt")
+        time.sleep(10)
+        with lock:
+            for s in sessions.values():
+                s.pop("dcall", None)
+            bump()
+
+
 def sim_loop():
     """Zufaellig sprechende und stumme Benutzer in den Kanaelen (Sprechpunkt, Mute-Symbole)."""
     while True:
@@ -430,6 +578,8 @@ def main():
     p.add_argument("--pin", default="1234", help="PIN fuer den Login (Standard 1234)")
     p.add_argument("--grace", type=int, default=60, help="Sekunden, die eine unterbrochene Sitzung wartet (Standard 60)")
     p.add_argument("--no-sim", action="store_true", help="keine simulierten Sprecher")
+    p.add_argument("--direct-full", action="store_true",
+                   help="in &direct=1 auch targets/isolate/duck/reply liefern (Knoepfe am Bodypack aenderbar)")
     p.add_argument("--autojoin", action="store_true", help="nach dem Login automatisch in Kanal 'Regie'")
     args = p.parse_args()
     USERS[0]["pin"] = args.pin
@@ -439,6 +589,7 @@ def main():
     threading.Thread(target=discovery_loop, daemon=True).start()
     if not args.no_sim:
         threading.Thread(target=sim_loop, daemon=True).start()
+        threading.Thread(target=direct_call_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     srv.daemon_threads = True
     log(f"Mock-Gateway laeuft: http://{local_ip()}:{args.port}/device/v1  (PIN {args.pin})")

@@ -259,6 +259,73 @@ Antwort `200` wie beim Login (`token` ggf. dasselbe, `rtp.port` ggf. neu), zusä
 - **Login mit derselben `deviceId`** (z. B. nach einem Neustart des Geräts, das Token ist dann weg) übernimmt die
   bestehende Sitzung **an Ort und Stelle**: neues Token, neue Adresse, Kanäle bleiben, keine Verlassen-/Beitreten-Ereignisse.
 
+### Direktverbindungen (Direkt-Knöpfe)
+Ein Direkt-Knopf verbindet den Besitzer mit einer Person oder Gruppe (1–8), solange er gedrückt ist (`mode:"ptt"`)
+bzw. bis er wieder ausgeschaltet wird (`mode:"toggle"`). Eine **aktive** Direktverbindung ist für das Gerät ein ganz
+normaler Kanal: Sie steht in `/state` unter `channels`, der Ton kommt im **selben RTP-Strom** (Mix-Minus), Senden
+läuft über `talk`. Es gibt kein zweites System neben Kanälen und Ein-/Ausgängen.
+
+**In `/state.channels`** (bei allen Beteiligten, solange die Verbindung läuft):
+```json
+{ "id": 800000012, "name": "Direkt: Michael", "color": "#a855f7", "joined": true, "talk": false,
+  "volume": 100, "talkers": 1, "speaker": "Michael",
+  "direct": { "role": "target", "from": "Michael", "reply": true, "isolate": true, "with": ["Michael", "Tom"] } }
+```
+- `id` ≥ 800000000 (= 800000000 + Knopf-ID). Solche Kanäle nie per `join`/`leave` ansprechen (`400 {"error":"cmd"}`).
+- `direct.role`: `"owner"` (eigener Knopf, `name` = Knopfname) oder `"target"` (man wird gerufen, `name` = „Direkt: <Rufender>“).
+- `direct.reply`: Gerufene dürfen antworten (`talk` auf diesem Kanal). `direct.isolate`: der Rufende hört nur die Verbindung.
+- `direct.with`: die anderen Teilnehmer (höchstens 8, Namen ≤ 24 Zeichen).
+- Beim Rufenden ist `talk` sofort `true`; sein Talk in anderen Kanälen ist während der Verbindung ausgesetzt und kommt danach zurück.
+- Bei Gerufenen sind alle anderen Kanäle während der Verbindung leiser (am Knopf eingestellt, z. B. 30 %); das macht der Server im Mix, das Gerät muss nichts tun.
+- `volume` ist fest 100, `cmd volume` auf einem Direkt-Kanal wird nicht unterstützt.
+- Beginn und Ende erhöhen `rev` und wecken einen wartenden Long-Poll.
+
+**Eigene Knöpfe: `&direct=1`** an `/state` (nur dann, spart Speicher im Gerät):
+```json
+"direct": [ { "id": 12, "name": "Anna direkt", "key": 2, "mode": "ptt", "active": false } ]
+```
+`key` = Bodypack-Taste 1–9 oder `null`. Jede Taste gehört höchstens einem Knopf. Höchstens 24 Knöpfe je Benutzer.
+
+**Befehle** (`POST /device/v1/cmd`):
+```json
+{ "token": "…", "cmd": "direct", "button": 12, "value": 1 }
+{ "token": "…", "cmd": "direct", "button": 12, "value": 0 }
+{ "token": "…", "cmd": "talk", "channel": 800000012, "value": 1 }
+```
+| Befehl | Wirkung | Fehler |
+|---|---|---|
+| `direct` `value:1` | Eigenen Knopf drücken: Verbindung aufbauen. Antwort kann `"offline":["Tom"]` enthalten (nicht angemeldete Personen werden übersprungen). | `404 {"error":"button"}` unbekannt/nicht eigener Knopf · `409 {"error":"offline"}` niemand erreichbar |
+| `direct` `value:0` | Loslassen: Verbindung beenden (auch bei `toggle` zum Ausschalten) | `404 {"error":"button"}` |
+| `talk` auf Direkt-Kanal | Gerufene: antworten (halten = 1, loslassen = 0). Rufender: eigenes Mikro in der Verbindung an/aus. | `404 {"error":"channel"}` Verbindung beendet · `403 {"error":"reply-off"}` Antworten an diesem Knopf aus |
+
+PTT: beim Drücken `value:1`, beim Loslassen `value:0`. Toggle: das Gerät schaltet anhand von `active`.
+Bei einer Zeitüberschreitung/Abmeldung des Rufenden endet die Verbindung automatisch.
+
+**Knöpfe am Gerät anlegen/ändern/löschen:** `POST /device/v1/direct`
+```json
+{ "token": "…", "op": "save", "button": { "name": "Anna direkt", "targets": [8], "isolate": true,
+  "duck": 30, "reply": true, "mode": "ptt", "key": 2 } }
+{ "token": "…", "op": "save", "button": { "id": 12, "name": "Bühne", "targets": [8, 9], "isolate": false,
+  "duck": 50, "reply": true, "mode": "toggle", "key": 3 } }
+{ "token": "…", "op": "delete", "button": { "id": 12 } }
+```
+- Ohne `id` = neu, mit `id` = ändern (alle Felder mitschicken). Fehlt ein Feld: `isolate` true, `duck` 30, `reply` true, `mode` "ptt", `key` null.
+- Wird eine `key` vergeben, die schon ein anderer eigener Knopf hat, verliert der andere sie.
+- Ändern beendet eine laufende Verbindung dieses Knopfs.
+- Antwort `200 {"ok":true,"rev":…,"direct":[…]}` (die neue Liste wie unter `&direct=1`).
+- Fehler: `400 {"error":"invalid","message":"…"}` (Name fehlt/> 24 Zeichen, 0 oder > 8 Personen, unbekannte Person,
+  Taste nicht 1–9, mehr als 24 Knöpfe) · `400 {"error":"op"}` · `404 {"error":"button"}` (löschen: nicht gefunden).
+
+**Personenliste:** `GET /device/v1/users?token=…` → `200 {"users":[{"id":8,"name":"Anna"},{"id":9,"name":"Tom"}]}`
+(alle Benutzer des Projekts außer einem selbst, alphabetisch, höchstens 50, Namen ≤ 24 Zeichen).
+
+Im Browser sind dieselben Knöpfe im Widget „Direktverbindungen“ zu sehen und zu bedienen; Änderungen an einer
+Seite sind sofort auf der anderen.
+
+> **Wunsch an den Server (Prompt 11):** In `&direct=1` bitte zusätzlich `targets`, `isolate`, `duck`, `reply` je Knopf
+> liefern. Sonst kann das Gerät einen bestehenden Knopf nicht ändern oder einer Taste zuweisen, ohne Personen und
+> Einstellungen zu verlieren („mit id = ändern, alle Felder mitschicken“). Die Firmware liest die Felder schon, wenn sie da sind.
+
 ### `POST /device/v1/profile`  (eigenes Profil ändern)
 Wie `PUT /api/projects/users/:userId/self` im Browser, nur für den angemeldeten Benutzer des Tokens.
 Immer genau **ein** Feld je Anfrage:

@@ -169,6 +169,61 @@ bool link_discover_busy(void) { return discovering; }
 int link_get_servers(link_server_t *o, int max) { const int n = nsrv < max ? nsrv : max; memcpy(o, srvs, (size_t)n * sizeof(*o)); return discovering ? 0 : n; }
 
 // ---- Bedienung nachstellen
+// Direkt-Knoepfe und Personenliste wie am Server
+static link_direct_t dirs[LINK_MAX_DIRECT];
+static int ndir;
+static bool dir_ok = true, users_full = true;
+static uint32_t dir_gen;
+static const link_user_t users[] = { { 8, "Anna" }, { 9, "Bernhard" }, { 10, "Christoph (Licht)" }, { 11, "Daniela" },
+                                     { 12, "Emil" }, { 13, "Franziska Kamera 2" }, { 14, "Gregor" } };
+static int nusers = -1;
+bool link_get_direct(link_direct_t *o, int *n, uint32_t *g)
+{
+    memcpy(o, dirs, sizeof(dirs)); *n = ndir; if (g) *g = dir_gen; return dir_ok;
+}
+void link_direct_press(int id, bool down)
+{
+    printf("  -> DPRESS %d %d\n", id, down);
+    for (int i = 0; i < ndir; i++) if (dirs[i].id == id) dirs[i].active = dirs[i].toggle ? !dirs[i].active : down;
+    dir_gen++;
+}
+void link_direct_save(const link_direct_t *d)
+{
+    printf("  -> DSAVE id=%d key=%d toggle=%d reply=%d iso=%d duck=%d nt=%d name='%s'\n", d->id, d->key, d->toggle,
+           d->reply, d->isolate, d->duck, d->nt, d->name);
+    int i = 0;
+    while (i < ndir && dirs[i].id != d->id) i++;
+    if (d->key) for (int k = 0; k < ndir; k++) if (dirs[k].key == d->key) dirs[k].key = 0;
+    if (i == ndir) { ndir++; dirs[i] = *d; dirs[i].id = 20 + i; } else dirs[i] = *d;
+    dir_gen++;
+    snprintf(note, sizeof(note), "Direkt-Knopf gespeichert");
+}
+void link_direct_delete(int id)
+{
+    printf("  -> DDEL %d\n", id);
+    int n = 0;
+    for (int i = 0; i < ndir; i++) if (dirs[i].id != id) dirs[n++] = dirs[i];
+    ndir = n; dir_gen++;
+}
+void link_users_request(void) { printf("  -> USERS\n"); nusers = 7; }
+int link_get_users(link_user_t *o, int max, bool *ok)
+{
+    if (ok) *ok = true;
+    if (nusers < 0) return -1;
+    int n = nusers < max ? nusers : max;
+    memcpy(o, users, sizeof(link_user_t) * (size_t)n);
+    return n;
+}
+static void add_dir(int id, const char *name, int key, bool toggle, int nt, const int *t)
+{
+    link_direct_t *d = &dirs[ndir++];
+    memset(d, 0, sizeof(*d));
+    d->id = id; snprintf(d->name, sizeof(d->name), "%s", name); d->key = key; d->toggle = toggle;
+    d->reply = users_full ? 1 : -1; d->isolate = users_full ? 1 : -1; d->duck = users_full ? 30 : -1;
+    d->nt = users_full ? nt : -1;
+    for (int i = 0; i < nt; i++) d->targets[i] = t[i];
+}
+
 // Anmeldung wie am Server: PIN 4711 ohne Passwort, PIN 1234 mit Passwort "geheim"
 void link_login(const char *pin, const char *pw)
 {
@@ -230,6 +285,13 @@ static void pin_tap(int k)                       // Ziffernblock der Anmeldung (
     tap(x0 + c * (kw + gap) + kw / 2, y0 + r * (kh + gap) + kh / 2);
 }
 
+#define PORT_Y 470
+#define KEY2_Y (52 + 6 + 38 + 12 + 84 + 42)
+#define KEY4_Y (52 + 6 + 38 + 12 + 3 * 84 + 42)
+#define KSEL_LAST_Y (52 + 64 + 6 + 38 + 12 + 3 * 76 + 38)
+#define DIR1_Y (52 + 6 + 38 + 12 + 4 * 84 + 12 + 10 + 38 + 12 + 38)
+#define DE_USERS_Y (52 + 64 + 6 + 12 + 76 + 38)
+#define USER3_Y (52 + 64 + 6 + 38 + 12 + 2 * 76 + 38)
 static void drag(int x0, int y0, int x1, int y1)
 {
     tp(TP_DOWN, x0, y0); run(20);
@@ -319,10 +381,10 @@ int main(int argc, char **argv)
     tap(431, 96); run(200);
     tap(180, 600); shot("05-audio");
     drag(240, 480, 240, 140); shot("06-audio-unten");
-    tap(300, 600); shot("07-netz");
+    tap(420, 600); tap(240, 146); shot("07-netz");          // System -> Netzwerk
     drag(240, 480, 240, 100); shot("08-netz-unten");
     drag(240, 200, 240, 500);
-    tap(240, 314);                                  // WLAN waehlen
+    tap(240, 378);                                  // WLAN waehlen
     shot("09-wlan-suche");
     scanning = false; run(300); shot("10-wlan-liste");
     tap(240, 180);                                  // erstes Netz -> Passwort
@@ -330,8 +392,8 @@ int main(int argc, char **argv)
     shot("11-tastatur");
     tp(TP_UP, 300, DISP_H - 4 * 68 - 4 + 34); run(100);
     tap(48, DISP_H - 40); shot("12-tastatur-zeichen");
-    tap(40, 84); run(100); tap(40, 84); run(100);   // zurueck, zurueck
-    tap(420, 600); shot("13-system");
+    tap(40, 84); run(100); tap(40, 84); run(100); tap(40, 84); run(100);   // Tastatur, WLAN, Netzwerk zurueck
+    shot("13-system");
     drag(240, 480, 240, 80); shot("14-system-unten");
     tap(240, 373); shot("15-info");
     tap(40, 84);
@@ -344,9 +406,9 @@ int main(int argc, char **argv)
 
     tap(336, 26); run(200); shot("19-gesperrt");
     tp(TP_DOWN, 336, 26); run(900); tp(TP_UP, 336, 26); run(2600);
-    tap(300, 600); drag(240, 480, 240, 100); tap(240, 470);     // Port -> Zifferntasten
+    tap(420, 600); tap(240, 146); drag(240, 480, 240, 100); tap(240, PORT_Y);     // Port -> Zifferntasten
     shot("20-ziffern");
-    tap(40, 84); tap(60, 600);
+    tap(40, 84); tap(40, 84); tap(60, 600);
     // Kanal hervorheben: Teilnehmerliste
     snprintf(chs[0].speaker, sizeof(chs[0].speaker), "Anna"); chs[0].talkers = 1;
     snprintf(chs[2].speaker, sizeof(chs[2].speaker), "Bernhard"); gen++;
@@ -413,6 +475,27 @@ int main(int argc, char **argv)
     tap(432, DISP_H - 40); run(2000); shot("52-angemeldet");
     tap(100, 26); run(300); shot("53-profil-mit-passwort");
     tap(40, 84); run(200);
+    // Buttons: Tasten am Bodypack und Direkt-Knoepfe
+    { const int t1[] = { 8 }, t2[] = { 9, 10, 13 }, t3[] = { 11 };
+      add_dir(12, "Anna direkt", 2, false, 1, t1); add_dir(13, "Bühne", 3, true, 3, t2); add_dir(14, "Daniela", 0, false, 1, t3); }
+    dir_gen++; run(300);
+    tap(300, 600); run(300); shot("57-buttons");
+    tp(TP_DOWN, 420, KEY2_Y); run(300); shot("58-buttons-rufen"); tp(TP_UP, 420, KEY2_Y); run(300);
+    tap(150, KEY4_Y); run(300); shot("59-taste-belegen");
+    tap(240, KSEL_LAST_Y); run(500); shot("60-taste-belegt");
+    tap(240, DIR1_Y); run(300); shot("61-knopf-bearbeiten");
+    tap(240, DE_USERS_Y); run(300); shot("62-personen");
+    tap(240, USER3_Y); run(200); shot("63-personen-gewaehlt");
+    tap(40, 84); run(200); tap(40, 84); run(300);
+    tap(60, 600); run(200);
+    // laufende Direktverbindung: ich werde gerufen
+    snprintf(chs[nch].name, sizeof(chs[nch].name), "Direkt: Michael"); chs[nch].joined = true; chs[nch].direct = 2;
+    chs[nch].reply = true; chs[nch].talkers = 1; snprintf(chs[nch].speaker, sizeof(chs[nch].speaker), "Michael");
+    nch++; gen++; st.com_nch = nch; run(400); shot("64-direkt-gerufen");
+    snprintf(chs[nch - 1].name, sizeof(chs[nch - 1].name), "Anna direkt"); chs[nch - 1].direct = 1; chs[nch - 1].talk = true;
+    snprintf(chs[nch - 1].with, sizeof(chs[nch - 1].with), "Anna"); chs[nch - 1].speaker[0] = 0; chs[nch - 1].talkers = 0;
+    gen++; run(400); shot("65-direkt-eigener");
+    nch--; gen++; st.com_nch = nch; run(300);
     // zweites Bodypack mit derselben PIN
     st.com_state = COM_ST_REPLACED; snprintf(st.com_msg, sizeof(st.com_msg), "Bodypack 2"); run(400); shot("54-abgeloest");
     tap(240, 52 + 18 + 200 + 24 + 38); run(2000); shot("55-wieder-angemeldet");

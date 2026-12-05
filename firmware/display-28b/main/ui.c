@@ -55,8 +55,9 @@
 #define RW     (DISP_W - 2 * RX)
 #define BAR_H  64                          // Titelzeile der Unterseiten
 
-typedef enum { SCR_HOME, SCR_IO, SCR_AUDIO, SCR_NET, SCR_SYS,  // die Bereiche der Leiste unten (I/O nur bei Bedarf)
-               SCR_WIFI, SCR_DISC, SCR_TEXT, SCR_INFO, SCR_TEST, SCR_TOUCH, SCR_PROFILE, SCR_COUNT } screen_t;
+typedef enum { SCR_HOME, SCR_IO, SCR_AUDIO, SCR_KEYS, SCR_SYS,  // die Bereiche der Leiste unten (I/O nur bei Bedarf)
+               SCR_NET, SCR_WIFI, SCR_DISC, SCR_TEXT, SCR_INFO, SCR_TEST, SCR_TOUCH, SCR_PROFILE,
+               SCR_KSEL, SCR_DEDIT, SCR_DUSERS, SCR_COUNT } screen_t;
 
 enum {
     ID_NONE, ID_TAB, ID_LOCK = ID_TAB + 5, ID_BACK, ID_HERO, ID_LOCAL_TALK,
@@ -66,11 +67,18 @@ enum {
     ID_RESCAN, ID_REDISC, ID_SRV_AUTO, ID_OTA_OK, ID_ANY,
     ID_ME, ID_PROF_NAME, ID_PROF_PIN, ID_PROF_PW, ID_PROF_NOPW, ID_PROF_LOGOUT, ID_PROF_LOGIN,
     ID_PW_ENTER, ID_PIN_OTHER, ID_FORCE,
+    ID_NET_OPEN, ID_DIR_NEW, ID_DE_NAME, ID_DE_USERS, ID_DE_REPLY, ID_DE_ISO, ID_DE_DUCK_DEC, ID_DE_DUCK_INC,
+    ID_DE_SAVE, ID_DE_DEL, ID_DU_RELOAD,
     ID_CH_LISTEN = 100, ID_CH_TALK = 120, ID_CH_VOL = 140, ID_CH_SEL = 160, ID_CH_LATCH = 180,
     ID_BP_DEC = 200, ID_BP_INC = 220, ID_BP_SL = 240, ID_BP_CYC = 260, ID_BP_SEG = 280,   // SEG: + 4 * Eintrag + Wert
     ID_AP = 400, ID_SRV = 420,
     ID_IN_ON = 440, ID_IN_VOL = 460, ID_OUT_TALK = 480, ID_OUT_LATCH = 500, ID_OUT_VOL = 520,
     ID_PIN_KEY = 560,                      // Ziffernblock der Anmeldung: + 0..9, + 10 = loeschen, + 11 = OK
+    ID_KEY_ROW = 600, ID_KEY_CALL = 620,   // Bereich Buttons: Taste 1..9 (Zeile, Knopf auf dem Display ausloesen)
+    ID_DIR_ROW = 640,                      // + Index des Direkt-Knopfs
+    ID_KSEL = 680,                         // Auswahl fuer eine Taste: + 0 = Standard, + 1 + Index des Knopfs
+    ID_USER = 720,                         // + Index in der Personenliste (bis 50)
+    ID_DE_MODE = 780, ID_DE_KEY = 790,     // Segmente: Modus (2), Taste (keine + 1..NR_KEYS)
 };
 
 // ---------------------------------------------------------------- Zustand
@@ -120,6 +128,22 @@ static bool s_pin_wait;                               // PIN abgeschickt, Antwor
 static int64_t s_pin_t;                               // wann abgeschickt
 static bool s_pin_bad;                                // die zuletzt getippte PIN wurde abgelehnt
 static int64_t s_logout_arm;                          // "Abmelden" einmal getippt: bis dahin nochmal tippen
+// Direkt-Knoepfe (Bereich "Buttons")
+#define NR_KEYS 4                                     // Tasten am Bodypack (Traegerplatine v1: 4, v2: 8)
+#define C_DIRECT    RGB(168, 85, 247)                 // Direktverbindung (lila, wie im Browser)
+#define C_DIRECT_BG RGB(44, 22, 66)
+static link_direct_t s_dir[LINK_MAX_DIRECT];
+static int s_ndir;
+static bool s_dir_ok;
+static link_direct_t s_de;                            // Knopf, der gerade bearbeitet wird
+static int s_ksel_key;                                // Taste, fuer die gerade ausgewaehlt wird
+static int64_t s_de_del_arm;
+static link_user_t s_users[LINK_MAX_USERS];
+static int s_nusers = -1;
+static bool s_users_ok;
+static uint32_t s_dir_calls[4];                       // gerufen: schon gemeldete Direkt-Kanaele (Pruefsumme des Namens)
+static int s_ndir_calls;
+static const char *const KEY_DEFAULT[NR_KEYS] = { "Sprechen (alle Kanäle)", "Betriebsart", "Mikrofon wählen", "Status" };
 
 static const int DIM_S[] = { 0, 15, 30, 60, 300 };
 static const char *const DIM_N[] = { "nie", "15 s", "30 s", "1 min", "5 min" };
@@ -131,7 +155,7 @@ static bool io_avail(void) { return s_io_ok && s_nin + s_nout > 0; }
 static int tab_count(void) { return io_avail() ? 5 : 4; }
 static screen_t tab_scr(int i)
 {
-    static const screen_t all[5] = { SCR_HOME, SCR_IO, SCR_AUDIO, SCR_NET, SCR_SYS };
+    static const screen_t all[5] = { SCR_HOME, SCR_IO, SCR_AUDIO, SCR_KEYS, SCR_SYS };
     return io_avail() ? all[clampi(i, 0, 4)] : all[i <= 0 ? 0 : clampi(i + 1, 2, 4)];
 }
 static int tab_of(screen_t s)
@@ -497,6 +521,14 @@ static void icon_lock(int cx, int cy, color_t c, bool locked)
     else gfx_arc(cx, cy - 7, 6.5f, 2.8f, 180, 345, c);
     if (!locked) gfx_line(cx - 6.5f, cy - 7, cx - 6.5f, cy - 3, 2.8f, c);
     gfx_rrect(cx - 10, cy - 3, 20, 16, 4, c);
+}
+
+static void icon_buttons(int cx, int cy, color_t c)       // vier runde Tasten
+{
+    for (int i = 0; i < 4; i++) {
+        gfx_arc(cx - 8 + (i & 1) * 16, cy - 8 + (i >> 1) * 16, 6, 2.4f, 0, 360, c);
+        if (i == 0) gfx_circle(cx - 8, cy - 8, 3, c);
+    }
 }
 
 static void icon_grid(int cx, int cy, color_t c)
@@ -896,7 +928,7 @@ static void draw_nav(void)
             case SCR_HOME:  icon_grid(cx, cy, c); name = "Kanäle"; break;
             case SCR_IO:    icon_io(cx, cy, c); name = "I/O"; break;
             case SCR_AUDIO: icon_sliders(cx, cy, c, bg); name = "Audio"; break;
-            case SCR_NET:   icon_wifi(cx, cy + 10, 0.92f, 3, c, c); name = "Netz"; break;
+            case SCR_KEYS:  icon_buttons(cx, cy, c); name = "Buttons"; break;
             default:        icon_gear(cx, cy, c); break;
             }
             gfx_text_box(&font_xs, x, y + 54, w, ALIGN_CENTER, name, act ? C_TEXT : C_DIM);
@@ -945,6 +977,47 @@ static void row_btn_label(int x, int y, int h, const char *t, color_t c)   // Wo
     gfx_text_box(&font_xs, x, y + h / 2 + 5, ROW_BW, ALIGN_CENTER, t, c);
 }
 
+static bool ch_can_talk(int i);
+
+// Laufende Direktverbindung (lila): kein Hoeren/Regler/Oeffnen, nur sprechen bzw. antworten
+static void direct_row(int i, int x, int y, int w, int h)
+{
+    const link_channel_t *c = &s_ch[i];
+    const bool talk = c->talk, latch = talk && s_ch_latch[i], can = ch_can_talk(i);
+    const int ox = x + 6, mx = ox + ROW_BW + 10;
+    const int dx = x + w - 6 - ROW_BW, tx = dx - ROW_BG - ROW_BW;
+    const int mw = tx - 10 - mx, by = y + 6, bh = h - 12, cy = y + h / 2;
+    s_area = (rect_t){ x, y, w, h };
+    if (gfx_visible(x, y, w, h)) {
+        const color_t bg = talk ? C_TALK_BG : C_DIRECT_BG;
+        gfx_rrect_frame(x, y, w, h, 18, 2, talk ? C_TALK : C_DIRECT, bg);
+        gfx_rrect(ox, by, ROW_BW, bh, 14, C_DIRECT);
+        icon_people(ox + ROW_BW / 2, cy - 9, C_TEXT);
+        row_btn_label(ox, y, h, "DIREKT", C_TEXT);
+        int rw = 0;
+        if (c->speaker[0] || c->talkers > 0) { gfx_circle(mx + mw - 8, y + 23, 6, C_LISTEN); rw = 22; }
+        gfx_text_fit(&font_m, mx, y + 6, mw - rw, ALIGN_LEFT, c->name, C_TEXT);
+        char sub[64];
+        if (c->direct == 2) snprintf(sub, sizeof(sub), "%s", c->reply ? "TALK = antworten" : "nur zuhören");
+        else if (c->with[0]) snprintf(sub, sizeof(sub), "mit %.40s", c->with);
+        else snprintf(sub, sizeof(sub), "Verbindung läuft");
+        gfx_text_fit(&font_xs, mx, y + h - 30, mw, ALIGN_LEFT, sub, C_DIM);
+        const color_t tf = can ? C_TEXT : C_FAINT;
+        gfx_rrect(tx, by, ROW_BW, bh, 14, talk ? C_TALK : pressed(ID_CH_TALK + i) ? C_SURF3 : C_SURF2);
+        icon_mic(tx + ROW_BW / 2, cy - 12, tf);
+        row_btn_label(tx, y, h, "TALK", tf);
+        if (latch) gfx_rrect(dx, by, ROW_BW, bh, 14, C_TEXT);
+        else gfx_rrect_frame(dx, by, ROW_BW, bh, 14, 2, can ? C_FAINT : C_LINE, pressed(ID_CH_LATCH + i) ? C_SURF3 : bg);
+        const color_t lc = latch ? C_BLACK : can ? C_TEXT : C_FAINT;
+        icon_latch((float)(dx + ROW_BW / 2), (float)(cy - 9), 12, 2.8f, lc);
+        row_btn_label(dx, y, h, "DAUER", lc);
+    }
+    if (can) {
+        hit(ID_CH_TALK + i, tx - 2, y, ROW_BW + ROW_BG, h, H_PRESS);
+        hit(ID_CH_LATCH + i, dx - 2, y, ROW_BW + 8, h, H_BTN);
+    }
+}
+
 static void ch_row(int i, int x, int y, int w, int h)
 {
     const link_channel_t *c = &s_ch[i];
@@ -953,6 +1026,7 @@ static void ch_row(int i, int x, int y, int w, int h)
     const int mx = ox + ROW_BW + 10;                              // Mitte: Name und Regler
     const int dx = x + w - 6 - ROW_BW, tx = dx - ROW_BG - ROW_BW, lx = tx - ROW_BG - ROW_BW;   // DAUER, TALK, Hoeren
     const int mw = lx - 10 - mx, by = y + 6, bh = h - 12, cy = y + h / 2;
+    if (c->direct) { direct_row(i, x, y, w, h); return; }
     s_area = (rect_t){ x, y, w, h };
     if (gfx_visible(x, y, w, h)) {
         const color_t bg = talk ? C_TALK_BG : C_SURF;
@@ -1557,7 +1631,8 @@ static void draw_net(void)
 {
     const c5_state_t *c = &s_c5;
     char b[64];
-    list_begin(CY, CH);
+    draw_bar("Netzwerk");
+    list_begin(CY + BAR_H, DISP_H - CY - BAR_H);
     sec("WLAN");
     grp_begin();
     row_info("Netz", c->wifi ? c->ssid : c->wifi_ssid[0] ? c->wifi_ssid : "–", c->wifi ? C_TEXT : C_DIM);
@@ -1592,8 +1667,16 @@ static void draw_net(void)
 // ---------------------------------------------------------------- System
 static void draw_sys(void)
 {
-    char b[24];
+    char b[48];
     list_begin(CY, CH);
+    sec("Verbindung");
+    grp_begin();
+    const c5_state_t *c = &s_c5;
+    if (!c->online) snprintf(b, sizeof(b), "Bodypack fehlt");
+    else if (c->wifi) snprintf(b, sizeof(b), "%.32s · %s", c->ssid, com_online() ? "Server ok" : "kein Server");
+    else snprintf(b, sizeof(b), "kein WLAN");
+    row_value(ID_NET_OPEN, "Netzwerk", b, c->online && c->wifi && com_online() ? C_DIM : C_WARN, true);
+    grp_end();
     sec("Anzeige");
     snprintf(b, sizeof(b), "%d %%", s_set.brightness);
     row_slider(ID_BRIGHT, "Helligkeit", b, (float)(s_set.brightness - 5) / 95.0f, C_ACCENT);
@@ -1748,10 +1831,259 @@ static void draw_disc(void)
     list_end();
 }
 
+// ---------------------------------------------------------------- Buttons: Tasten am Bodypack und Direkt-Knoepfe
+static int dir_by_key(int k) { for (int i = 0; i < s_ndir; i++) if (s_dir[i].key == k) return i; return -1; }
+static bool dir_complete(const link_direct_t *d)          // alle Felder bekannt (zum Aendern noetig)
+{
+    return d->nt >= 0 && d->reply >= 0 && d->isolate >= 0 && d->duck >= 0;
+}
+
+static const char *user_name(int id)
+{
+    for (int i = 0; i < s_nusers; i++) if (s_users[i].id == id) return s_users[i].name;
+    return NULL;
+}
+
+static void de_targets_text(const link_direct_t *d, char *out, size_t max)
+{
+    out[0] = 0;
+    if (d->nt < 0) { snprintf(out, max, "am PC festgelegt"); return; }
+    if (d->nt == 0) { snprintf(out, max, "noch niemand"); return; }
+    for (int i = 0; i < d->nt; i++) {
+        const char *n = user_name(d->targets[i]);
+        char t[40];
+        if (n) snprintf(t, sizeof(t), "%s%s", i ? ", " : "", n);
+        else snprintf(t, sizeof(t), "%s#%d", i ? ", " : "", d->targets[i]);
+        strlcat(out, t, max);
+    }
+}
+
+static void row_check(int id, const char *label, const char *val, bool on)   // Auswahl mit Haken
+{
+    const int h = 76;
+    row_base(h, pressed(id));
+    if (gfx_visible(RX, s_ly, RW, h)) {
+        if (on) gfx_circle(RX + 34, s_ly + h / 2, 14, C_ACCENT);
+        else gfx_arc(RX + 34, s_ly + h / 2, 13, 2.4f, 0, 360, C_FAINT);
+        if (on) icon_check(RX + 34, s_ly + h / 2, C_BLACK);
+        const int lw = gfx_text_width(&font_s, label);
+        gfx_text_fit(&font_s, RX + 60, s_ly + (h - font_s.line_h) / 2, RW - 80, ALIGN_LEFT, label, C_TEXT);
+        if (val && val[0])
+            gfx_text_fit(&font_xs, RX + 72 + lw, s_ly + (h - font_xs.line_h) / 2, RW - 90 - lw, ALIGN_RIGHT, val, C_DIM);
+    }
+    hit(id, RX, s_ly, RW, h, H_BTN);
+    row_next(h);
+}
+
+static void row_key(int k)                            // eine Taste am Bodypack: was liegt darauf
+{
+    const int h = 84, i = dir_by_key(k), id = ID_KEY_ROW + k;
+    const bool act = i >= 0 && s_dir[i].active;
+    row_base(h, pressed(id));
+    if (gfx_visible(RX, s_ly, RW, h)) {
+        const int cx = RX + 40, cy = s_ly + h / 2;
+        gfx_circle(cx, cy, 23, act ? C_DIRECT : i >= 0 ? C_DIRECT_BG : C_SURF3);
+        char n[4];
+        snprintf(n, sizeof(n), "%d", k);
+        gfx_text_box(&font_m, cx - 23, cy - font_m.line_h / 2, 46, ALIGN_CENTER, n, C_TEXT);
+        const int tw = RW - 90 - (i >= 0 ? 120 : 40);
+        gfx_text_fit(&font_s, RX + 76, s_ly + 12, tw, ALIGN_LEFT, i >= 0 ? s_dir[i].name : KEY_DEFAULT[k - 1],
+                     i >= 0 ? C_TEXT : C_DIM);
+        gfx_text_fit(&font_xs, RX + 76, s_ly + 46, tw, ALIGN_LEFT,
+                     i < 0 ? "Standard" : s_dir[i].toggle ? "Direkt · umschalten" : "Direkt · halten",
+                     i >= 0 ? C_DIRECT : C_FAINT);
+        if (i >= 0) {                                     // auf dem Display ausloesen (wie die Taste)
+            const int bx = RX + RW - 16 - 100, by = s_ly + 14;
+            gfx_rrect(bx, by, 100, h - 28, 14, act ? C_DIRECT : pressed(ID_KEY_CALL + k) ? C_SURF3 : C_SURF2);
+            gfx_text_box(&font_xs, bx, by + (h - 28 - font_xs.line_h) / 2, 100, ALIGN_CENTER,
+                         s_dir[i].toggle ? (act ? "AUS" : "EIN") : "RUFEN", C_TEXT);
+        } else {
+            icon_chevron(RX + RW - 26, cy, C_FAINT, 1);
+        }
+    }
+    hit(id, RX, s_ly, i >= 0 ? RW - 132 : RW, h, H_BTN);
+    if (i >= 0) hit(ID_KEY_CALL + k, RX + RW - 132, s_ly, 132, h, s_dir[i].toggle ? H_BTN : H_PRESS);
+    row_next(h);
+}
+
+static void draw_keys(void)
+{
+    char b[32];
+    list_begin(CY, CH);
+    if (!com_online()) {
+        sec("Buttons");
+        grp_begin();
+        row_info("Server", "nicht verbunden", C_WARN);
+        grp_end();
+        list_end();
+        return;
+    }
+    sec("Tasten am Bodypack");
+    grp_begin();
+    for (int k = 1; k <= NR_KEYS; k++) row_key(k);
+    grp_end();
+    sec("Direkt-Knöpfe");
+    grp_begin();
+    if (!s_dir_ok) {
+        row_info("Server", "kann das noch nicht", C_WARN);
+    } else {
+        for (int i = 0; i < s_ndir; i++) {
+            if (s_dir[i].key > 0) snprintf(b, sizeof(b), "%sTaste %d", s_dir[i].active ? "aktiv · " : "", s_dir[i].key);
+            else snprintf(b, sizeof(b), "%skeine Taste", s_dir[i].active ? "aktiv · " : "");
+            row_value(ID_DIR_ROW + i, s_dir[i].name, b, s_dir[i].active ? C_DIRECT : C_DIM, true);
+        }
+        if (s_ndir < LINK_MAX_DIRECT) row_value(ID_DIR_NEW, "Neuer Direkt-Knopf", "+", C_ACCENT, true);
+    }
+    grp_end();
+    list_end();
+}
+
+static void draw_ksel(void)
+{
+    char b[40];
+    snprintf(b, sizeof(b), "Taste %d belegen", s_ksel_key);
+    draw_bar(b);
+    list_begin(CY + BAR_H, DISP_H - CY - BAR_H);
+    const int cur = dir_by_key(s_ksel_key);
+    sec("Was soll die Taste tun?");
+    grp_begin();
+    row_check(ID_KSEL, "Standard", KEY_DEFAULT[clampi(s_ksel_key, 1, NR_KEYS) - 1], cur < 0);
+    for (int i = 0; i < s_ndir; i++) {
+        if (s_dir[i].key > 0 && s_dir[i].key != s_ksel_key) snprintf(b, sizeof(b), "jetzt auf Taste %d", s_dir[i].key);
+        else snprintf(b, sizeof(b), "%s", s_dir[i].toggle ? "umschalten" : "halten");
+        row_check(ID_KSEL + 1 + i, s_dir[i].name, b, cur == i);
+    }
+    grp_end();
+    if (s_dir_ok && s_ndir < LINK_MAX_DIRECT) {
+        grp_begin();
+        row_value(ID_DIR_NEW, "Neuer Direkt-Knopf", "+", C_ACCENT, true);
+        grp_end();
+    }
+    list_end();
+}
+
+static void draw_dedit(void)
+{
+    char b[96];
+    const bool neu = s_de.id == 0, full = neu || dir_complete(&s_de);
+    draw_bar(neu ? "Neuer Direkt-Knopf" : s_de.name);
+    list_begin(CY + BAR_H, DISP_H - CY - BAR_H);
+    if (!full) {
+        grp_begin();
+        row_info("Hinweis", "Ändern nur am PC (Server-Update nötig)", C_WARN);
+        grp_end();
+    }
+    grp_begin();
+    row_value(ID_DE_NAME, "Name", s_de.name[0] ? s_de.name : "eingeben", s_de.name[0] ? C_ACCENT : C_WARN, true);
+    de_targets_text(&s_de, b, sizeof(b));
+    row_value(ID_DE_USERS, "Personen", b, s_de.nt > 0 ? C_ACCENT : C_WARN, true);
+    grp_end();
+    static const char *const MODES[2] = { "Halten", "Umschalten" };
+    row_seg(ID_DE_MODE, "Modus", MODES, 2, s_de.toggle);
+    static const char *const KEYS[9] = { "keine", "1", "2", "3", "4", "5", "6", "7", "8" };
+    row_seg(ID_DE_KEY, "Taste am Bodypack", KEYS, NR_KEYS + 1, s_de.key <= NR_KEYS ? s_de.key : -1);
+    grp_begin();
+    row_toggle(ID_DE_REPLY, "Gerufene dürfen antworten", s_de.reply != 0);
+    row_toggle(ID_DE_ISO, "Ich höre nur die Verbindung", s_de.isolate != 0);
+    grp_end();
+    snprintf(b, sizeof(b), "%d %%", s_de.duck < 0 ? 30 : s_de.duck);
+    row_step(ID_DE_DUCK_DEC, ID_DE_DUCK_INC, "Andere Kanäle beim Gerufenen", b);
+    s_ly += 6;
+    s_area = (rect_t){ RX, s_ly, RW, 72 };
+    button(ID_DE_SAVE, RX, s_ly, RW, 72, "Speichern", &font_m, full ? C_ACCENT : C_SURF2, full ? C_BLACK : C_FAINT);
+    s_ly += 82;
+    if (!neu) {
+        const bool arm = s_now < s_de_del_arm;
+        s_area = (rect_t){ RX, s_ly, RW, 72 };
+        button(ID_DE_DEL, RX, s_ly, RW, 72, arm ? "Wirklich löschen? Nochmal tippen" : "Löschen", &font_m,
+               arm ? C_TALK : C_SURF2, arm ? C_TEXT : C_TALK);
+        s_ly += 82;
+    }
+    list_end();
+}
+
+static bool de_has_target(int id)
+{
+    for (int i = 0; i < s_de.nt; i++) if (s_de.targets[i] == id) return true;
+    return false;
+}
+
+static void draw_dusers(void)
+{
+    char b[40];
+    draw_bar("Personen");
+    list_begin(CY + BAR_H, DISP_H - CY - BAR_H);
+    if (s_nusers < 0) {
+        busy_row("Lade Personenliste ...");
+    } else if (!s_users_ok) {
+        grp_begin();
+        row_info("Personenliste", "nicht verfügbar", C_WARN);
+        row_value(ID_DU_RELOAD, "Nochmal laden", "", C_DIM, true);
+        grp_end();
+    } else if (s_nusers == 0) {
+        grp_begin();
+        row_info("Personen", "keine anderen im Projekt", C_DIM);
+        grp_end();
+    } else {
+        snprintf(b, sizeof(b), "%d von höchstens %d gewählt", s_de.nt < 0 ? 0 : s_de.nt, LINK_DIRECT_TGT);
+        sec(b);
+        grp_begin();
+        for (int i = 0; i < s_nusers; i++) row_check(ID_USER + i, s_users[i].name, "", de_has_target(s_users[i].id));
+        grp_end();
+    }
+    list_end();
+}
+
+static void de_open(const link_direct_t *d, int key)  // Knopf bearbeiten (d = NULL: neu, key = vorbelegte Taste)
+{
+    if (d) s_de = *d;
+    else {
+        memset(&s_de, 0, sizeof(s_de));
+        s_de.reply = 1;
+        s_de.isolate = 1;
+        s_de.duck = 30;
+        s_de.key = key;
+    }
+    s_de_del_arm = 0;
+    if (s_nusers <= 0 || !s_users_ok) link_users_request();
+    s_scroll[SCR_DEDIT] = 0;
+    go(SCR_DEDIT);
+}
+
+static void ksel_pick(int j)                         // Taste s_ksel_key belegen: 0 = Standard, sonst Knopf j - 1
+{
+    const int k = s_ksel_key, cur = dir_by_key(k);
+    link_direct_t d;
+    if (j == 0) {
+        if (cur < 0) { go(SCR_KEYS); return; }
+        d = s_dir[cur];
+        d.key = 0;
+    } else {
+        if (j - 1 >= s_ndir) return;
+        d = s_dir[j - 1];
+        if (d.key == k) { go(SCR_KEYS); return; }
+        d.key = k;
+    }
+    if (!dir_complete(&d)) { toast("Bitte am PC zuweisen (Server-Update nötig)"); return; }
+    link_direct_save(&d);
+    go(SCR_KEYS);
+    toast("Wird gespeichert ...");
+}
+
+static void de_save(void)
+{
+    if (s_de.id && !dir_complete(&s_de)) { toast("Ändern nur am PC (Server-Update nötig)"); return; }
+    if (!s_de.name[0]) { toast("Bitte einen Namen eingeben"); return; }
+    if (s_de.nt <= 0) { toast("Bitte mindestens eine Person wählen"); return; }
+    link_direct_save(&s_de);
+    go(SCR_KEYS);
+    toast("Wird gespeichert ...");
+}
+
 // ---------------------------------------------------------------- Texteingabe mit Bildschirmtastatur
 enum { K_SHIFT = 1, K_BKSP, K_MODE, K_MODE2, K_SPACE, K_OK };
 enum { KB_FULL, KB_DIGITS };
-enum { TX_WIFI_PASS, TX_COM_HOST, TX_COM_PORT, TX_COM_PIN, TX_LOGIN_PW, TX_PROF_NAME, TX_PROF_PIN, TX_PROF_PW };
+enum { TX_WIFI_PASS, TX_COM_HOST, TX_COM_PORT, TX_COM_PIN, TX_LOGIN_PW, TX_PROF_NAME, TX_PROF_PIN, TX_PROF_PW, TX_DE_NAME };
 typedef struct { short x, y, w, h; int code; } kbkey_t;
 
 #define KB_ROWS 4
@@ -1869,6 +2201,10 @@ static void text_finish(bool ok)
             link_profile("pin", s_tx.buf);
             go(SCR_PROFILE);
             toast("Wird gespeichert ...");
+            return;
+        case TX_DE_NAME:
+            snprintf(s_de.name, sizeof(s_de.name), "%.24s", s_tx.buf);
+            go(SCR_DEDIT);
             return;
         case TX_PROF_PW:
             if (strlen(s_tx.buf) < 4) { toast("Mindestens 4 Zeichen"); return; }
@@ -2145,6 +2481,10 @@ static void draw(void)
     case SCR_INFO:  draw_info(); break;
     case SCR_TOUCH: draw_touchtest(); break;
     case SCR_PROFILE: draw_profile(); break;
+    case SCR_KEYS:  draw_keys(); break;
+    case SCR_KSEL:  draw_ksel(); break;
+    case SCR_DEDIT: draw_dedit(); break;
+    case SCR_DUSERS: draw_dusers(); break;
     default: break;
     }
     draw_status();
@@ -2156,9 +2496,11 @@ static void draw(void)
 
 // ---------------------------------------------------------------- Aktionen
 // TALK: sprechen, solange gehalten. Laeuft schon Dauersenden, aendert TALK nichts.
+static bool ch_can_talk(int i) { return s_ch[i].direct != 2 || s_ch[i].reply; }   // gerufen: nur mit "antworten"
+
 static void ch_talk_press(int i)
 {
-    if (i < 0 || i >= s_nch || s_ch_latch[i]) return;
+    if (i < 0 || i >= s_nch || s_ch_latch[i] || !ch_can_talk(i)) return;
     if (!s_ch[i].joined) { link_channel(i, "join", 0); s_ch[i].joined = true; }
     link_channel(i, "talk", 1);
     s_ch[i].talk = true;
@@ -2174,7 +2516,7 @@ static void ch_talk_release(int i)
 // DAUER: Dauersenden an/aus (tippen)
 static void ch_latch_toggle(int i)
 {
-    if (i < 0 || i >= s_nch) return;
+    if (i < 0 || i >= s_nch || !ch_can_talk(i)) return;
     const bool on = !(s_ch[i].talk && s_ch_latch[i]);
     s_ch_latch[i] = on;
     if (on && !s_ch[i].joined) { link_channel(i, "join", 0); s_ch[i].joined = true; }
@@ -2195,7 +2537,7 @@ static void slider_set(const hit_t *h, int x)
     const int id = h->id;
     if (id >= ID_CH_VOL && id < ID_CH_VOL + LINK_MAX_CH) {
         const int i = id - ID_CH_VOL, v = ((int)(f * 100.0f + 2.5f)) / 5 * 5;
-        if (i < s_nch && v != s_ch[i].volume) {
+        if (i < s_nch && !s_ch[i].direct && v != s_ch[i].volume) {
             s_ch[i].volume = v;
             link_channel(i, "vol", v);
             inval_rect(&h->area);
@@ -2269,7 +2611,7 @@ static void click(const hit_t *h)
     }
     if (id >= ID_CH_LISTEN && id < ID_CH_LISTEN + LINK_MAX_CH) {
         const int i = id - ID_CH_LISTEN;
-        if (i < s_nch) {
+        if (i < s_nch && !s_ch[i].direct) {
             link_channel(i, s_ch[i].joined ? "leave" : "join", 0);
             s_ch[i].joined = !s_ch[i].joined;
             if (!s_ch[i].joined) s_ch[i].talk = false;
@@ -2287,6 +2629,41 @@ static void click(const hit_t *h)
         return;
     }
     if (id >= ID_PIN_KEY && id <= ID_PIN_KEY + 11) { pin_key(id - ID_PIN_KEY); return; }
+    if (id > ID_KEY_ROW && id <= ID_KEY_ROW + NR_KEYS) {
+        s_ksel_key = id - ID_KEY_ROW;
+        s_scroll[SCR_KSEL] = 0;
+        go(SCR_KSEL);
+        return;
+    }
+    if (id > ID_KEY_CALL && id <= ID_KEY_CALL + NR_KEYS) {      // Umschalt-Knopf am Display ausloesen
+        const int i = dir_by_key(id - ID_KEY_CALL);
+        if (i >= 0) { link_direct_press(s_dir[i].id, true); s_dir[i].active = !s_dir[i].active; inval_rect(&h->area); }
+        return;
+    }
+    if (id >= ID_DIR_ROW && id < ID_DIR_ROW + LINK_MAX_DIRECT) {
+        if (id - ID_DIR_ROW < s_ndir) de_open(&s_dir[id - ID_DIR_ROW], 0);
+        return;
+    }
+    if (id >= ID_KSEL && id <= ID_KSEL + LINK_MAX_DIRECT) { ksel_pick(id - ID_KSEL); return; }
+    if (id >= ID_USER && id < ID_USER + LINK_MAX_USERS) {
+        const int i = id - ID_USER;
+        if (i >= s_nusers) return;
+        const int uid = s_users[i].id;
+        if (s_de.nt < 0) s_de.nt = 0;
+        if (de_has_target(uid)) {
+            int n = 0;
+            for (int k = 0; k < s_de.nt; k++) if (s_de.targets[k] != uid) s_de.targets[n++] = s_de.targets[k];
+            s_de.nt = n;
+        } else if (s_de.nt >= LINK_DIRECT_TGT) {
+            toast("Höchstens 8 Personen");
+        } else {
+            s_de.targets[s_de.nt++] = uid;
+        }
+        inval_content();
+        return;
+    }
+    if (id >= ID_DE_MODE && id < ID_DE_MODE + 2) { s_de.toggle = id - ID_DE_MODE; inval_rect(&h->area); return; }
+    if (id >= ID_DE_KEY && id <= ID_DE_KEY + NR_KEYS) { s_de.key = id - ID_DE_KEY; inval_rect(&h->area); return; }
     if (id >= ID_AP && id < ID_AP + LINK_MAX_AP) {
         const link_ap_t *a = &s_aps[id - ID_AP];
         snprintf(s_wifi_sel, sizeof(s_wifi_sel), "%s", a->ssid);
@@ -2321,6 +2698,8 @@ static void click(const hit_t *h)
         if (s_scr == SCR_TEXT) text_finish(false);
         else if (s_scr == SCR_WIFI || s_scr == SCR_DISC) go(SCR_NET);
         else if (s_scr == SCR_PROFILE) go(SCR_HOME);
+        else if (s_scr == SCR_KSEL || s_scr == SCR_DEDIT) go(SCR_KEYS);
+        else if (s_scr == SCR_DUSERS) go(SCR_DEDIT);
         else go(SCR_SYS);
         break;
     case ID_ANY: go(SCR_SYS); break;
@@ -2362,6 +2741,33 @@ static void click(const hit_t *h)
         gfx_invalidate_all();
         break;
     case ID_INFO: s_scroll[SCR_INFO] = 0; go(SCR_INFO); break;
+    case ID_NET_OPEN: s_scroll[SCR_NET] = 0; go(SCR_NET); break;
+    case ID_DIR_NEW: de_open(NULL, s_scr == SCR_KSEL ? s_ksel_key : 0); break;
+    case ID_DE_NAME: text_open("Name des Knopfs", s_de.name, 24, KB_FULL, TX_DE_NAME, SCR_DEDIT); break;
+    case ID_DE_USERS:
+        if (s_de.nt < 0) { toast("Ändern nur am PC (Server-Update nötig)"); break; }
+        s_scroll[SCR_DUSERS] = 0;
+        if (s_nusers <= 0 || !s_users_ok) link_users_request();
+        go(SCR_DUSERS);
+        break;
+    case ID_DU_RELOAD: link_users_request(); inval_content(); break;
+    case ID_DE_REPLY: s_de.reply = !s_de.reply; inval_rect(&h->area); break;
+    case ID_DE_ISO: s_de.isolate = !s_de.isolate; inval_rect(&h->area); break;
+    case ID_DE_SAVE: de_save(); break;
+    case ID_DE_DUCK_DEC: case ID_DE_DUCK_INC:
+        s_de.duck = clampi((s_de.duck < 0 ? 30 : s_de.duck) + (id == ID_DE_DUCK_INC ? 10 : -10), 0, 100);
+        inval_rect(&h->area);
+        break;
+    case ID_DE_DEL:
+        if (s_now < s_de_del_arm) {
+            link_direct_delete(s_de.id);
+            go(SCR_KEYS);
+            toast("Wird gelöscht ...");
+        } else {
+            s_de_del_arm = s_now + 4000000;
+            inval_rect(&h->area);
+        }
+        break;
     case ID_TESTPAT: go(SCR_TEST); break;
     case ID_TOUCHTEST: s_tt_x = -1; s_tt_n = 0; go(SCR_TOUCH); break;
     case ID_WIFI_OPEN: case ID_RESCAN: s_scroll[SCR_WIFI] = 0; link_scan(); go(SCR_WIFI); break;
@@ -2391,6 +2797,9 @@ static void press(const hit_t *h, bool down)
         local_talk(down);
     } else if (id >= ID_OUT_TALK && id < ID_OUT_TALK + LINK_MAX_IO) {
         io_out_talk(id - ID_OUT_TALK, down);
+    } else if (id > ID_KEY_CALL && id <= ID_KEY_CALL + NR_KEYS) {    // Halte-Knopf am Display: wie die Taste
+        const int i = dir_by_key(id - ID_KEY_CALL);
+        if (i >= 0) { link_direct_press(s_dir[i].id, down); s_dir[i].active = down; }
     }
     inval_rect(&h->area);
 }
@@ -2556,7 +2965,7 @@ static void slider_step(const hit_t *h, int steps)
     const int id = h->id;
     if (id >= ID_CH_VOL && id < ID_CH_VOL + LINK_MAX_CH) {
         const int i = id - ID_CH_VOL;
-        if (i >= s_nch) return;
+        if (i >= s_nch || s_ch[i].direct) return;
         s_ch[i].volume = clampi(s_ch[i].volume + steps * 5, 0, 100);
         link_channel(i, "vol", s_ch[i].volume);
     } else if (id >= ID_IN_VOL && id < ID_IN_VOL + LINK_MAX_IO) {
@@ -2626,7 +3035,9 @@ static void key_back(void)                          // Drehgeber links druecken:
     switch (s_scr) {
     case SCR_TEXT: text_finish(false); break;
     case SCR_WIFI: case SCR_DISC: go(SCR_NET); break;
-    case SCR_INFO: case SCR_TEST: case SCR_TOUCH: go(SCR_SYS); break;
+    case SCR_INFO: case SCR_TEST: case SCR_TOUCH: case SCR_NET: go(SCR_SYS); break;
+    case SCR_KSEL: case SCR_DEDIT: go(SCR_KEYS); break;
+    case SCR_DUSERS: go(SCR_DEDIT); break;
     case SCR_HOME: set_focus(-1); break;
     case SCR_PROFILE: go(SCR_HOME); break;
     default: go(SCR_HOME); break;
@@ -2706,7 +3117,7 @@ void ui_key(key_type_t type, int value)
             go(tab_scr(s_kf_id - ID_TAB));
             s_kf_show = true;
         } else if (kf_uses_channels()) {                   // Hoeren an/aus
-            if (s_focus >= 0 && s_focus < s_nch) {
+            if (s_focus >= 0 && s_focus < s_nch && !s_ch[s_focus].direct) {
                 link_channel(s_focus, s_ch[s_focus].joined ? "leave" : "join", 0);
                 inval_content();
             }
@@ -2782,6 +3193,32 @@ static void poll(void)
             gfx_invalidate(0, DISP_H - NAV_H, DISP_W, NAV_H);
         }
     }
+    // Direkt-Knoepfe und Personenliste (Bereich Buttons)
+    {
+        static uint32_t dir_gen;
+        uint32_t g;
+        s_dir_ok = link_get_direct(s_dir, &s_ndir, &g) && com_online();
+        if (g != dir_gen) dir_gen = g;
+        s_nusers = link_get_users(s_users, LINK_MAX_USERS, &s_users_ok);
+        // werde ich direkt gerufen? einmal kurz einblenden
+        uint32_t calls[4];
+        int nc = 0;
+        for (int i = 0; i < s_nch && nc < 4; i++) {
+            if (s_ch[i].direct != 2) continue;
+            const uint32_t hh = fnv(2166136261u, s_ch[i].name, strlen(s_ch[i].name));
+            bool known = false;
+            for (int k = 0; k < s_ndir_calls; k++) known |= s_dir_calls[k] == hh;
+            if (!known) {
+                char m[64];
+                const char *n = strncmp(s_ch[i].name, "Direkt: ", 8) ? s_ch[i].name : s_ch[i].name + 8;
+                snprintf(m, sizeof(m), "%.40s ruft dich", n);
+                toast(m);
+            }
+            calls[nc++] = hh;
+        }
+        memcpy(s_dir_calls, calls, sizeof(calls));
+        s_ndir_calls = nc;
+    }
     char note[64];
     if (link_take_note(note, sizeof(note))) toast(note);   // z. B. "Kein Recht für diesen Ein-/Ausgang"
     if (s_focus >= 0 && (!com_online() || s_focus >= s_nch)) set_focus(-1);
@@ -2813,12 +3250,19 @@ static void poll(void)
     for (int i = 0; i < s_nch; i++) {
         h = fnv(h, s_ch[i].name, strlen(s_ch[i].name));
         FH(h, s_ch[i].joined); FH(h, s_ch[i].talk); FH(h, s_ch[i].volume); FH(h, s_ch[i].talkers); FH(h, s_ch_latch[i]);
+        FH(h, s_ch[i].direct); FH(h, s_ch[i].reply); h = fnv(h, s_ch[i].with, strlen(s_ch[i].with));
         h = fnv(h, s_ch[i].speaker, strlen(s_ch[i].speaker));
     }
     if (s_focus >= 0) {
         const bool waiting = s_nmem < 0 && s_now - s_focus_t < MEM_WAIT_US;
         FH(h, s_focus); FH(h, s_nmem); FH(h, s_mem_ok); FH(h, waiting);
         for (int i = 0; i < s_nmem; i++) { h = fnv(h, s_mem[i].name, strlen(s_mem[i].name)); FH(h, s_mem[i].flags); }
+    }
+    if (s_scr == SCR_KEYS || s_scr == SCR_KSEL || s_scr == SCR_DEDIT || s_scr == SCR_DUSERS) {
+        FH(h, s_ndir); FH(h, s_dir_ok); FH(h, s_nusers); FH(h, s_users_ok);
+        h = fnv(h, s_dir, sizeof(link_direct_t) * (size_t)s_ndir);
+        const bool arm = s_now < s_de_del_arm;
+        FH(h, arm);
     }
     if (s_scr == SCR_WIFI) { const bool b = link_scan_busy(); FH(h, b); }
     if (s_scr == SCR_DISC) { const bool b = link_discover_busy(); FH(h, b); }

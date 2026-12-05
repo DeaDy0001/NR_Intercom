@@ -66,7 +66,31 @@ typedef struct {
     int  volume;           // 0..100
     int  talkers;          // andere, die gerade sprechen
     char speaker[24];      // wer gerade spricht (ein anderer), leer = niemand oder unbekannt
+    int  direct;           // Direktverbindung: 0 nein, 1 eigener Knopf, 2 ich werde gerufen
+    bool reply;            // Direktverbindung: Gerufene duerfen antworten
+    char with[40];         // Direktverbindung: die anderen Teilnehmer ("Anna, Tom")
 } link_channel_t;
+
+// Eigene Direkt-Knoepfe (wie com_direct_t im C5)
+#define LINK_MAX_DIRECT 24
+#define LINK_DIRECT_TGT 8
+typedef struct {
+    int  id;               // 0 = neu
+    char name[32];
+    int  key;              // Bodypack-Taste 1..9, 0 = keine
+    bool toggle;           // false = halten, true = umschalten
+    bool active;
+    int  reply, isolate;   // 1/0, -1 = unbekannt (Server liefert es nicht)
+    int  duck;             // 0..100, -1 = unbekannt
+    int  nt;               // Personen, -1 = unbekannt
+    int  targets[LINK_DIRECT_TGT];
+} link_direct_t;
+
+#define LINK_MAX_USERS 50
+typedef struct {
+    int  id;
+    char name[32];
+} link_user_t;
 
 typedef struct {
     char ssid[33];
@@ -114,6 +138,13 @@ bool      link_take_note(char *out, size_t max);
 void      link_on_key(void (*cb)(bool down));
 // Liefert die Zahl der Teilnehmer, -1 = Liste noch nicht da. *supported = false: der Server liefert keine.
 int       link_get_members(link_member_t *out, int max, bool *supported);
+// Direkt-Knoepfe. Liefert false, solange der Server keine liefert (*gen aendert sich mit jeder neuen Liste).
+bool      link_get_direct(link_direct_t *out, int *n, uint32_t *gen);
+void      link_direct_press(int id, bool down);                           // wie eine Taste druecken / loslassen
+void      link_direct_save(const link_direct_t *d);                       // anlegen (id 0) oder aendern
+void      link_direct_delete(int id);
+void      link_users_request(void);                                       // Personenliste neu holen
+int       link_get_users(link_user_t *out, int max, bool *ok);            // -1 = noch keine Antwort
 void      link_scan(void);                                                // WLAN-Suche am C5 starten
 bool      link_scan_busy(void);
 int       link_get_scan(link_ap_t *out, int max);

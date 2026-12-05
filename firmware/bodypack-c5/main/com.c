@@ -1,5 +1,6 @@
 // Intercom-Client: NR_Com Device-Gateway (HTTP/JSON + RTP), siehe docs/device-gateway-api.md
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "com.h"
 #include "settings.h"
@@ -40,6 +41,9 @@ static com_in_t s_in[COM_MAX_IO];              // externe Eingaenge
 static com_out_t s_out[COM_MAX_IO];            // externe Ausgaenge
 static int64_t s_io_pending[2][COM_MAX_IO];    // lokale Aenderung, Server-Stand noch nicht abwarten ([0] ein, [1] aus)
 static uint32_t s_io_sig;                      // Pruefsumme der Ein-/Ausgaenge (fuer io_rev)
+static com_direct_t s_dir[COM_MAX_DIRECT];      // eigene Direkt-Knoepfe
+static int64_t s_dir_pending[COM_MAX_DIRECT];  // lokal geschaltet, Server-Stand noch nicht abwarten
+static uint32_t s_dir_sig;
 void link_send_note(const char *text);         // link.c: kurze Meldung am Display
 static int64_t s_pending_until[COM_MAX_CH];   // lokale Aenderung, Server-Stand noch nicht abwarten
 static com_status_t s_st;
@@ -47,6 +51,7 @@ static char s_token[48];
 static char s_base[64];                        // http://<ip>:<port>/device/v1
 static volatile bool s_restart;
 static volatile bool s_relogin;
+static volatile bool s_force_poll;   // naechste Abfrage von /state sofort (z. B. nach dem Speichern eines Knopfs)
 static volatile bool s_hold;      // PIN auf anderem Bodypack bzw. abgeloest: erst nach einer Eingabe am Display anmelden
 static volatile bool s_force;     // naechster Login mit "force": das andere Bodypack abmelden
 
@@ -307,6 +312,45 @@ static void js_name(const char *v, char *out, size_t max, const char *def)
     if (!js_str(v, out, max)) strlcpy(out, def, max);
 }
 
+static void dir_changed_locked(void)
+{
+    uint32_t h = fnv(2166136261u, s_dir, sizeof(com_direct_t) * (size_t)s_st.ndirect);
+    h = fnv(h, &s_st.ndirect, sizeof(s_st.ndirect));
+    h = fnv(h, &s_st.dir_ok, sizeof(s_st.dir_ok));
+    if (h != s_dir_sig) { s_dir_sig = h; s_st.dir_rev++; }
+}
+
+static int8_t js_tri(const char *v) { return v ? (js_true(v) ? 1 : 0) : -1; }   // true/false, fehlt = -1
+
+// "direct": [{ id, name, key, mode, active, (targets, isolate, duck, reply) }]
+static void parse_direct_locked(const char *jd, int64_t now)
+{
+    s_st.dir_ok = js_is_arr(jd);
+    int n = 0;
+    for (const char *e = js_first(jd); e && n < COM_MAX_DIRECT; e = js_next(e), n++) {
+        com_direct_t d;
+        memset(&d, 0, sizeof(d));
+        d.id = (int)js_int(js_find(e, "id"), 0);
+        js_name(js_find(e, "name"), d.name, sizeof(d.name), "?");
+        const long k = js_int(js_find(e, "key"), 0);
+        d.key = (int8_t)(k >= 1 && k <= 9 ? k : 0);
+        char mode[8] = "";
+        js_str(js_find(e, "mode"), mode, sizeof(mode));
+        d.toggle = !strcmp(mode, "toggle");
+        d.active = js_true(js_find(e, "active"));
+        d.reply = js_tri(js_find(e, "reply"));
+        d.isolate = js_tri(js_find(e, "isolate"));
+        d.duck = (int8_t)js_int(js_find(e, "duck"), -1);
+        const char *jt = js_find(e, "targets");
+        d.nt = js_is_arr(jt) ? 0 : 255;
+        for (const char *t = js_first(jt); t && d.nt < COM_DIRECT_TGT; t = js_next(t)) d.targets[d.nt++] = (int)js_int(t, 0);
+        if (n < s_st.ndirect && s_dir[n].id == d.id && now < s_dir_pending[n]) d.active = s_dir[n].active;
+        s_dir[n] = d;
+    }
+    s_st.ndirect = n;
+    dir_changed_locked();
+}
+
 // Antwort von GET /state lesen. Ohne cJSON: die Antwort ist mehrere KB gross, der Baum dazu braeuchte
 // 20 KB und mehr vom freien RAM. jscan arbeitet direkt auf dem Text.
 static bool parse_state(const char *json, uint32_t *rev)
@@ -336,6 +380,24 @@ static bool parse_state(const char *json, uint32_t *rev)
         // wer gerade spricht (neuere Server), und fuer den beobachteten Kanal die Teilnehmer:
         // "members": [{ "name": "...", "flags": <Bits> }]
         js_name(js_find(c, "speaker"), ch->speaker, sizeof(ch->speaker), "");
+        // Direktverbindung: "direct": { role, from, reply, isolate, with: [...] }
+        const char *jd = js_find(c, "direct");
+        ch->direct = js_is_obj(jd) || ch->id >= COM_DIRECT_BASE ? 1 : 0;
+        ch->reply = false;
+        ch->with[0] = 0;
+        if (js_is_obj(jd)) {
+            char role[8] = "";
+            js_str(js_find(jd, "role"), role, sizeof(role));
+            if (!strcmp(role, "target")) ch->direct = 2;
+            const char *rp = js_find(jd, "reply");
+            ch->reply = rp ? js_true(rp) : true;
+            for (const char *w = js_first(js_find(jd, "with")); w; w = js_next(w)) {
+                char nm[COM_NAME_LEN];
+                if (!js_str(w, nm, sizeof(nm))) continue;
+                if (ch->with[0]) strlcat(ch->with, ", ", sizeof(ch->with));
+                strlcat(ch->with, nm, sizeof(ch->with));
+            }
+        }
         const char *jm = js_find(c, "members");
         if (js_is_arr(jm) && ch->id == s_watch) {
             mem_ch = ch->id;
@@ -390,6 +452,7 @@ static bool parse_state(const char *json, uint32_t *rev)
     s_st.nin = ni;
     s_st.nout = no;
     io_changed_locked();
+    parse_direct_locked(js_find(json, "direct"), now);
     update_talk_locked();
     xSemaphoreGive(s_lock);
     return true;
@@ -407,6 +470,9 @@ static void go_offline(void)
     s_st.role[0] = 0;
     s_st.io_ok = false;
     io_changed_locked();
+    s_st.ndirect = 0;
+    s_st.dir_ok = false;
+    dir_changed_locked();
     s_st.server_ip[0] = 0;
     g_talk = false;
     xSemaphoreGive(s_lock);
@@ -499,11 +565,24 @@ void com_join(int idx, bool join)   { enqueue(idx, join ? "join" : "leave", join
 void com_talk(int idx, bool on)     { enqueue(idx, "talk", on, ap_talk); }
 void com_volume(int idx, int value) { enqueue(idx, "volume", value < 0 ? 0 : value > 100 ? 100 : value, ap_volume); }
 
+// Index der Direktverbindung, in der ich gerufen werde und antworten darf, sonst -1
+static int reply_channel_locked(void)
+{
+    for (int i = 0; i < s_st.nch; i++) if (s_ch[i].direct == 2 && s_ch[i].reply) return i;
+    return -1;
+}
+
+// Taste 1 / Talk am Display: in allen betretenen Kanaelen sprechen. Werde ich gerade direkt gerufen (und darf
+// antworten), spricht sie nur in dieser Verbindung (= antworten). Eigene Direktverbindungen schaltet der Server.
 void com_talk_all(bool on)
 {
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const int rc = reply_channel_locked();
+    xSemaphoreGive(s_lock);
     for (int i = 0; i < COM_MAX_CH; i++) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
-        const bool want = i < s_st.nch && s_ch[i].joined && s_ch[i].talk != on;
+        const bool use = i < s_st.nch && (rc >= 0 ? i == rc : !s_ch[i].direct);
+        const bool want = use && s_ch[i].joined && s_ch[i].talk != on;
         xSemaphoreGive(s_lock);
         if (want) com_talk(i, on);
     }
@@ -513,9 +592,97 @@ bool com_channels_talking(void)
 {
     bool any = false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    for (int i = 0; i < s_st.nch; i++) any |= s_ch[i].joined && s_ch[i].talk;
+    const int rc = reply_channel_locked();
+    for (int i = 0; i < s_st.nch; i++)
+        if (rc >= 0 ? i == rc : !s_ch[i].direct) any |= s_ch[i].joined && s_ch[i].talk;
     xSemaphoreGive(s_lock);
     return any;
+}
+
+// ---------------------------------------------------------------- Direkt-Knoepfe
+bool com_get_direct(int idx, com_direct_t *out)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool ok = idx >= 0 && idx < s_st.ndirect;
+    if (ok) *out = s_dir[idx];
+    xSemaphoreGive(s_lock);
+    return ok;
+}
+
+// Knopf i druecken / loslassen (halten) bzw. beim Druecken umschalten (toggle). Lock muss gehalten sein.
+static bool direct_event_locked(int i, bool down, cmd_t *c)
+{
+    int value;
+    if (s_dir[i].toggle) {
+        if (!down) return false;
+        value = !s_dir[i].active;
+    } else {
+        value = down;
+        if (s_dir[i].active == value) return false;
+    }
+    s_dir[i].active = (uint8_t)value;
+    s_dir_pending[i] = esp_timer_get_time() + 2000000;
+    dir_changed_locked();
+    *c = (cmd_t){ .cmd = "direct", .ch_id = s_dir[i].id, .value = value };
+    return true;
+}
+
+static void direct_send(int (*find)(int), int arg, bool down)
+{
+    cmd_t c;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const int i = s_st.state == COM_ONLINE ? find(arg) : -1;
+    const bool send = i >= 0 && direct_event_locked(i, down, &c);
+    xSemaphoreGive(s_lock);
+    if (send && xQueueSend(s_q, &c, 0) != pdTRUE) ESP_LOGW(TAG, "Befehlswarteschlange voll");
+}
+
+static int find_key_locked(int key) { for (int i = 0; i < s_st.ndirect; i++) if (s_dir[i].key == key) return i; return -1; }
+static int find_id_locked(int id)   { for (int i = 0; i < s_st.ndirect; i++) if (s_dir[i].id == id) return i; return -1; }
+
+bool com_key(int key, bool down)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool mine = s_st.state == COM_ONLINE && find_key_locked(key) >= 0;
+    xSemaphoreGive(s_lock);
+    if (mine) direct_send(find_key_locked, key, down);
+    return mine;
+}
+
+void com_direct_press(int id, bool down) { direct_send(find_id_locked, id, down); }
+
+// Anlegen / Aendern / Loeschen laeuft im Befehls-Task (POST /device/v1/direct)
+static com_direct_t s_dsave;
+static bool s_dsave_del;
+static volatile bool s_dsave_pending, s_users_pending;
+
+void com_direct_save(const com_direct_t *d)
+{
+    if (s_dsave_pending) { link_send_note("Bitte warten, die letzte Änderung läuft noch"); return; }
+    s_dsave = *d;
+    s_dsave_del = false;
+    s_dsave_pending = true;
+    cmd_t c = { .cmd = "dsave", .ch_id = -3 };
+    xQueueSend(s_q, &c, 0);
+}
+
+void com_direct_delete(int id)
+{
+    if (s_dsave_pending) { link_send_note("Bitte warten, die letzte Änderung läuft noch"); return; }
+    memset(&s_dsave, 0, sizeof(s_dsave));
+    s_dsave.id = id;
+    s_dsave_del = true;
+    s_dsave_pending = true;
+    cmd_t c = { .cmd = "dsave", .ch_id = -3 };
+    xQueueSend(s_q, &c, 0);
+}
+
+void com_users_request(void)
+{
+    if (s_users_pending) return;
+    s_users_pending = true;
+    cmd_t c = { .cmd = "users", .ch_id = -4 };
+    xQueueSend(s_q, &c, 0);
 }
 
 // Externe Ein-/Ausgaenge bedienen: sofort lokal uebernehmen (Anzeige, Senden), Befehl an den Server
@@ -629,6 +796,103 @@ static void io_rejected(const cmd_t *c, int status)
                    status == 503 ? "Tonweg am Server nicht bereit" : "Server hat den Befehl abgelehnt");
 }
 
+// Antwort auf "direct": wer nicht erreichbar war, bzw. Fehler (dann lokal zuruecknehmen)
+static void direct_result(const cmd_t *c, int st, const char *resp)
+{
+    if (st == 200) {
+        char m[96] = "", nm[COM_NAME_LEN];
+        for (const char *o = js_first(js_find(resp, "offline")); o; o = js_next(o)) {
+            if (!js_str(o, nm, sizeof(nm))) continue;
+            strlcat(m, m[0] ? ", " : "Nicht erreichbar: ", sizeof(m));
+            strlcat(m, nm, sizeof(m));
+        }
+        if (m[0]) link_send_note(m);
+        return;
+    }
+    if (st == 401) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const int i = find_id_locked(c->ch_id);
+    if (i >= 0 && c->value) { s_dir[i].active = 0; s_dir_pending[i] = 0; dir_changed_locked(); }
+    xSemaphoreGive(s_lock);
+    link_send_note(st == 409 ? "Niemand erreichbar" : st == 404 ? "Diesen Direkt-Knopf gibt es nicht mehr"
+                                                    : "Server hat den Direkt-Knopf abgelehnt");
+}
+
+static void direct_save_run(void)
+{
+    static char resp[200];
+    char url[96], body[420], name[80], tg[COM_DIRECT_TGT * 12 + 4] = "";
+    com_direct_t d = s_dsave;
+    const bool del = s_dsave_del;
+    s_dsave_pending = false;
+    if (!s_token[0] || s_st.state != COM_ONLINE) { link_send_note("Nicht angemeldet"); return; }
+    snprintf(url, sizeof(url), "%s/direct", s_base);
+    if (del) {
+        snprintf(body, sizeof(body), "{\"token\":\"%s\",\"op\":\"delete\",\"button\":{\"id\":%d}}", s_token, d.id);
+    } else {
+        json_str(name, sizeof(name), d.name);
+        for (int i = 0; i < d.nt && i < COM_DIRECT_TGT; i++) {
+            char t[14];
+            snprintf(t, sizeof(t), "%s%d", i ? "," : "", d.targets[i]);
+            strlcat(tg, t, sizeof(tg));
+        }
+        char idf[24] = "", key[8] = "null";
+        if (d.id > 0) snprintf(idf, sizeof(idf), "\"id\":%d,", d.id);
+        if (d.key >= 1 && d.key <= 9) snprintf(key, sizeof(key), "%d", d.key);
+        snprintf(body, sizeof(body),
+                 "{\"token\":\"%s\",\"op\":\"save\",\"button\":{%s\"name\":%s,\"targets\":[%s],\"isolate\":%s,"
+                 "\"duck\":%d,\"reply\":%s,\"mode\":\"%s\",\"key\":%s}}",
+                 s_token, idf, name, tg, d.isolate ? "true" : "false", d.duck < 0 ? 30 : d.duck,
+                 d.reply ? "true" : "false", d.toggle ? "toggle" : "ptt", key);
+    }
+    const int st = http_req(url, body, resp, sizeof(resp), 4000);
+    char err[16] = "", msg[96] = "";
+    js_str(js_find(resp, "error"), err, sizeof(err));
+    js_str(js_find(resp, "message"), msg, sizeof(msg));
+    if (st == 200) link_send_note(del ? "Direkt-Knopf gelöscht" : "Direkt-Knopf gespeichert");
+    else if (check_replaced(st, resp)) link_send_note("Auf einem anderen Bodypack angemeldet");
+    else if (st == 401) { s_relogin = true; link_send_note("Sitzung abgelaufen, bitte noch einmal"); }
+    else if (st == 400 && msg[0]) link_send_note(msg);
+    else if (st == 404 && !err[0]) link_send_note("Der Server kann das noch nicht (Update nötig)");
+    else if (st == 404) link_send_note("Diesen Direkt-Knopf gibt es nicht mehr");
+    else {
+        char m[48];
+        snprintf(m, sizeof(m), "Fehler beim Speichern (HTTP %d)", st);
+        link_send_note(m);
+    }
+    if (st == 200) s_force_poll = true;                  // neue Liste gleich abholen
+}
+
+// Personenliste (GET /device/v1/users): geht ohne Zwischenspeicher zeilenweise ans Display
+void link_send_user(int i, int id, const char *name);   // link.c
+void link_send_users_end(int n, bool ok);
+static void users_run(void)
+{
+    char url[160];
+    s_users_pending = false;
+    if (!s_token[0] || s_st.state != COM_ONLINE) { link_send_users_end(0, false); return; }
+    const int max = 4096;                                // 50 Namen; nur waehrend der Abfrage belegt
+    char *resp = malloc(max);
+    if (!resp) { link_send_note("Zu wenig Speicher für die Personenliste"); link_send_users_end(0, false); return; }
+    snprintf(url, sizeof(url), "%s/users?token=%s", s_base, s_token);
+    const int st = http_req(url, NULL, resp, max, 4000);
+    int n = 0;
+    if (st == 200 && js_valid(resp)) {
+        for (const char *u = js_first(js_find(resp, "users")); u && n < 50; u = js_next(u), n++) {
+            char nm[32];
+            js_name(js_find(u, "name"), nm, sizeof(nm), "?");
+            link_send_user(n, (int)js_int(js_find(u, "id"), 0), nm);
+        }
+        link_send_users_end(n, true);
+    } else {
+        if (check_replaced(st, resp)) link_send_note("Auf einem anderen Bodypack angemeldet");
+        else if (st == 404) link_send_note("Der Server kann das noch nicht (Update nötig)");
+        else if (st != 200) { char m[48]; snprintf(m, sizeof(m), "Personenliste: HTTP %d", st); link_send_note(m); }
+        link_send_users_end(0, false);
+    }
+    free(resp);
+}
+
 static void cmd_task(void *arg)
 {
     static char resp[160];
@@ -649,9 +913,14 @@ static void cmd_task(void *arg)
             c = (cmd_t){ .cmd = "speaking", .ch_id = -1, .value = speaking };
         }
         if (c.ch_id == -2) { if (s_prof_pending) profile_run(); continue; }    // Profil aendern
+        if (c.ch_id == -3) { if (s_dsave_pending) direct_save_run(); continue; }   // Direkt-Knopf speichern
+        if (c.ch_id == -4) { if (s_users_pending) users_run(); continue; }       // Personenliste
         if (!s_token[0]) continue;
         snprintf(url, sizeof(url), "%s/cmd", s_base);
-        if (c.ch_id < 0)
+        if (!strcmp(c.cmd, "direct"))
+            snprintf(body, sizeof(body), "{\"token\":\"%s\",\"cmd\":\"direct\",\"button\":%d,\"value\":%d}", s_token,
+                     c.ch_id, c.value);
+        else if (c.ch_id < 0)
             snprintf(body, sizeof(body), "{\"token\":\"%s\",\"cmd\":\"%s\",\"value\":%d}", s_token, c.cmd, c.value);
         else
             snprintf(body, sizeof(body), "{\"token\":\"%s\",\"cmd\":\"%s\",\"channel\":%d,\"value\":%d}", s_token,
@@ -666,6 +935,10 @@ static void cmd_task(void *arg)
         if (st == 400 && !strcmp(c.cmd, "watch")) continue;      // aelterer Server: kennt keine Teilnehmerliste
         const bool io_cmd = !strncmp(c.cmd, "in", 2) || !strncmp(c.cmd, "out", 3);
         if (io_cmd && st != 200 && st != 401) io_rejected(&c, st);
+        if (!strcmp(c.cmd, "direct")) direct_result(&c, st, resp);
+        else if (!strcmp(c.cmd, "talk") && c.ch_id >= COM_DIRECT_BASE && st != 200 && st != 401)
+            link_send_note(st == 403 ? "Antworten ist an diesem Knopf aus" : st == 404 ? "Die Direktverbindung ist schon beendet"
+                                                                               : "Server hat den Befehl abgelehnt");
         if (st != 200) ESP_LOGW(TAG, "Befehl %s Kanal %d: HTTP %d %s", c.cmd, c.ch_id, st, resp);
     }
 }
@@ -732,7 +1005,8 @@ static bool login(const char *ip, uint16_t *rtp_port)
 
 static void com_task(void *arg)
 {
-    static char buf[8192];                     // Kanalliste (16 Kanaele), Teilnehmer EINES Kanals, 16 + 16 Ein-/Ausgaenge
+    static char buf[10240];                    // Kanalliste (16 Kanaele), Teilnehmer EINES Kanals, 16 + 16 Ein-/Ausgaenge,
+                                               // eigene Direkt-Knoepfe
     char ip[16], url[160];
     while (1) {
         s_restart = false;
@@ -813,7 +1087,10 @@ static void com_task(void *arg)
                 ESP_LOGI(TAG, "eigene Adresse %s -> %s, setze Sitzung fort", s_sess_ip, now_ip);
                 break;
             }
-            snprintf(url, sizeof(url), "%s/state?token=%s&since=%lu&wait=5000&io=1", s_base, s_token, (unsigned long)since);
+            const bool force = s_force_poll;
+            s_force_poll = false;
+            snprintf(url, sizeof(url), "%s/state?token=%s&since=%lu&wait=%d&io=1&direct=1", s_base, s_token,
+                     (unsigned long)(force ? 0 : since), force ? 0 : 5000);
             int st = http_req(url, NULL, buf, sizeof(buf), 9000);
             if (st == 200 && parse_state(buf, &since)) { fails = 0; continue; }
             if (st == 200 && s_watch >= 0) {          // Antwort nicht lesbar (zu gross?): Teilnehmerliste abbestellen

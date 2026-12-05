@@ -43,7 +43,26 @@ typedef struct {
     uint8_t volume;     // 0..100
     uint8_t talkers;    // andere, die gerade in diesem Kanal sprechen
     char    speaker[COM_NAME_LEN];   // wer gerade spricht (ein anderer), leer = niemand oder Server zu alt
+    uint8_t direct;     // Direktverbindung: 0 nein (normaler Kanal), 1 eigener Knopf (owner), 2 ich werde gerufen (target)
+    bool    reply;      // Direktverbindung: Gerufene duerfen antworten
+    char    with[32];   // Direktverbindung: die anderen Teilnehmer, mit ", " getrennt (gekuerzt)
 } com_channel_t;
+
+// Direkt-Knoepfe (eigene Knoepfe des Benutzers, "&direct=1" in /state)
+#define COM_DIRECT_BASE 800000000     // Kanal-IDs ab hier sind aktive Direktverbindungen
+#define COM_MAX_DIRECT  24
+#define COM_DIRECT_TGT  8
+typedef struct {
+    int     id;                       // 0 = neu (beim Speichern)
+    char    name[32];
+    int8_t  key;                      // Bodypack-Taste 1..9, 0 = keine
+    uint8_t toggle;                   // 0 = halten (ptt), 1 = umschalten (toggle)
+    uint8_t active;
+    int8_t  reply, isolate;           // 1/0, -1 = unbekannt (Server liefert es nicht)
+    int8_t  duck;                     // Absenkung der anderen Kanaele beim Gerufenen 0..100, -1 = unbekannt
+    uint8_t nt;                       // Zahl der Personen, 255 = unbekannt
+    int     targets[COM_DIRECT_TGT];  // Benutzer-IDs
+} com_direct_t;
 
 // Externe Ein-/Ausgaenge am Server-PC (Audio-I/O: Dante, USB-Interface, Line-In, Lautsprecher)
 #define COM_MAX_IO 16
@@ -78,6 +97,9 @@ typedef struct {
     int         user_id;     // -1 = unbekannt
     int         has_pw;      // Benutzer hat ein Passwort: 1 ja, 0 nein, -1 unbekannt (Server zu alt)
     char        role[24];    // Rolle des Benutzers (leer = unbekannt)
+    int         ndirect;     // eigene Direkt-Knoepfe
+    bool        dir_ok;      // der Server liefert Direkt-Knoepfe ("direct" in /state)
+    uint32_t    dir_rev;     // aendert sich nur, wenn sich an den Knoepfen etwas aendert
 } com_status_t;
 
 #define COM_HOST_AUTO "auto"          // Server automatisch suchen (Broadcast, dann nr-com.local)
@@ -115,4 +137,11 @@ bool      com_channels_talking(void);               // Talk in mindestens einem 
 bool      com_get_in(int idx, com_in_t *out);
 bool      com_get_out(int idx, com_out_t *out);
 void      com_io(const char *cmd, int idx, int value);   // "in" 0|1, "invol" 0..100, "out" 0|1, "outvol" 0..200
+// Direkt-Knoepfe
+bool      com_get_direct(int idx, com_direct_t *out);
+bool      com_key(int key, bool down);              // Bodypack-Taste 1..9: true = ein Direkt-Knopf liegt darauf
+void      com_direct_press(int id, bool down);      // Knopf direkt ausloesen (Display), wie eine Taste
+void      com_direct_save(const com_direct_t *d);   // anlegen (id 0) oder aendern, Ergebnis als Meldung
+void      com_direct_delete(int id);
+void      com_users_request(void);                  // Personenliste holen, geht zeilenweise ans Display
 const char *com_state_name(com_state_t s);

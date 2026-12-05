@@ -6,8 +6,7 @@ Funk und Audio macht weiterhin der ESP32-C5; beide reden über drei Drähte (UAR
 
 ![Oberfläche](../../docs/img/display-28b-oberflaeche.png)
 
-*Am PC aus genau diesem Code gerendert (siehe [PC-Vorschau](#pc-vorschau)). Obere Reihe: Kanäle, TALK gehalten, Audio, Netz.
-Untere Reihe: WLAN-Liste, Tastatur fürs Passwort, System, Zustand ohne WLAN.*
+*Am PC aus genau diesem Code gerendert (siehe [PC-Vorschau](#pc-vorschau)).*
 
 > **Stand:** Die Firmware baut fehlerfrei und die Oberfläche ist in der PC-Vorschau geprüft.
 > **Auf dem echten Board ist sie noch nicht gelaufen** (das Board hängt am PC des Entwicklers, nicht am Build-Rechner).
@@ -137,7 +136,9 @@ Update über WLAN (später, im Gehäuse): `lcd wlan`. Das Werkzeug weigert sich,
 ## Bedienung
 
 **Leiste oben:** WLAN-Empfang, daneben **dein Name** (angemeldeter Benutzer), Intercom-Zustand, Schloss, Akku.
-Den WLAN-Namen zeigt das Profil bzw. der Bereich „Netz“.
+Den WLAN-Namen zeigt das Profil bzw. System → Netzwerk.
+
+**Leiste unten:** Kanäle, (I/O), Audio, **Buttons**, System. Die Netzwerk-Einstellungen sind unter **System → Netzwerk**.
 Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): einmal tippen sperrt, **gedrückt halten** entsperrt.
 
 **Kanäle** (Startseite)
@@ -175,6 +176,27 @@ Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): e
   nicht gegenseitig hinauswerfen. Ein PC mit derselben PIN steuert dann nur noch das Bodypack (Kanäle, Lautstärke).
 
 ![Profil, Ziffernblock, PIN falsch, Passwort, Passwort-Eingabe, Profil mit Passwort](../../docs/img/display-28b-profil.png)
+
+### Tasten und Direkt-Knöpfe (Bereich „Buttons“)
+
+Ein **Direkt-Knopf** (NR_Com „Direktverbindungen“) verbindet dich mit einer Person oder Gruppe (1–8), solange du ihn
+hältst (**Halten**) bzw. bis du ihn wieder ausschaltest (**Umschalten**). Dieselben Knöpfe sind im Browser im Widget
+„Direktverbindungen“; Änderungen auf einer Seite erscheinen sofort auf der anderen.
+
+- **Tasten am Bodypack** (Trägerplatine v1: 4, v2: 8): je Taste, was darauf liegt – ein Direkt-Knopf (lila) oder die
+  Standard-Funktion (Taste 1 Sprechen in allen Kanälen, 2 Betriebsart, 3 Mikrofon, 4 Status). Ein Direkt-Knopf hat Vorrang.
+  Rechts **RUFEN** (halten) bzw. **EIN/AUS** löst den Knopf am Display aus, wie die Taste.
+- Zeile antippen → **Taste belegen**: Standard oder einer deiner Direkt-Knöpfe. Hat ein anderer Knopf die Taste, verliert er sie.
+- **Direkt-Knöpfe**: alle eigenen Knöpfe; antippen zum Ändern, **Neuer Direkt-Knopf** zum Anlegen:
+  Name (≤ 24 Zeichen), Personen (1–8, aus der Personenliste des Projekts), Modus (Halten/Umschalten), Taste,
+  „Gerufene dürfen antworten“, „Ich höre nur die Verbindung“, Lautstärke der anderen Kanäle beim Gerufenen, Löschen (zweimal tippen).
+- **Laufende Direktverbindung** in der Kanalliste: lila Zeile „DIREKT“. Eigener Knopf: „mit Anna, Tom“. Wirst du gerufen:
+  kurze Einblendung „Michael ruft dich“, Zeile „Direkt: Michael“; mit **TALK** antwortest du (wenn erlaubt). Auch **Taste 1**
+  antwortet während des Rufs nur in die Direktverbindung. Hören/Regler gibt es dort nicht (macht der Server).
+- Hinweis: Der Server liefert zu den Knöpfen (noch) nicht Personen und Einstellungen mit. Neue Knöpfe lassen sich am Bodypack
+  anlegen; **bestehende ändern oder einer Taste zuweisen geht erst nach dem Server-Update** (Prompt 11), bis dahin am PC.
+
+![Buttons](../../docs/img/display-28b-buttons.png)
 
 ### Teilnehmerliste
 
@@ -222,10 +244,12 @@ Gibt es welche, erscheint in der Leiste unten ein fünfter Bereich **I/O**:
 **Audio:** Kopfhörer-Lautstärke und Hörverstärkung, Mikrofonpegel (mit Spitzenwert, Gate-Schwelle und CLIP-Anzeige), Verstärkung, Boost,
 Mikrofon-Auswahl, Rausch-Gate, Mithörton, Talk-Taste halten/umschalten.
 
-**Netz:** WLAN wählen (Liste der Netze, Passwort über die Bildschirmtastatur), WLAN-Band, Intercom-Server ein/aus, Server suchen,
-Adresse, Port, PIN.
+**Buttons:** siehe [Tasten und Direkt-Knöpfe](#tasten-und-direkt-knöpfe-bereich-buttons).
 
-**System:** Helligkeit, Abdunkeln nach Zeit (die erste Berührung weckt nur auf), Bild um 180° drehen, Funk und Codec
+**System → Netzwerk:** WLAN wählen (Liste der Netze, Passwort über die Bildschirmtastatur), WLAN-Band, Intercom-Server ein/aus,
+Server suchen, Adresse, Port, PIN.
+
+**System:** Netzwerk (siehe oben), Helligkeit, Abdunkeln nach Zeit (die erste Berührung weckt nur auf), Bild um 180° drehen, Funk und Codec
 (Betriebsart, Antenne, Codec, Bitrate, Paketlänge, Jitterbuffer), Info, Testbild, Touch-Test.
 
 ### Bedienung mit den Drehgebern
@@ -236,8 +260,8 @@ Die Touch-Sperre gilt nur für den Touch, die Drehgeber bleiben bedienbar.
 
 | | drehen | drücken | lang drücken |
 |---|---|---|---|
-| **links** | Kopfhörer-Lautstärke (überall) | eine Ebene zurück (bis zur Kanalübersicht) | nächster Bereich: Kanäle → Audio → Netz → System |
-| **rechts**, Kanäle | Kanal hervorheben (mit Teilnehmerliste), nach dem letzten Kanal weiter auf die Leiste unten (Audio, Netz, System) | Hören an/aus bzw. Bereich öffnen | Dauersenden an/aus |
+| **links** | Kopfhörer-Lautstärke (überall) | eine Ebene zurück (bis zur Kanalübersicht) | nächster Bereich: Kanäle → Audio → Buttons → System |
+| **rechts**, Kanäle | Kanal hervorheben (mit Teilnehmerliste), nach dem letzten Kanal weiter auf die Leiste unten (Audio, Buttons, System) | Hören an/aus bzw. Bereich öffnen | Dauersenden an/aus |
 | **rechts**, sonst | blauer Rahmen wandert über Knöpfe, Regler und Zeilen, die Liste rollt mit | antippen | zurück |
 | **rechts**, Regler | (nach dem Drücken, gelber Rahmen) Wert ändern | fertig | |
 | **rechts**, Tastatur | Taste wählen | Taste tippen | OK |

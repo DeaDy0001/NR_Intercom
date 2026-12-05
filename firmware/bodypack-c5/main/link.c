@@ -29,6 +29,7 @@ static int     s_sel = -1;              // am Display hervorgehobener Kanal: des
 static bool    s_send_members;
 static int64_t s_sel_t;                 // seit wann dieser Kanal hervorgehoben ist
 static bool    s_send_io = true;
+static bool    s_send_direct = true;
 static bool    s_do_scan;
 static bool    s_do_disc;
 
@@ -104,14 +105,16 @@ static void send_channels(void)
     com_channel_t ch;
     com_status_t st;
     com_get_status(&st);
-    char b[180], name[2 * COM_NAME_LEN + 2], spk[2 * COM_NAME_LEN + 2];
+    char b[260], name[2 * COM_NAME_LEN + 2], spk[2 * COM_NAME_LEN + 2], with[2 * sizeof(ch.with) + 2];
     int n = 0;
     for (; n < COM_MAX_CH && com_get_channel(n, &ch); n++) {
         hex_enc(ch.name, name, sizeof(name));
         hex_enc(ch.speaker, spk, sizeof(spk));
+        hex_enc(ch.with, with, sizeof(with));
         // s = wer gerade spricht (ein anderer), nur mit neuerem Server, sonst "-"
-        snprintf(b, sizeof(b), "C i=%d j=%d t=%d v=%d a=%d n=%s s=%s\n", n, ch.joined, ch.talk, ch.volume, ch.talkers,
-                 name, spk);
+        // d = Direktverbindung (0 nein, 1 eigener Knopf, 2 ich werde gerufen), r = antworten erlaubt, w = mit wem
+        snprintf(b, sizeof(b), "C i=%d j=%d t=%d v=%d a=%d d=%d r=%d n=%s s=%s w=%s\n", n, ch.joined, ch.talk, ch.volume,
+                 ch.talkers, ch.direct, ch.reply, name, spk, with);
         send_line(b);
     }
     snprintf(b, sizeof(b), "CE n=%d rev=%lu\n", n, (unsigned long)st.rev);
@@ -265,6 +268,48 @@ static void send_io(void)
     send_line(b);
 }
 
+// Eigene Direkt-Knoepfe: "B i=<Nr> id=<ID> k=<Taste> m=<1 umschalten> a=<aktiv> r=<antworten> s=<isolieren>
+// du=<Absenkung> nt=<Personen, 255 unbekannt> t=<IDs mit Komma> n=<Name hex>", dann "BE n=<Anzahl> ok=<Server kann es>"
+// ("D..." ist schon die Server-Suche)
+static void send_direct(void)
+{
+    com_status_t st;
+    com_get_status(&st);
+    com_direct_t d;
+    char b[260], name[66], tg[COM_DIRECT_TGT * 12 + 2];
+    int n = 0;
+    for (; n < COM_MAX_DIRECT && com_get_direct(n, &d); n++) {
+        hex_enc(d.name, name, sizeof(name));
+        tg[0] = 0;
+        for (int i = 0; d.nt != 255 && i < d.nt; i++) {
+            char t[14];
+            snprintf(t, sizeof(t), "%s%d", i ? "," : "", d.targets[i]);
+            strlcat(tg, t, sizeof(tg));
+        }
+        snprintf(b, sizeof(b), "B i=%d id=%d k=%d m=%d a=%d r=%d s=%d du=%d nt=%d t=%s n=%s\n", n, d.id, d.key, d.toggle,
+                 d.active, d.reply, d.isolate, d.duck, d.nt, tg[0] ? tg : "-", name);
+        send_line(b);
+    }
+    snprintf(b, sizeof(b), "BE n=%d ok=%d\n", n, st.dir_ok);
+    send_line(b);
+}
+
+// Personenliste (kommt aus dem Befehls-Task von com.c): "U i=<Nr> id=<ID> n=<Name hex>", dann "UE n=<Anzahl> ok=<0|1>"
+void link_send_user(int i, int id, const char *name)
+{
+    char b[120], h[66];
+    hex_enc(name, h, sizeof(h));
+    snprintf(b, sizeof(b), "U i=%d id=%d n=%s\n", i, id, h);
+    send_line(b);
+}
+
+void link_send_users_end(int n, bool ok)
+{
+    char b[40];
+    snprintf(b, sizeof(b), "UE n=%d ok=%d\n", n, ok);
+    send_line(b);
+}
+
 // Kurze Meldung fuer das Display (z. B. Befehl vom Server abgelehnt): "T <hex>"
 void link_send_note(const char *text)
 {
@@ -351,6 +396,34 @@ static void handle_line(char *line)
             hex_dec(v ? v : "-", val, sizeof(val));
             com_profile(f, val);
         }
+    } else if (!strcmp(cmd, "DGET")) {                   // Direkt-Knoepfe neu schicken
+        s_send_direct = true;
+    } else if (!strcmp(cmd, "USERS")) {                  // Personenliste fuer einen Direkt-Knopf
+        com_users_request();
+    } else if (!strcmp(cmd, "DPRESS")) {                 // DPRESS <id> <1|0>: Knopf am Display gedrueckt / losgelassen
+        char *i = strtok(NULL, " \r\n"), *v = strtok(NULL, " \r\n");
+        if (i && v) com_direct_press(atoi(i), atoi(v) != 0);
+    } else if (!strcmp(cmd, "DDEL")) {                   // DDEL <id>
+        char *i = strtok(NULL, " \r\n");
+        if (i && atoi(i) > 0) com_direct_delete(atoi(i));
+    } else if (!strcmp(cmd, "DSAVE")) {
+        // DSAVE <id|0> <taste|0> <umschalten> <antworten> <isolieren> <absenkung> <ids mit Komma|-> <name hex>
+        char *a[8];
+        for (int k = 0; k < 8; k++) a[k] = strtok(NULL, " \r\n");
+        if (a[7]) {
+            static com_direct_t d;
+            memset(&d, 0, sizeof(d));
+            d.id = atoi(a[0]);
+            d.key = (int8_t)atoi(a[1]);
+            d.toggle = atoi(a[2]) != 0;
+            d.reply = atoi(a[3]) != 0;
+            d.isolate = atoi(a[4]) != 0;
+            d.duck = (int8_t)atoi(a[5]);
+            for (char *t = strtok(strcmp(a[6], "-") ? a[6] : NULL, ","); t && d.nt < COM_DIRECT_TGT; t = strtok(NULL, ","))
+                d.targets[d.nt++] = atoi(t);
+            hex_dec(a[7], d.name, sizeof(d.name));
+            com_direct_save(&d);
+        }
     } else if (!strcmp(cmd, "IO")) {                     // IO in|invol|out|outvol <index> <wert>
         char *c = strtok(NULL, " \r\n"), *i = strtok(NULL, " \r\n"), *v = strtok(NULL, " \r\n");
         if (c && i && v && (!strcmp(c, "in") || !strcmp(c, "invol") || !strcmp(c, "out") || !strcmp(c, "outvol")))
@@ -405,7 +478,8 @@ static void link_task(void *arg)
     static char line[320];
     int n = 0;
     int64_t last_live = 0, last_set = 0, last_com = 0, last_ch = 0;
-    uint32_t sent_rev = 0, sent_io_rev = 0;
+    uint32_t sent_rev = 0, sent_io_rev = 0, sent_dir_rev = 0;
+    int64_t last_dir = 0;
     int64_t last_io = 0;
     uint8_t buf[64];
     while (1) {
@@ -464,6 +538,12 @@ static void link_task(void *arg)
             s_send_io = false;
             last_io = now;
             send_io();
+        }
+        if (cs.dir_rev != sent_dir_rev || s_send_direct || now - last_dir > 10000000) {   // Direkt-Knoepfe
+            sent_dir_rev = cs.dir_rev;
+            s_send_direct = false;
+            last_dir = now;
+            send_direct();
         }
         if (s_send_settings || now - last_set > 5000000) {
             s_send_settings = false;

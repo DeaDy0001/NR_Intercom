@@ -42,6 +42,9 @@ Damit lässt sich testen:
 | Taste 3 | **GP12** | Mikrofon wechseln: Board ↔ Buchse |
 | Taste 4 | **GP11** | Status ausgeben |
 
+- Liegt in NR_Com ein **Direkt-Knopf** auf einer Taste (Bereich „Buttons“ am Display oder Widget im Browser), hat er
+  Vorrang vor der Testfunktion: halten = verbinden (bzw. umschalten). Wirst du direkt gerufen, spricht Taste 1 nur in die
+  Direktverbindung (antworten).
 - Die RGB-LED auf dem Board zeigt den Modus: grün = loop, blau = tone, türkis = rtp, rot = Talk, gelb blinkend = kein WLAN.
 - Externe Antenne am IPEX-Anschluss: Die Firmware schaltet per Standard auf **extern** (`ant ext`).
   Welcher Pegel an GP26 die externe Antenne wählt, ist noch nicht bestätigt. Siehe Test 3.

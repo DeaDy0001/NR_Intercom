@@ -25,6 +25,7 @@ void link_send_key(bool down);     // link.c: Drehgeber-Taster an das Display me
 
 static void on_press(int idx)
 {
+    if (com_key(idx + 1, true)) return;                    // ein Direkt-Knopf liegt auf dieser Taste (hat Vorrang)
     switch (idx) {
     case 0:
         if (com_online()) com_talk_all(g_set.ptt_latch ? !com_channels_talking() : true);   // alle betretenen Kanaele
@@ -49,6 +50,7 @@ static void on_press(int idx)
 
 static void on_release(int idx)
 {
+    if (com_key(idx + 1, false)) return;
     if (idx == 0 && !g_set.ptt_latch) {
         if (com_online()) com_talk_all(false);
         else g_talk = false;

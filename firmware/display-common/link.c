@@ -21,6 +21,13 @@ static c5_state_t s_st;
 static link_channel_t s_ch[LINK_MAX_CH], s_ch_new[LINK_MAX_CH];
 static int s_nch;
 static uint32_t s_ch_gen;
+static link_direct_t s_dir[LINK_MAX_DIRECT], s_dir_new[LINK_MAX_DIRECT];
+static int s_ndir;
+static bool s_dir_ok;
+static uint32_t s_dir_gen;
+static link_user_t s_users[LINK_MAX_USERS], s_users_new[LINK_MAX_USERS];
+static int s_nusers = -1;
+static bool s_users_ok;
 static link_ap_t s_ap[LINK_MAX_AP];
 static int s_nap, s_nap_new;
 static bool s_scanning;
@@ -237,6 +244,10 @@ static void handle_line(char *line)
         kvhex(line, "n", c->name, sizeof(c->name));
         c->speaker[0] = 0;
         kvhex(line, "s", c->speaker, sizeof(c->speaker));
+        c->direct = kvi(line, "d", 0);
+        c->reply = kvi(line, "r", 0);
+        c->with[0] = 0;
+        kvhex(line, "w", c->with, sizeof(c->with));
         return;
     }
     if (line[0] == 'M' && line[1] == ' ') {             // ein Teilnehmer des hervorgehobenen Kanals
@@ -265,6 +276,61 @@ static void handle_line(char *line)
         memcpy(s_ch, s_ch_new, sizeof(s_ch));
         s_nch = n;
         s_ch_gen++;
+        xSemaphoreGive(s_lock);
+        return;
+    }
+    if (line[0] == 'B' && line[1] == ' ') {             // eigener Direkt-Knopf
+        int i = kvi(line, "i", -1);
+        if (i < 0 || i >= LINK_MAX_DIRECT) return;
+        link_direct_t *d = &s_dir_new[i];
+        memset(d, 0, sizeof(*d));
+        d->id = kvi(line, "id", 0);
+        d->key = kvi(line, "k", 0);
+        d->toggle = kvi(line, "m", 0);
+        d->active = kvi(line, "a", 0);
+        d->reply = kvi(line, "r", -1);
+        d->isolate = kvi(line, "s", -1);
+        d->duck = kvi(line, "du", -1);
+        d->nt = kvi(line, "nt", 255);
+        if (d->nt == 255) d->nt = -1;
+        char t[LINK_DIRECT_TGT * 12 + 2];
+        int n = 0;
+        if (kv(line, "t", t, sizeof(t)) && strcmp(t, "-")) {
+            for (char *p = t; *p && n < LINK_DIRECT_TGT;) {
+                d->targets[n++] = atoi(p);
+                p = strchr(p, ',');
+                if (!p) break;
+                p++;
+            }
+        }
+        if (d->nt > n) d->nt = n;
+        kvhex(line, "n", d->name, sizeof(d->name));
+        return;
+    }
+    if (line[0] == 'B' && line[1] == 'E') {             // Knopf-Liste vollstaendig -> uebernehmen
+        int n = kvi(line, "n", 0);
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        memcpy(s_dir, s_dir_new, sizeof(s_dir));
+        s_ndir = n < 0 ? 0 : n > LINK_MAX_DIRECT ? LINK_MAX_DIRECT : n;
+        s_dir_ok = kvi(line, "ok", 0);
+        s_dir_gen++;
+        xSemaphoreGive(s_lock);
+        return;
+    }
+    if (line[0] == 'U' && line[1] == ' ') {             // eine Person (fuer Direkt-Knoepfe)
+        int i = kvi(line, "i", -1);
+        if (i < 0 || i >= LINK_MAX_USERS) return;
+        s_users_new[i].id = kvi(line, "id", 0);
+        s_users_new[i].name[0] = 0;
+        kvhex(line, "n", s_users_new[i].name, sizeof(s_users_new[i].name));
+        return;
+    }
+    if (line[0] == 'U' && line[1] == 'E') {
+        int n = kvi(line, "n", 0);
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        memcpy(s_users, s_users_new, sizeof(s_users));
+        s_nusers = n < 0 ? 0 : n > LINK_MAX_USERS ? LINK_MAX_USERS : n;
+        s_users_ok = kvi(line, "ok", 0);
         xSemaphoreGive(s_lock);
         return;
     }
@@ -355,7 +421,7 @@ static void link_task(void *arg)
         }
         if (!s_st.have_settings && now - last_get > 1000000) {
             last_get = now;
-            send("GET\nIOGET\n");                     // Einstellungen und externe Ein-/Ausgaenge anfordern
+            send("GET\nIOGET\nDGET\n");                     // Einstellungen und externe Ein-/Ausgaenge anfordern
         }
     }
 }
@@ -560,6 +626,63 @@ void link_profile(const char *field, const char *value)
     hex_enc(value ? value : "", hv, sizeof(hv));
     snprintf(b, sizeof(b), "PROF %s %s\n", field, hv);
     send(b);
+}
+
+bool link_get_direct(link_direct_t *out, int *n, uint32_t *gen)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    memcpy(out, s_dir, sizeof(s_dir));
+    *n = s_ndir;
+    if (gen) *gen = s_dir_gen;
+    const bool ok = s_dir_ok;
+    xSemaphoreGive(s_lock);
+    return ok;
+}
+
+void link_direct_press(int id, bool down)
+{
+    char b[40];
+    snprintf(b, sizeof(b), "DPRESS %d %d\n", id, down);
+    send(b);
+}
+
+void link_direct_save(const link_direct_t *d)
+{
+    char b[300], hn[66], tg[LINK_DIRECT_TGT * 12 + 2] = "";
+    hex_enc(d->name, hn, sizeof(hn));
+    for (int i = 0; i < d->nt && i < LINK_DIRECT_TGT; i++) {
+        char t[14];
+        snprintf(t, sizeof(t), "%s%d", i ? "," : "", d->targets[i]);
+        strlcat(tg, t, sizeof(tg));
+    }
+    snprintf(b, sizeof(b), "DSAVE %d %d %d %d %d %d %s %s\n", d->id, d->key, d->toggle, d->reply != 0, d->isolate != 0,
+             d->duck < 0 ? 30 : d->duck, tg[0] ? tg : "-", hn);
+    send(b);
+}
+
+void link_direct_delete(int id)
+{
+    char b[24];
+    snprintf(b, sizeof(b), "DDEL %d\n", id);
+    send(b);
+}
+
+void link_users_request(void)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_nusers = -1;
+    xSemaphoreGive(s_lock);
+    send("USERS\n");
+}
+
+int link_get_users(link_user_t *out, int max, bool *ok)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const int n = s_nusers < 0 ? -1 : s_nusers < max ? s_nusers : max;
+    if (n > 0) memcpy(out, s_users, sizeof(link_user_t) * (size_t)n);
+    if (ok) *ok = s_users_ok;
+    xSemaphoreGive(s_lock);
+    return n;
 }
 
 esp_err_t link_init(void)
