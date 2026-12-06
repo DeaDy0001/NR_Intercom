@@ -158,9 +158,12 @@ Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): e
 
 ### Startanimation
 
-Beim Einschalten läuft eine Animation mit dem NetRock-Logo (ca. 3,8 s, Ein- und Ausblenden über die Hintergrundbeleuchtung). Ein grüner Lichtstrich wird zur
-Audio-Welle mit Funkwellen. Die Welle zieht sich in das Symbol zusammen, „NETROCK“ wird mit einem Lichtstreifen aufgedeckt,
-dann erscheinen „ENTERTAINMENT“ und „INTERCOM“ und ein Glanzlicht. Danach blendet sie weich in die Oberfläche über.
+Beim Einschalten läuft eine Animation mit dem NetRock-Logo (ca. 4,1 s, Ein- und Ausblenden über die Hintergrundbeleuchtung):
+Ein Lichtpunkt pulsiert, schießt zu einem Lichtstreifen auseinander und wird zur Audio-Welle mit Funkwellen. Die Welle
+implodiert – Blitz, Schockwelle und Funken-Explosion –, das Symbol wirbelt in einer 3D-Drehung herein. Ein Laser graviert
+„NETROCK“ und „ENTERTAINMENT“ (Funken an der Schnittkante), „INTERCOM“ erscheint, Sternglitzer blitzen auf, dann zoomt
+das Logo heran und die Oberfläche blendet ein. **Das Logo ist immer weiß** (Zeichen im Kasten Navy #023a52); Blau und Grün
+gibt es nur in den Effekten.
 Tippen oder eine Taste überspringt sie. **System → Startanimation** schaltet sie ab, **Startanimation zeigen** spielt sie erneut.
 
 ![Startanimation](../../docs/img/startanimation.gif)

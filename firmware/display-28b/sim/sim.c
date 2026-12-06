@@ -378,11 +378,13 @@ int main(int argc, char **argv)
         sim_intro = true;
         ui_init();
         char n[32];
-        for (int i = 0; i < 4 * 30 + 15; i++) {
+        for (int i = 0; i < 5 * 30; i++) {
             snprintf(n, sizeof(n), "f%03d", i);
             shot(n);
-            if (i % 6 == 0) printf("  Bild %3d (%.2f s): %6ld Pixel neu gezeichnet\n", i, i / 30.0, blit_px);
+            extern long intro_cost;
+            printf("  Bild %3d (%.2f s): %6ld Pixel neu gezeichnet, %6ld ueberblendet\n", i, i / 30.0, blit_px, intro_cost);
             blit_px = 0;
+            intro_cost = 0;
             for (int k = 0; k < 4; k++) { now_us += 8334; ui_step(); }   // wie am Geraet: Schleife alle ~8 ms
         }
         return 0;
