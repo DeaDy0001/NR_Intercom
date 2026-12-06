@@ -322,9 +322,10 @@ Bei einer Zeitüberschreitung/Abmeldung des Rufenden endet die Verbindung automa
 Im Browser sind dieselben Knöpfe im Widget „Direktverbindungen“ zu sehen und zu bedienen; Änderungen an einer
 Seite sind sofort auf der anderen.
 
-> **Wunsch an den Server (Prompt 11):** In `&direct=1` bitte zusätzlich `targets`, `isolate`, `duck`, `reply` je Knopf
-> liefern. Sonst kann das Gerät einen bestehenden Knopf nicht ändern oder einer Taste zuweisen, ohne Personen und
-> Einstellungen zu verlieren („mit id = ändern, alle Felder mitschicken“). Die Firmware liest die Felder schon, wenn sie da sind.
+> **Ab NR_Com `f4857522`:** `&direct=1` liefert je Knopf auch `targets` (≤ 8), `isolate`, `duck`, `reply`.
+> `save` **mit** `id` ändert nur die mitgeschickten Felder – `{ "id": 12, "key": 3 }` hängt nur die Taste um
+> (so macht es das Bodypack beim „Taste belegen“). Ändern von `targets`, `isolate`, `duck`, `reply` oder `mode` beendet
+> eine laufende Verbindung dieses Knopfs.
 
 ### `POST /device/v1/profile`  (eigenes Profil ändern)
 Wie `PUT /api/projects/users/:userId/self` im Browser, nur für den angemeldeten Benutzer des Tokens.

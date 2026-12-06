@@ -1,4 +1,5 @@
 #pragma once
+void link_print_stats(void);   // Statistik der Verbindung zum Display (Konsole "status")
 #include "esp_err.h"
 
 // UART-Verbindung zum ESP32-S3-Display (Textzeilen, 115200 Baud, 8N1)

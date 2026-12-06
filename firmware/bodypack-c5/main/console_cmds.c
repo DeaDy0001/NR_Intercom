@@ -15,6 +15,7 @@
 #include "rtp.h"
 #include "nettest.h"
 #include "com.h"
+#include "link.h"
 #include "ota.h"
 #include "esp_ota_ops.h"
 #include "driver/i2c_master.h"
@@ -95,6 +96,7 @@ void console_print_status(void)
     printf("Stack: Codec-Task frei %lu Byte (von %d KB)\n", (unsigned long)rs.codec_stack_free, CODEC_STACK / 1024);
     printf("RAM  : frei %u Byte, minimal %u Byte\n", (unsigned)esp_get_free_heap_size(),
            (unsigned)esp_get_minimum_free_heap_size());
+    link_print_stats();
     com_status_t cs;
     com_get_status(&cs);
     printf("Com  : %s%s%s | Server %s:%u (%s), PIN %s%s, Benutzer '%s'%s%s, %d Kanaele\n", com_state_name(cs.state),

@@ -14,7 +14,8 @@ for spec in bodypack-c5:nr-bodypack-c5:nr_bodypack_c5 display-s3:nr-display-s3:n
     [ $# -eq 0 ] || case "$only" in *" $dir "*) ;; *) continue ;; esac
     [ -f "$dir/build/$app.bin" ] || { echo "uebersprungen: $dir (nicht gebaut)"; continue; }
     # zuerst merge-bin (baut ggf. neu), danach die Einzeldateien aus demselben Stand kopieren
-    (cd "$dir" && idf.py merge-bin -o "$name.bin" >/dev/null 2>&1 && cp "build/$name.bin" ../bin/)
+    # reconfigure: die Version (git describe) wird nur beim Konfigurieren gelesen, sonst bliebe sie alt
+    (cd "$dir" && idf.py reconfigure >/dev/null 2>&1 && idf.py merge-bin -o "$name.bin" >/dev/null 2>&1 && cp "build/$name.bin" ../bin/)
     cp "$dir/build/bootloader/bootloader.bin"          "bin/$name-bootloader.bin"
     cp "$dir/build/partition_table/partition-table.bin" "bin/$name-partitions.bin"
     cp "$dir/build/$app.bin"                           "bin/$name-app.bin"

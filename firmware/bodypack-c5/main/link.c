@@ -64,9 +64,27 @@ static void hex_dec(const char *s, char *out, size_t max)
     out[o] = 0;
 }
 
+// Statistik der Verbindung zum Display (Konsole "status"): klemmt der C5 beim Senden, oder kommt nur nichts an?
+static volatile uint32_t s_tx_bytes, s_rx_lines;
+static volatile int64_t s_tx_block_max, s_loop_max, s_rx_last;
+
 static void send_line(const char *s)
 {
-    uart_write_bytes(LINK_UART, s, strlen(s));
+    const int64_t t0 = esp_timer_get_time();
+    const size_t n = strlen(s);
+    uart_write_bytes(LINK_UART, s, n);
+    const int64_t dt = esp_timer_get_time() - t0;
+    if (dt > s_tx_block_max) s_tx_block_max = dt;
+    s_tx_bytes += (uint32_t)n;
+}
+
+void link_print_stats(void)
+{
+    const int64_t now = esp_timer_get_time();
+    printf("Display: gesendet %lu Byte, empfangen %lu Zeilen (letzte vor %lld ms), Senden klemmte max %lld ms, "
+           "Schleife max %lld ms\n", (unsigned long)s_tx_bytes, (unsigned long)s_rx_lines,
+           s_rx_last ? (long long)((now - s_rx_last) / 1000) : -1LL, (long long)(s_tx_block_max / 1000),
+           (long long)(s_loop_max / 1000));
 }
 
 static void send_settings(void)
@@ -403,6 +421,9 @@ static void handle_line(char *line)
     } else if (!strcmp(cmd, "DPRESS")) {                 // DPRESS <id> <1|0>: Knopf am Display gedrueckt / losgelassen
         char *i = strtok(NULL, " \r\n"), *v = strtok(NULL, " \r\n");
         if (i && v) com_direct_press(atoi(i), atoi(v) != 0);
+    } else if (!strcmp(cmd, "DKEY")) {                   // DKEY <id> <taste|0>: nur die Taste umhaengen
+        char *i = strtok(NULL, " \r\n"), *k = strtok(NULL, " \r\n");
+        if (i && k && atoi(i) > 0) com_direct_key(atoi(i), atoi(k));
     } else if (!strcmp(cmd, "DDEL")) {                   // DDEL <id>
         char *i = strtok(NULL, " \r\n");
         if (i && atoi(i) > 0) com_direct_delete(atoi(i));
@@ -488,6 +509,8 @@ static void link_task(void *arg)
             char c = (char)buf[i];
             if (c == '\n') {
                 line[n] = 0;
+                s_rx_lines++;
+                s_rx_last = esp_timer_get_time();
                 handle_line(line);
                 n = 0;
             } else if (n < (int)sizeof(line) - 1) {
@@ -495,6 +518,8 @@ static void link_task(void *arg)
             }
         }
         int64_t now = esp_timer_get_time();
+        static int64_t loop_t;
+        if (loop_t && now - loop_t > s_loop_max) s_loop_max = now - loop_t;   // ohne die Wartezeit von 20 ms beim Lesen
         static int64_t last_cpu;
         static uint32_t idle0;
         if (now - last_cpu >= 1000000) {               // CPU-Last einmal pro Sekunde
@@ -558,6 +583,7 @@ static void link_task(void *arg)
             s_save_at = 0;
             settings_save();
         }
+        loop_t = esp_timer_get_time() + 20000;          // naechste Runde: 20 ms Lesen abziehen
     }
 }
 

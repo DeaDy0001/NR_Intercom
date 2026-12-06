@@ -382,6 +382,9 @@ void link_send_line(const char *s)
     send(s);
 }
 
+static bool s_drop;                  // aktuelle Zeile ist zu lang und wird verworfen
+static int64_t s_last_line;          // wann zuletzt eine Zeile ankam (Diagnose)
+
 static void link_task(void *arg)
 {
     static char line[512];
@@ -395,12 +398,23 @@ static void link_task(void *arg)
             char c = (char)buf[i];
             if (c == '\n') {
                 line[n] = 0;
-                handle_line(line);
+                if (!s_drop) {
+                    const int64_t t = esp_timer_get_time();
+                    if (s_last_line) {
+                        const int64_t gap = t - s_last_line;
+                        if (gap / 1000 > s_st.gap_max_ms) s_st.gap_max_ms = (uint32_t)(gap / 1000);
+                        if (gap > 2500000) s_st.link_lost++;
+                    }
+                    s_last_line = t;
+                    handle_line(line);
+                }
+                s_drop = false;
                 n = 0;
             } else if (n < (int)sizeof(line) - 1) {
                 line[n++] = c;
-            } else {
-                n = 0;   // Zeile zu lang -> verwerfen
+            } else if (!s_drop) {
+                s_drop = true;   // Zeile zu lang -> bis zum Zeilenende verwerfen (nicht den Rest als neue Zeile lesen)
+                s_st.bad_lines++;
             }
         }
         // solange keine Einstellungen da sind, jede Sekunde danach fragen
@@ -657,6 +671,13 @@ void link_direct_save(const link_direct_t *d)
     }
     snprintf(b, sizeof(b), "DSAVE %d %d %d %d %d %d %s %s\n", d->id, d->key, d->toggle, d->reply != 0, d->isolate != 0,
              d->duck < 0 ? 30 : d->duck, tg[0] ? tg : "-", hn);
+    send(b);
+}
+
+void link_direct_key(int id, int key)
+{
+    char b[40];
+    snprintf(b, sizeof(b), "DKEY %d %d\n", id, key);
     send(b);
 }
 

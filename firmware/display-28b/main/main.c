@@ -112,6 +112,7 @@ void app_main(void)
     esp_console_repl_t *repl = NULL;
     esp_console_repl_config_t rc = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
     rc.prompt = "nrd> ";
+    rc.task_stack_size = 8192;                       // "status" gibt viel aus (Kanaele, Ein-/Ausgaenge, Knoepfe)
     esp_console_dev_usb_serial_jtag_config_t uc = ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
     if (esp_console_new_repl_usb_serial_jtag(&uc, &rc, &repl) == ESP_OK) {
         esp_console_register_help_command();

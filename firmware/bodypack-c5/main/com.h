@@ -143,5 +143,6 @@ bool      com_key(int key, bool down);              // Bodypack-Taste 1..9: true
 void      com_direct_press(int id, bool down);      // Knopf direkt ausloesen (Display), wie eine Taste
 void      com_direct_save(const com_direct_t *d);   // anlegen (id 0) oder aendern, Ergebnis als Meldung
 void      com_direct_delete(int id);
+void      com_direct_key(int id, int key);              // nur die Taste umhaengen (0 = keine), Rest bleibt am Server
 void      com_users_request(void);                  // Personenliste holen, geht zeilenweise ans Display
 const char *com_state_name(com_state_t s);

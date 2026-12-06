@@ -205,6 +205,14 @@ void link_direct_delete(int id)
     for (int i = 0; i < ndir; i++) if (dirs[i].id != id) dirs[n++] = dirs[i];
     ndir = n; dir_gen++;
 }
+void link_direct_key(int id, int key)
+{
+    printf("  -> DKEY %d %d\n", id, key);
+    for (int i = 0; i < ndir; i++) if (key && dirs[i].key == key) dirs[i].key = 0;
+    for (int i = 0; i < ndir; i++) if (dirs[i].id == id) dirs[i].key = key;
+    dir_gen++;
+    snprintf(note, sizeof(note), "Taste belegt");
+}
 void link_users_request(void) { printf("  -> USERS\n"); nusers = 7; }
 int link_get_users(link_user_t *o, int max, bool *ok)
 {

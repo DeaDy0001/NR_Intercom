@@ -9,7 +9,7 @@ Nur Python-Standardbibliothek. Start (Windows):  py tools\\mock_gateway.py
 - HTTP auf Port 3002 (/device/v1/hello, login, state, cmd, profile, logout)
 - Benutzer: PIN 1234 (ohne Passwort, mit --pin aenderbar) und PIN 5678 mit Passwort 'geheim'
 - Direkt-Knoepfe: /users, /direct, cmd direct, &direct=1; ab und zu ruft "Anna" das Bodypack direkt (ohne --no-sim).
-  --direct-full liefert in &direct=1 auch targets/isolate/duck/reply (der echte Server liefert sie (noch) nicht)
+  --direct-basic: &direct=1 ohne targets/isolate/duck/reply (wie NR_Com vor f4857522)
 - Ein Bodypack je Benutzer: zweites Geraet mit derselben PIN -> 409 in-use, mit force: das alte bekommt 401 replaced
 - RTP auf Port 40000: Was das Bodypack beim Sprechen schickt, kommt als "Mix" zurueck (Echo),
   sofern das Bodypack in mindestens einem Kanal ist. So hoert man sich selbst mit voller Funk-Latenz.
@@ -85,7 +85,7 @@ def person(i):
 
 
 def direct_list(u):
-    full = args.direct_full
+    full = not args.direct_basic
     out = []
     for b in u.setdefault("buttons", []):
         e = {"id": b["id"], "name": b["name"], "key": b["key"], "mode": b["mode"], "active": b.get("active", False)}
@@ -323,6 +323,12 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json(404, {"error": "button"})
                     lst.remove(old)
                 elif op == "save":
+                    old = next((x for x in lst if x["id"] == bt.get("id")), None) if "id" in bt else None
+                    if "id" in bt and not old:
+                        return self.send_json(404, {"error": "button"})
+                    if old:                              # mit id: nur die mitgeschickten Felder aendern
+                        bt = {**{"name": old["name"], "targets": old["targets"], "isolate": old["isolate"],
+                                 "duck": old["duck"], "reply": old["reply"], "mode": old["mode"], "key": old["key"]}, **bt}
                     name, targets, key = str(bt.get("name") or "").strip(), bt.get("targets") or [], bt.get("key")
                     bad = None
                     if not name or len(name) > 24:
@@ -578,8 +584,8 @@ def main():
     p.add_argument("--pin", default="1234", help="PIN fuer den Login (Standard 1234)")
     p.add_argument("--grace", type=int, default=60, help="Sekunden, die eine unterbrochene Sitzung wartet (Standard 60)")
     p.add_argument("--no-sim", action="store_true", help="keine simulierten Sprecher")
-    p.add_argument("--direct-full", action="store_true",
-                   help="in &direct=1 auch targets/isolate/duck/reply liefern (Knoepfe am Bodypack aenderbar)")
+    p.add_argument("--direct-basic", action="store_true",
+                   help="&direct=1 ohne targets/isolate/duck/reply (wie NR_Com vor f4857522)")
     p.add_argument("--autojoin", action="store_true", help="nach dem Login automatisch in Kanal 'Regie'")
     args = p.parse_args()
     USERS[0]["pin"] = args.pin

@@ -193,8 +193,8 @@ hältst (**Halten**) bzw. bis du ihn wieder ausschaltest (**Umschalten**). Diese
 - **Laufende Direktverbindung** in der Kanalliste: lila Zeile „DIREKT“. Eigener Knopf: „mit Anna, Tom“. Wirst du gerufen:
   kurze Einblendung „Michael ruft dich“, Zeile „Direkt: Michael“; mit **TALK** antwortest du (wenn erlaubt). Auch **Taste 1**
   antwortet während des Rufs nur in die Direktverbindung. Hören/Regler gibt es dort nicht (macht der Server).
-- Hinweis: Der Server liefert zu den Knöpfen (noch) nicht Personen und Einstellungen mit. Neue Knöpfe lassen sich am Bodypack
-  anlegen; **bestehende ändern oder einer Taste zuweisen geht erst nach dem Server-Update** (Prompt 11), bis dahin am PC.
+- Braucht NR_Com ab `f4857522` (Knopfdaten in `/state`, Ändern einzelner Felder). Mit älteren Servern lassen sich
+  bestehende Knöpfe am Bodypack nicht ändern (Hinweis „Ändern nur am PC“).
 
 ![Buttons](../../docs/img/display-28b-buttons.png)
 

@@ -653,7 +653,7 @@ void com_direct_press(int id, bool down) { direct_send(find_id_locked, id, down)
 
 // Anlegen / Aendern / Loeschen laeuft im Befehls-Task (POST /device/v1/direct)
 static com_direct_t s_dsave;
-static bool s_dsave_del;
+static bool s_dsave_del, s_dsave_key;
 static volatile bool s_dsave_pending, s_users_pending;
 
 void com_direct_save(const com_direct_t *d)
@@ -661,6 +661,7 @@ void com_direct_save(const com_direct_t *d)
     if (s_dsave_pending) { link_send_note("Bitte warten, die letzte Änderung läuft noch"); return; }
     s_dsave = *d;
     s_dsave_del = false;
+    s_dsave_key = false;
     s_dsave_pending = true;
     cmd_t c = { .cmd = "dsave", .ch_id = -3 };
     xQueueSend(s_q, &c, 0);
@@ -672,6 +673,20 @@ void com_direct_delete(int id)
     memset(&s_dsave, 0, sizeof(s_dsave));
     s_dsave.id = id;
     s_dsave_del = true;
+    s_dsave_key = false;
+    s_dsave_pending = true;
+    cmd_t c = { .cmd = "dsave", .ch_id = -3 };
+    xQueueSend(s_q, &c, 0);
+}
+
+void com_direct_key(int id, int key)
+{
+    if (s_dsave_pending) { link_send_note("Bitte warten, die letzte Änderung läuft noch"); return; }
+    memset(&s_dsave, 0, sizeof(s_dsave));
+    s_dsave.id = id;
+    s_dsave.key = (int8_t)(key >= 1 && key <= 9 ? key : 0);
+    s_dsave_del = false;
+    s_dsave_key = true;
     s_dsave_pending = true;
     cmd_t c = { .cmd = "dsave", .ch_id = -3 };
     xQueueSend(s_q, &c, 0);
@@ -823,12 +838,17 @@ static void direct_save_run(void)
     static char resp[200];
     char url[96], body[420], name[80], tg[COM_DIRECT_TGT * 12 + 4] = "";
     com_direct_t d = s_dsave;
-    const bool del = s_dsave_del;
+    const bool del = s_dsave_del, keyonly = s_dsave_key;
     s_dsave_pending = false;
     if (!s_token[0] || s_st.state != COM_ONLINE) { link_send_note("Nicht angemeldet"); return; }
     snprintf(url, sizeof(url), "%s/direct", s_base);
     if (del) {
         snprintf(body, sizeof(body), "{\"token\":\"%s\",\"op\":\"delete\",\"button\":{\"id\":%d}}", s_token, d.id);
+    } else if (keyonly) {                                 // nur die Taste (NR_Com: mit id aendert save nur die Felder darin)
+        char key[8] = "null";
+        if (d.key >= 1 && d.key <= 9) snprintf(key, sizeof(key), "%d", d.key);
+        snprintf(body, sizeof(body), "{\"token\":\"%s\",\"op\":\"save\",\"button\":{\"id\":%d,\"key\":%s}}", s_token,
+                 d.id, key);
     } else {
         json_str(name, sizeof(name), d.name);
         for (int i = 0; i < d.nt && i < COM_DIRECT_TGT; i++) {
@@ -849,7 +869,7 @@ static void direct_save_run(void)
     char err[16] = "", msg[96] = "";
     js_str(js_find(resp, "error"), err, sizeof(err));
     js_str(js_find(resp, "message"), msg, sizeof(msg));
-    if (st == 200) link_send_note(del ? "Direkt-Knopf gelöscht" : "Direkt-Knopf gespeichert");
+    if (st == 200) link_send_note(del ? "Direkt-Knopf gelöscht" : keyonly ? "Taste belegt" : "Direkt-Knopf gespeichert");
     else if (check_replaced(st, resp)) link_send_note("Auf einem anderen Bodypack angemeldet");
     else if (st == 401) { s_relogin = true; link_send_note("Sitzung abgelaufen, bitte noch einmal"); }
     else if (st == 400 && msg[0]) link_send_note(msg);
@@ -871,7 +891,7 @@ static void users_run(void)
     char url[160];
     s_users_pending = false;
     if (!s_token[0] || s_st.state != COM_ONLINE) { link_send_users_end(0, false); return; }
-    const int max = 4096;                                // 50 Namen; nur waehrend der Abfrage belegt
+    const int max = 2560;                                // 50 Namen (je ~40 Byte); nur waehrend der Abfrage belegt
     char *resp = malloc(max);
     if (!resp) { link_send_note("Zu wenig Speicher für die Personenliste"); link_send_users_end(0, false); return; }
     snprintf(url, sizeof(url), "%s/users?token=%s", s_base, s_token);
@@ -905,8 +925,12 @@ static void cmd_task(void *arg)
         if (xQueueReceive(s_q, &c, pdMS_TO_TICKS(50)) != pdTRUE) {
             audio_stats_t as;
             audio_get_stats(&as);
-            bool speaking = s_st.state == COM_ONLINE && g_talk &&
-                            (g_set.gate_db < 0 ? as.gate_gain_db > -3.0f : as.mic_peak_db > -45.0f);
+            const bool voice = s_st.state == COM_ONLINE && g_talk &&
+                               (g_set.gate_db < 0 ? as.gate_gain_db > -3.0f : as.mic_peak_db > -45.0f);
+            static int64_t last_voice;                     // Nachlauf 500 ms: Sprechpausen schalten den Punkt nicht aus
+            const int64_t tn = esp_timer_get_time();
+            if (voice) last_voice = tn;
+            bool speaking = voice || (g_talk && s_st.state == COM_ONLINE && tn - last_voice < 500000);
             if (!s_token[0]) { speaking_sent = false; speaking_supported = true; continue; }   // neue Sitzung: neu pruefen
             if (!speaking_supported || speaking == speaking_sent) continue;
             speaking_sent = speaking;
@@ -1005,7 +1029,7 @@ static bool login(const char *ip, uint16_t *rtp_port)
 
 static void com_task(void *arg)
 {
-    static char buf[10240];                    // Kanalliste (16 Kanaele), Teilnehmer EINES Kanals, 16 + 16 Ein-/Ausgaenge,
+    static char buf[9216];                     // Kanalliste (16 Kanaele), Teilnehmer EINES Kanals, 16 + 16 Ein-/Ausgaenge,
                                                // eigene Direkt-Knoepfe
     char ip[16], url[160];
     while (1) {
@@ -1231,7 +1255,7 @@ esp_err_t com_init(void)
     s_st.has_pw = -1;
     if (!s_lock || !s_q) return ESP_ERR_NO_MEM;
     if (xTaskCreate(com_task, "com", 6144, NULL, 5, &s_task) != pdPASS ||
-        xTaskCreate(cmd_task, "com_cmd", 4096, NULL, 5, NULL) != pdPASS) {
+        xTaskCreate(cmd_task, "com_cmd", 6144, NULL, 5, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;

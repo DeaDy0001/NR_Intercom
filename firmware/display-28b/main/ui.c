@@ -1728,6 +1728,8 @@ static void draw_info(void)
     snprintf(b, sizeof(b), "%s · %lu Zeilen · %lu Byte", c->online ? "ok" : "KEINE", (unsigned long)c->lines,
              (unsigned long)c->bytes);
     row_info("Verbindung", b, c->online ? C_LISTEN : C_WARN);
+    snprintf(b, sizeof(b), "%lu-mal · längste Pause %lu ms", (unsigned long)c->link_lost, (unsigned long)c->gap_max_ms);
+    row_info("Abbrüche", b, c->link_lost ? C_WARN : C_TEXT);
     row_info("Audio-Codec", !c->online ? "–" : c->codec_ok ? "WM8960 ok" : "nicht gefunden", c->codec_ok || !c->online ? C_TEXT : C_TALK);
     snprintf(b, sizeof(b), "%.0f / %.0f dBFS", (double)c->board_db, (double)c->jack_db);
     row_info("Mikrofon L / R", c->online ? b : "–", C_TEXT);
@@ -2053,21 +2055,14 @@ static void de_open(const link_direct_t *d, int key)  // Knopf bearbeiten (d = N
 static void ksel_pick(int j)                         // Taste s_ksel_key belegen: 0 = Standard, sonst Knopf j - 1
 {
     const int k = s_ksel_key, cur = dir_by_key(k);
-    link_direct_t d;
-    if (j == 0) {
-        if (cur < 0) { go(SCR_KEYS); return; }
-        d = s_dir[cur];
-        d.key = 0;
+    if (j == 0) {                                     // Standard: dem Knopf auf dieser Taste die Taste wegnehmen
+        if (cur >= 0) link_direct_key(s_dir[cur].id, 0);
     } else {
         if (j - 1 >= s_ndir) return;
-        d = s_dir[j - 1];
-        if (d.key == k) { go(SCR_KEYS); return; }
-        d.key = k;
+        if (s_dir[j - 1].key != k) link_direct_key(s_dir[j - 1].id, k);   // der alte Knopf verliert sie am Server
     }
-    if (!dir_complete(&d)) { toast("Bitte am PC zuweisen (Server-Update nötig)"); return; }
-    link_direct_save(&d);
     go(SCR_KEYS);
-    toast("Wird gespeichert ...");
+    if (j ? s_dir[j - 1].key != k : cur >= 0) toast("Wird gespeichert ...");
 }
 
 static void de_save(void)
@@ -3375,10 +3370,11 @@ void ui_init(void)
 // ---------------------------------------------------------------- Konsole: status
 void ui_print_status(void)
 {
-    static const char *const scr_names[SCR_COUNT] = { "Kanäle", "Audio I/O", "Audio", "Netz", "System", "WLAN wählen", "Server suchen",
-                                                      "Texteingabe", "Info", "Testbild", "Touch-Test" };
-    c5_state_t c;
-    plat_info_t pi;
+    static const char *const scr_names[SCR_COUNT] = { "Kanäle", "Audio I/O", "Audio", "Buttons", "System", "Netzwerk",
+                                                      "WLAN wählen", "Server suchen", "Texteingabe", "Info", "Testbild",
+                                                      "Touch-Test", "Profil", "Taste belegen", "Direkt-Knopf", "Personen" };
+    static c5_state_t c;
+    static plat_info_t pi;
     link_get(&c);
     plat_info(&pi);
     printf("\n=== NR Display 2.8B (ESP32-S3-Touch-LCD-2.8B) === Firmware %s, gebaut %s, Laufzeit %lld s\n", plat_version(),
@@ -3388,8 +3384,11 @@ void ui_print_status(void)
            battery_mv(), battery_percent());
     printf("Touch: %s, letzte Position %d/%d. Drehgeber: %s. Bildaufbau %d ms\n", pi.touch, s_tp.x, s_tp.y,
            pi.keys, pi.draw_ms);
-    printf("C5-Verbindung (UART TX GPIO43, RX GPIO44): %s, %lu Zeilen / %lu Byte empfangen\n",
-           c.online ? "OK" : "KEINE (TXD->GP3, RXD<-GP2, GND?)", (unsigned long)c.lines, (unsigned long)c.bytes);
+    printf("C5-Verbindung (UART TX GPIO43, RX GPIO44): %s, %lu Zeilen / %lu Byte empfangen, %lu verworfen\n",
+           c.online ? "OK" : "KEINE (TXD->GP3, RXD<-GP2, GND?)", (unsigned long)c.lines, (unsigned long)c.bytes,
+           (unsigned long)c.bad_lines);
+    printf("  Verbindung verloren: %lu-mal, laengste Pause %lu ms (ab 2500 ms gilt sie als verloren)\n",
+           (unsigned long)c.link_lost, (unsigned long)c.gap_max_ms);
     if (!c.online)
         printf("  0 Byte: am Display kommt nichts an (C5-GP2 -> Display-RXD pruefen). Bytes, aber 0 Zeilen: Stoerung/Baudrate.\n"
                "  Ob der C5 das Display hoert: 'c5 status', erste Zeile 'S3 28b-...' (sonst Display-TXD -> C5-GP3 pruefen).\n");
@@ -3399,7 +3398,7 @@ void ui_print_status(void)
                c.talk ? "AN" : "aus", (double)(c.mic == 1 ? c.jack_db : c.board_db), (double)c.out_db);
         printf("Intercom: %s%s%s, Server %s, Benutzer '%s', %d Kanaele\n", com_state_text(c.com_state),
                c.com_msg[0] ? " - " : "", c.com_msg, c.com_ip[0] ? c.com_ip : "-", c.com_user, c.com_nch);
-        link_channel_t ch[LINK_MAX_CH];
+        static link_channel_t ch[LINK_MAX_CH];
         const int n = link_get_channels(ch, LINK_MAX_CH, NULL);
         for (int i = 0; i < n; i++) {
             printf("   %2d %-24s %s %s Lautst. %3d%s\n", i, ch[i].name, ch[i].joined ? "HOERT" : "aus  ",
@@ -3419,6 +3418,12 @@ void ui_print_status(void)
             printf("   Aus %2d %-24s %s Lautst. %3d%s%s%s\n", i, out[i].name, out[i].talk ? "TALK" : "    ", out[i].vol,
                    out[i].st == 1 ? "  GERAET FEHLT" : out[i].st == 2 ? "  deaktiviert" : "", out[i].busy[0] ? "  es spricht: " : "",
                    out[i].busy);
+    }
+    if (c.online) {
+        printf("Direkt-Knoepfe: %s, %d Knoepfe\n", s_dir_ok ? "vom Server geliefert" : "Server liefert keine", s_ndir);
+        for (int i = 0; i < s_ndir; i++)
+            printf("   %-24s Taste %d, %s%s, Personen %d\n", s_dir[i].name, s_dir[i].key, s_dir[i].toggle ? "umschalten" : "halten",
+                   s_dir[i].active ? ", AKTIV" : "", s_dir[i].nt);
     }
     printf("RAM: intern frei %u KB, PSRAM frei %u KB\n\n", pi.ram_int_kb, pi.ram_ps_kb);
 }

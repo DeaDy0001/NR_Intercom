@@ -42,6 +42,10 @@ typedef struct {
     int   com_uid;         // Benutzer-ID, -1 unbekannt
     char  com_role[24];    // Rolle (leer = unbekannt)
     bool  com_pin_set;     // am C5 ist eine PIN eingetragen
+    // Diagnose der Verbindung zum C5
+    uint32_t link_lost;    // wie oft 2,5 s lang nichts kam
+    uint32_t gap_max_ms;   // laengste Pause zwischen zwei Zeilen
+    uint32_t bad_lines;    // zu lange (verstuemmelte) Zeilen
 } c5_state_t;
 
 #define LINK_MAX_CH   16
@@ -143,6 +147,7 @@ bool      link_get_direct(link_direct_t *out, int *n, uint32_t *gen);
 void      link_direct_press(int id, bool down);                           // wie eine Taste druecken / loslassen
 void      link_direct_save(const link_direct_t *d);                       // anlegen (id 0) oder aendern
 void      link_direct_delete(int id);
+void      link_direct_key(int id, int key);                              // nur die Taste umhaengen (0 = keine)
 void      link_users_request(void);                                       // Personenliste neu holen
 int       link_get_users(link_user_t *out, int max, bool *ok);            // -1 = noch keine Antwort
 void      link_scan(void);                                                // WLAN-Suche am C5 starten
