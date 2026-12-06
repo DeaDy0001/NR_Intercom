@@ -30,6 +30,7 @@
 #include "link.h"
 #include "ota.h"
 #include "battery.h"
+#include "intro.h"
 
 // ---------------------------------------------------------------- Farben und Masse
 #define C_BG        RGB(8, 10, 14)
@@ -68,7 +69,7 @@ enum {
     ID_ME, ID_PROF_NAME, ID_PROF_PIN, ID_PROF_PW, ID_PROF_NOPW, ID_PROF_LOGOUT, ID_PROF_LOGIN,
     ID_PW_ENTER, ID_PIN_OTHER, ID_FORCE,
     ID_NET_OPEN, ID_DIR_NEW, ID_DE_NAME, ID_DE_USERS, ID_DE_REPLY, ID_DE_ISO, ID_DE_DUCK_DEC, ID_DE_DUCK_INC,
-    ID_DE_SAVE, ID_DE_DEL, ID_DU_RELOAD,
+    ID_DE_SAVE, ID_DE_DEL, ID_DU_RELOAD, ID_INTRO, ID_INTRO_PLAY,
     ID_CH_LISTEN = 100, ID_CH_TALK = 120, ID_CH_VOL = 140, ID_CH_SEL = 160, ID_CH_LATCH = 180,
     ID_BP_DEC = 200, ID_BP_INC = 220, ID_BP_SL = 240, ID_BP_CYC = 260, ID_BP_SEG = 280,   // SEG: + 4 * Eintrag + Wert
     ID_AP = 400, ID_SRV = 420,
@@ -84,7 +85,7 @@ enum {
 // ---------------------------------------------------------------- Zustand
 static screen_t s_scr = SCR_HOME;
 static int64_t s_now;
-static ui_settings_t s_set = { .brightness = 80, .flip = false, .dim = 2 };
+static ui_settings_t s_set = { .brightness = 80, .flip = false, .dim = 2, .intro = true };
 static bool s_set_dirty;
 static c5_state_t s_c5;
 static link_channel_t s_ch[LINK_MAX_CH];
@@ -1683,6 +1684,8 @@ static void draw_sys(void)
     grp_begin();
     row_value(ID_DIM, "Abdunkeln nach", DIM_N[clampi(s_set.dim, 0, 4)], C_ACCENT, false);
     row_toggle(ID_FLIP, "Um 180° drehen", s_set.flip);
+    row_toggle(ID_INTRO, "Startanimation", s_set.intro);
+    row_value(ID_INTRO_PLAY, "Startanimation zeigen", "", C_DIM, true);
     grp_end();
     sec("Funk und Codec");
     grp_begin();
@@ -2737,6 +2740,8 @@ static void click(const hit_t *h)
         break;
     case ID_INFO: s_scroll[SCR_INFO] = 0; go(SCR_INFO); break;
     case ID_NET_OPEN: s_scroll[SCR_NET] = 0; go(SCR_NET); break;
+    case ID_INTRO: s_set.intro = !s_set.intro; s_set_dirty = true; inval_rect(&h->area); break;
+    case ID_INTRO_PLAY: intro_start(s_now); break;
     case ID_DIR_NEW: de_open(NULL, s_scr == SCR_KSEL ? s_ksel_key : 0); break;
     case ID_DE_NAME: text_open("Name des Knopfs", s_de.name, 24, KB_FULL, TX_DE_NAME, SCR_DEDIT); break;
     case ID_DE_USERS:
@@ -2819,6 +2824,11 @@ static void wake(void)
 void ui_touch(const touch_ev_t *ev)
 {
     s_now = plat_now_us();
+    if (intro_running()) {                               // Beruehrung ueberspringt die Startanimation
+        if (ev->type == TP_DOWN) intro_skip(s_now);
+        s_last_input = s_now;
+        return;
+    }
     const int x = ev->x, y = ev->y;
     if (ev->type == TP_DOWN) {
         const bool was_dim = s_dimmed;
@@ -3042,6 +3052,7 @@ static void key_back(void)                          // Drehgeber links druecken:
 void ui_key(key_type_t type, int value)
 {
     s_now = plat_now_us();
+    if (intro_running()) { intro_skip(s_now); s_last_input = s_now; return; }
     const bool was_dim = s_dimmed;
     wake();
     if (was_dim && (type == KEY_PWR || type == KEY_ENC1_PRESS || type == KEY_ENC2_PRESS)) return;
@@ -3282,6 +3293,8 @@ static void poll(void)
     }
 }
 
+static void intro_frame(void) { intro_draw(draw); }
+
 void ui_step(void)
 {
     static int64_t t_link, t_bat = -10000000, t_anim, t_info, t_frame;
@@ -3341,6 +3354,15 @@ void ui_step(void)
         t_anim = s_now;
         for (int i = 0; i < s_nanim; i++) inval_rect(&s_anim[i]);
     }
+    // Startanimation: solange sie laeuft, zeichnet sie (die Oberflaeche erst beim Ueberblenden darunter)
+    if (intro_running()) {
+        if (intro_step(s_now)) {
+            s_collect = true;
+            gfx_render(intro_frame);
+        }
+        if (intro_running()) return;
+        s_collect = true;                                // vorbei: Oberflaeche ganz neu (inkl. Bedienflaechen)
+    }
     // hoechstens ca. 33 Bilder/s: jedes Bild schreibt in den PSRAM, aus dem das Display gleichzeitig liest
     static int64_t t_render;
     if (gfx_dirty() && s_now - t_render >= 30000) {
@@ -3363,7 +3385,13 @@ void ui_init(void)
     s_tx.hot = -1;
     gfx_invalidate_all();
     s_collect = true;
-    gfx_render(draw);
+    if (s_set.intro) {                                   // Startanimation, danach blendet sie in die Oberflaeche ueber
+        intro_start(s_now);
+        intro_step(s_now);
+        gfx_render(intro_frame);
+    } else {
+        gfx_render(draw);
+    }
     plat_backlight(s_set.brightness);
 }
 

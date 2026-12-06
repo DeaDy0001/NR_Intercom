@@ -8,6 +8,7 @@ typedef struct {
     int  brightness;     // 5..100 %
     bool flip;           // um 180 Grad gedreht
     int  dim;            // Abdunkeln nach: 0 = nie, 1 = 15 s, 2 = 30 s, 3 = 1 min, 4 = 5 min
+    bool intro;          // Startanimation beim Einschalten
 } ui_settings_t;
 
 typedef struct {

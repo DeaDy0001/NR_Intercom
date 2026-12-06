@@ -28,6 +28,11 @@ void gfx_clip(int x, int y, int w, int h);            // zusaetzliche Begrenzung
 void gfx_clip_none(void);
 bool gfx_visible(int x, int y, int w, int h);         // liegt etwas davon im aktuellen Streifen?
 
+// Fuer eigene Effekte (Startanimation): Zeile y des aktuellen Streifens, beschreibbar von *x0 bis *x1 (exklusiv).
+// NULL, wenn die Zeile ausserhalb des Streifens bzw. der Begrenzung liegt. Index = x-Koordinate.
+uint16_t *gfx_row(int y, int *x0, int *x1);
+color_t gfx_blend(color_t bg, color_t fg, unsigned alpha);   // alpha 0..255
+
 void gfx_fill_rect(int x, int y, int w, int h, color_t c);
 void gfx_fill_rect_a(int x, int y, int w, int h, color_t c, int alpha);          // alpha 0..255
 void gfx_rrect(int x, int y, int w, int h, int r, color_t c);                    // gefuellt, geglaettete Ecken

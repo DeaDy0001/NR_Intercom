@@ -140,6 +140,16 @@ void gfx_fill_rect(int x, int y, int w, int h, color_t c)
     for (int yy = y0; yy < y1; yy++) span(x, x + w, yy, c);
 }
 
+color_t gfx_blend(color_t bg, color_t fg, unsigned alpha) { return blend(bg, fg, alpha); }
+
+uint16_t *gfx_row(int y, int *x0, int *x1)
+{
+    if (y < s_cy0 || y >= s_cy1 || s_cx0 >= s_cx1) return NULL;
+    *x0 = s_cx0;
+    *x1 = s_cx1;
+    return s_band + (y - s_by) * DISP_W;
+}
+
 void gfx_fill_rect_a(int x, int y, int w, int h, color_t c, int alpha)
 {
     int x0 = x > s_cx0 ? x : s_cx0, x1 = x + w < s_cx1 ? x + w : s_cx1;

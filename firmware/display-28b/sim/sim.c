@@ -59,7 +59,8 @@ static void shot(const char *name)
 
 // ---- Plattform
 int64_t plat_now_us(void) { return now_us; }
-void plat_settings_load(ui_settings_t *s) { (void)s; }
+static bool sim_intro;                           // Startanimation nur im Modus "intro"
+void plat_settings_load(ui_settings_t *s) { s->intro = sim_intro; }
 void plat_settings_save(const ui_settings_t *s) { (void)s; }
 void plat_backlight(int percent) { (void)percent; }
 void plat_flip(bool flip) { (void)flip; }
@@ -367,6 +368,17 @@ int main(int argc, char **argv)
     snprintf(srvs[1].ip, 16, "192.168.10.31"); srvs[1].port = 3002; snprintf(srvs[1].name, 24, "NR_Com Backup"); snprintf(srvs[1].project, 32, "Probe");
     nsrv = 2;
 
+    if (argc > 2 && !strcmp(argv[2], "intro")) {        // Startanimation Bild fuer Bild (30 Bilder/s)
+        sim_intro = true;
+        ui_init();
+        char n[32];
+        for (int i = 0; i < 4 * 30 + 15; i++) {
+            snprintf(n, sizeof(n), "f%03d", i);
+            shot(n);
+            for (int k = 0; k < 4; k++) { now_us += 8334; ui_step(); }   // wie am Geraet: Schleife alle ~8 ms
+        }
+        return 0;
+    }
     ui_init();
     run(300);
     shot("01-kanaele");

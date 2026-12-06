@@ -156,6 +156,20 @@ Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): e
 - Ohne Server-Verbindung zeigt die Seite, was fehlt (kein WLAN, Server wird gesucht, Bodypack antwortet nicht); ohne PIN den Ziffernblock zum Anmelden
   und bietet den passenden nächsten Schritt an. Darunter die Pegel von Mikrofon und Kopfhörer und eine TALK-Taste für den Test ohne Server.
 
+### Startanimation
+
+Beim Einschalten läuft eine Animation mit dem NetRock-Logo (ca. 3,9 s). Ein grüner Lichtstrich wird zur
+Audio-Welle mit Funkwellen. Die Welle zieht sich in das Symbol zusammen, „NETROCK“ wird mit einem Lichtstreifen aufgedeckt,
+dann erscheinen „ENTERTAINMENT“ und „INTERCOM“ und ein Glanzlicht. Danach blendet sie weich in die Oberfläche über.
+Tippen oder eine Taste überspringt sie. **System → Startanimation** schaltet sie ab, **Startanimation zeigen** spielt sie erneut.
+
+![Startanimation](../../docs/img/startanimation.gif)
+
+- Video in voller Größe: [`docs/img/startanimation.mp4`](../../docs/img/startanimation.mp4) (aus der PC-Vorschau, 30 Bilder/s)
+- Code: `main/intro.c` (zeitgesteuert, höchstens ca. 30 Bilder/s, Farben #023a52, #00A9F2, #00fd83)
+- Logo: `assets/netrock-icon.png` und `assets/netrock-logo.png`. Nach einer Änderung: `python3 tools/mk_logo.py`
+  (erzeugt `main/logo_data.c`, 8-Bit-Masken mit weichen Kanten und Leuchtschein, ca. 210 KB)
+
 ### Profil, Anmelden und Abmelden
 
 - **Name oben links antippen** → „Mein Profil“: Name, Rolle, Server, WLAN (Name und Stärke).

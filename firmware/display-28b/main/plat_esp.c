@@ -21,6 +21,7 @@ void plat_settings_load(ui_settings_t *s)
     if (nvs_get_u8(h, "bright", &v) == ESP_OK) s->brightness = v;
     if (nvs_get_u8(h, "flip", &v) == ESP_OK) s->flip = v;
     if (nvs_get_u8(h, "dim", &v) == ESP_OK) s->dim = v;
+    if (nvs_get_u8(h, "intro", &v) == ESP_OK) s->intro = v;
     nvs_close(h);
 }
 
@@ -31,6 +32,7 @@ void plat_settings_save(const ui_settings_t *s)
     nvs_set_u8(h, "bright", (uint8_t)s->brightness);
     nvs_set_u8(h, "flip", s->flip);
     nvs_set_u8(h, "dim", (uint8_t)s->dim);
+    nvs_set_u8(h, "intro", s->intro);
     nvs_commit(h);
     nvs_close(h);
 }
