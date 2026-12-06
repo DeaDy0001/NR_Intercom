@@ -920,6 +920,7 @@ static void cmd_task(void *arg)
     cmd_t c;
     bool speaking_sent = false;
     bool speaking_supported = true;      // Server kennt 'speaking' nicht -> nicht mehr schicken (Anzeige ueber Talk)
+    static char speaking_tok[sizeof(s_token)];   // Sitzung, fuer die der Stand gilt (neue Sitzung: neu melden)
     while (1) {
         // Sprech-Anzeige (gruenes Licht im Browser): "spricht", solange Talk an und das Mikrofon-Gate offen ist
         if (xQueueReceive(s_q, &c, pdMS_TO_TICKS(50)) != pdTRUE) {
@@ -931,7 +932,14 @@ static void cmd_task(void *arg)
             const int64_t tn = esp_timer_get_time();
             if (voice) last_voice = tn;
             bool speaking = voice || (g_talk && s_st.state == COM_ONLINE && tn - last_voice < 500000);
-            if (!s_token[0]) { speaking_sent = false; speaking_supported = true; continue; }   // neue Sitzung: neu pruefen
+            if (!s_token[0]) { speaking_tok[0] = 0; continue; }
+            if (strcmp(s_token, speaking_tok)) {
+                // neue Sitzung (Login, Neu-Login): neu pruefen und den Stand einmal melden, auch "spricht nicht".
+                // Sonst gilt beim Server "Talk an = spricht", bis zum ersten "speaking 1".
+                strlcpy(speaking_tok, s_token, sizeof(speaking_tok));
+                speaking_supported = true;
+                speaking_sent = !speaking;
+            }
             if (!speaking_supported || speaking == speaking_sent) continue;
             speaking_sent = speaking;
             c = (cmd_t){ .cmd = "speaking", .ch_id = -1, .value = speaking };
@@ -951,9 +959,17 @@ static void cmd_task(void *arg)
                      c.cmd, c.ch_id, c.value);
         int st = http_req(url, body, resp, sizeof(resp), 3000);
         if (st == 401 && !check_replaced(st, resp)) s_relogin = true;
-        if (st == 400 && !strcmp(c.cmd, "speaking")) {
-            speaking_supported = false;
-            ESP_LOGI(TAG, "Server kennt 'speaking' nicht: Sprechanzeige laeuft dort ueber Talk");
+        if (!strcmp(c.cmd, "speaking") && st != 200) {
+            char err[16] = "";
+            js_str(js_find(resp, "error"), err, sizeof(err));
+            // Nur ein alter Server kennt den Befehl nicht: 400 "cmd" (bzw. "channel" bei NR_Com vor a86a83f,
+            // dort lief "speaking" ohne Kanal in die Kanalpruefung). Dann bis zum naechsten Login nicht mehr senden.
+            if (st == 400 && (!strcmp(err, "cmd") || !strcmp(err, "channel"))) {
+                speaking_supported = false;
+                ESP_LOGI(TAG, "Server kennt 'speaking' nicht: Sprechanzeige laeuft dort ueber Talk");
+            } else if (st <= 0 || st >= 500) {
+                speaking_sent = !c.value;                // nicht angekommen: beim naechsten Durchlauf noch einmal
+            }
             continue;
         }
         if (st == 400 && !strcmp(c.cmd, "watch")) continue;      // aelterer Server: kennt keine Teilnehmerliste
