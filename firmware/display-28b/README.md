@@ -158,7 +158,7 @@ Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): e
 
 ### Startanimation
 
-Beim Einschalten läuft eine Animation mit dem NetRock-Logo (ca. 3,9 s). Ein grüner Lichtstrich wird zur
+Beim Einschalten läuft eine Animation mit dem NetRock-Logo (ca. 3,8 s, Ein- und Ausblenden über die Hintergrundbeleuchtung). Ein grüner Lichtstrich wird zur
 Audio-Welle mit Funkwellen. Die Welle zieht sich in das Symbol zusammen, „NETROCK“ wird mit einem Lichtstreifen aufgedeckt,
 dann erscheinen „ENTERTAINMENT“ und „INTERCOM“ und ein Glanzlicht. Danach blendet sie weich in die Oberfläche über.
 Tippen oder eine Taste überspringt sie. **System → Startanimation** schaltet sie ab, **Startanimation zeigen** spielt sie erneut.
@@ -166,7 +166,8 @@ Tippen oder eine Taste überspringt sie. **System → Startanimation** schaltet 
 ![Startanimation](../../docs/img/startanimation.gif)
 
 - Video in voller Größe: [`docs/img/startanimation.mp4`](../../docs/img/startanimation.mp4) (aus der PC-Vorschau, 30 Bilder/s)
-- Code: `main/intro.c` (zeitgesteuert, höchstens ca. 30 Bilder/s, Farben #023a52, #00A9F2, #00fd83)
+- Code: `main/intro.c` (zeitgesteuert, höchstens ca. 30 Bilder/s, Farben #023a52, #00A9F2, #00fd83). Pro Bild wird nur
+  der Bereich neu gezeichnet, in dem sich etwas bewegt. `lcd status` zeigt, wie viele Bilder/s das Display geschafft hat.
 - Logo: `assets/netrock-icon.png` und `assets/netrock-logo.png`. Nach einer Änderung: `python3 tools/mk_logo.py`
   (erzeugt `main/logo_data.c`, 8-Bit-Masken mit weichen Kanten und Leuchtschein, ca. 210 KB)
 

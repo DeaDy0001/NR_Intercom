@@ -35,13 +35,17 @@ static char note[64];
 static const char *outdir = ".";
 
 // ---- Display
+static long blit_px;                             // Statistik: wie viele Pixel pro Bild in den Bildspeicher gehen
 void display_blit(const uint16_t *src, int stride, int x, int y, int w, int h)
 {
+    blit_px += (long)w * h;
     for (int r = 0; r < h; r++) memcpy(fb + (y + r) * DISP_W + x, src + r * stride, (size_t)w * 2);
 }
 
 void display_present(void) {}
 
+static bool sim_intro;                           // Startanimation nur im Modus "intro"
+static int sim_bl;
 static void shot(const char *name)
 {
     char p[256];
@@ -49,9 +53,11 @@ static void shot(const char *name)
     FILE *f = fopen(p, "wb");
     if (!f) { perror(p); exit(1); }
     fprintf(f, "P6\n%d %d\n255\n", DISP_W, DISP_H);
+    const int bl = sim_intro ? (sim_bl > 80 ? 80 : sim_bl) : 80;    // 80 % = normale Helligkeit
     for (int i = 0; i < DISP_W * DISP_H; i++) {
         const uint16_t c = fb[i];
-        const uint8_t px[3] = { (uint8_t)(((c >> 11) & 31) * 255 / 31), (uint8_t)(((c >> 5) & 63) * 255 / 63), (uint8_t)((c & 31) * 255 / 31) };
+        const uint8_t px[3] = { (uint8_t)(((c >> 11) & 31) * 255 / 31 * bl / 80), (uint8_t)(((c >> 5) & 63) * 255 / 63 * bl / 80),
+                                (uint8_t)((c & 31) * 255 / 31 * bl / 80) };
         fwrite(px, 1, 3, f);
     }
     fclose(f);
@@ -59,10 +65,10 @@ static void shot(const char *name)
 
 // ---- Plattform
 int64_t plat_now_us(void) { return now_us; }
-static bool sim_intro;                           // Startanimation nur im Modus "intro"
 void plat_settings_load(ui_settings_t *s) { s->intro = sim_intro; }
 void plat_settings_save(const ui_settings_t *s) { (void)s; }
-void plat_backlight(int percent) { (void)percent; }
+// Hintergrundbeleuchtung (Startanimation: Bilder entsprechend dunkler)
+void plat_backlight(int percent) { sim_bl = percent; }
 void plat_flip(bool flip) { (void)flip; }
 const char *plat_version(void) { return "28b-vorschau"; }
 const char *plat_build(void) { return "PC-Vorschau"; }
@@ -375,6 +381,8 @@ int main(int argc, char **argv)
         for (int i = 0; i < 4 * 30 + 15; i++) {
             snprintf(n, sizeof(n), "f%03d", i);
             shot(n);
+            if (i % 6 == 0) printf("  Bild %3d (%.2f s): %6ld Pixel neu gezeichnet\n", i, i / 30.0, blit_px);
+            blit_px = 0;
             for (int k = 0; k < 4; k++) { now_us += 8334; ui_step(); }   // wie am Geraet: Schleife alle ~8 ms
         }
         return 0;

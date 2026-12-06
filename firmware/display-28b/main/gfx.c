@@ -211,7 +211,19 @@ void gfx_arc(float cx, float cy, float r, float t, float a0, float a1, color_t c
     const bool full = a1 - a0 >= 360.0f;
     for (int yy = y0; yy < y1; yy++) {
         const float dy = (float)yy + 0.5f - cy;
-        for (int xx = x0; xx < x1; xx++) {
+        if (dy * dy > ro * ro) continue;
+        // je Zeile liegt der Ring in hoechstens zwei kurzen Stuecken: nur diese pruefen (grosse Ringe: 100x schneller)
+        const float xo = sqrtf(ro * ro - dy * dy), xi = ri > 0 && dy * dy < ri * ri ? sqrtf(ri * ri - dy * dy) : -1.0f;
+        int sx[2][2] = { { (int)floorf(cx - xo), (int)ceilf(cx + xo) }, { 0, 0 } };
+        int ns = 1;
+        if (xi > 1.0f) {
+            sx[0][1] = (int)ceilf(cx - xi + 1.0f);
+            sx[1][0] = (int)floorf(cx + xi - 1.0f);
+            sx[1][1] = (int)ceilf(cx + xo);
+            ns = 2;
+        }
+        for (int s = 0; s < ns; s++)
+        for (int xx = sx[s][0] < x0 ? x0 : sx[s][0]; xx < (sx[s][1] > x1 ? x1 : sx[s][1]); xx++) {
             const float dx = (float)xx + 0.5f - cx, d2 = dx * dx + dy * dy;
             if (d2 > ro * ro || (ri > 0 && d2 < ri * ri)) continue;
             float cov = t * 0.5f + 0.5f - fabsf(sqrtf(d2) - r);

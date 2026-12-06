@@ -35,7 +35,10 @@ def glow(mask, radius):
     g = big.filter(ImageFilter.GaussianBlur(radius))
     a = np.array(g, dtype=np.float32)
     a = np.clip(a * 1.8, 0, 255)                  # kraeftiger, damit der Schein auch weiter aussen sichtbar ist
-    return a.astype(np.uint8)
+    # halbe Aufloesung: der Schein ist ohnehin weich, so ist er viermal kleiner (passt ins schnelle interne RAM)
+    h, w = a.shape
+    half = Image.fromarray(a.astype(np.uint8)).resize(((w + 1) // 2, (h + 1) // 2), Image.LANCZOS)
+    return np.array(half, dtype=np.uint8)
 
 
 def c_array(name, a):
@@ -107,10 +110,10 @@ def main():
         "typedef struct { int w, h; const uint8_t *px; } logo_mask_t;\n\n"
         "extern const logo_mask_t logo_box;       // Kasten des Symbols\n"
         "extern const logo_mask_t logo_sym;       // Pause/Play-Zeichen im Kasten\n"
-        f"extern const logo_mask_t logo_box_glow;  // weicher Schein um den Kasten (Rand {GLOW} px)\n"
+        f"extern const logo_mask_t logo_box_glow;  // weicher Schein um den Kasten (Rand {GLOW} px, halbe Aufloesung)\n"
         "extern const logo_mask_t logo_txt1;      // NETROCK\n"
         "extern const logo_mask_t logo_txt2;      // ENTERTAINMENT\n"
-        f"extern const logo_mask_t logo_txt_glow; // Schein um beide Zeilen (Rand {GLOW} px)\n"
+        f"extern const logo_mask_t logo_txt_glow; // Schein um beide Zeilen (Rand {GLOW} px, halbe Aufloesung)\n"
         "extern const int logo_txt_gap;           // Abstand zwischen den Zeilen\n"
         f"#define LOGO_GLOW {GLOW}\n")
     total = sum(x.size for x in (box, sym, t1, t2)) + glow(box, 10).size + glow(both, 7).size

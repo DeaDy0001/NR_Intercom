@@ -149,6 +149,14 @@ static const char *const KEY_DEFAULT[NR_KEYS] = { "Sprechen (alle Kanäle)", "Be
 static const int DIM_S[] = { 0, 15, 30, 60, 300 };
 static const char *const DIM_N[] = { "nie", "15 s", "30 s", "1 min", "5 min" };
 
+static int64_t s_bl_ramp;                             // nach der Startanimation: Licht hochfahren (Startzeit)
+static int s_bl_now = -1;
+
+static void set_light(int percent)                    // Hintergrundbeleuchtung nur bei Aenderung setzen
+{
+    if (percent != s_bl_now) { s_bl_now = percent; plat_backlight(percent); }
+}
+
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 static bool is_tab(screen_t s) { return s <= SCR_SYS; }
 // Leiste unten: der Bereich I/O erscheint nur, wenn es Ein-/Ausgaenge gibt
@@ -2558,7 +2566,7 @@ static void slider_set(const hit_t *h, int x)
         if (v != s_set.brightness) {
             s_set.brightness = v;
             s_set_dirty = true;
-            plat_backlight(v);
+            set_light(v);
             inval_rect(&h->area);
         }
     }
@@ -2741,7 +2749,7 @@ static void click(const hit_t *h)
     case ID_INFO: s_scroll[SCR_INFO] = 0; go(SCR_INFO); break;
     case ID_NET_OPEN: s_scroll[SCR_NET] = 0; go(SCR_NET); break;
     case ID_INTRO: s_set.intro = !s_set.intro; s_set_dirty = true; inval_rect(&h->area); break;
-    case ID_INTRO_PLAY: intro_start(s_now); break;
+    case ID_INTRO_PLAY: intro_start(s_now); set_light(0); break;
     case ID_DIR_NEW: de_open(NULL, s_scr == SCR_KSEL ? s_ksel_key : 0); break;
     case ID_DE_NAME: text_open("Name des Knopfs", s_de.name, 24, KB_FULL, TX_DE_NAME, SCR_DEDIT); break;
     case ID_DE_USERS:
@@ -2817,7 +2825,7 @@ static void wake(void)
     s_last_input = s_now;
     if (s_dimmed) {
         s_dimmed = false;
-        plat_backlight(s_set.brightness);
+        set_light(s_set.brightness);
     }
 }
 
@@ -2988,7 +2996,7 @@ static void slider_step(const hit_t *h, int steps)
     } else if (id == ID_BRIGHT) {
         s_set.brightness = clampi(s_set.brightness + steps * 5, 5, 100);
         s_set_dirty = true;
-        plat_backlight(s_set.brightness);
+        set_light(s_set.brightness);
     }
     inval_rect(&h->area);
 }
@@ -3293,7 +3301,8 @@ static void poll(void)
     }
 }
 
-static void intro_frame(void) { intro_draw(draw); }
+static void intro_frame(void) { intro_draw(); }
+
 
 void ui_step(void)
 {
@@ -3324,7 +3333,7 @@ void ui_step(void)
     const int dim_s = DIM_S[clampi(s_set.dim, 0, 4)];
     if (dim_s && !s_dimmed && !s_tp.down && op == -1 && s_now - s_last_input > (int64_t)dim_s * 1000000) {
         s_dimmed = true;
-        plat_backlight(s_set.brightness > 12 ? 4 : 2);
+        set_light(s_set.brightness > 12 ? 4 : 2);
     }
     // gehaltene +/- Knoepfe und Loeschtaste wiederholen
     if (s_tp.down && !s_tp.cancelled && !s_tp.scrolling && s_tp.h.kind == H_REPEAT && s_tp.h.id != ID_NONE && s_now >= s_tp.t_rep) {
@@ -3354,14 +3363,24 @@ void ui_step(void)
         t_anim = s_now;
         for (int i = 0; i < s_nanim; i++) inval_rect(&s_anim[i]);
     }
-    // Startanimation: solange sie laeuft, zeichnet sie (die Oberflaeche erst beim Ueberblenden darunter)
+    // Startanimation: solange sie laeuft, zeichnet nur sie; ein-/ausgeblendet wird mit der Hintergrundbeleuchtung
     if (intro_running()) {
         if (intro_step(s_now)) {
-            s_collect = true;
+            const int64_t t0 = plat_now_us();
             gfx_render(intro_frame);
+            intro_note_frame((uint32_t)(plat_now_us() - t0));
         }
+        set_light((int)((float)s_set.brightness * intro_light() + 0.5f));
         if (intro_running()) return;
-        s_collect = true;                                // vorbei: Oberflaeche ganz neu (inkl. Bedienflaechen)
+        s_collect = true;                                // vorbei: Oberflaeche ganz neu (inkl. Bedienflaechen) ...
+        gfx_render(draw);
+        s_bl_ramp = s_now;                               // ... und dann das Licht hochfahren
+        set_light(0);
+    }
+    if (s_bl_ramp) {
+        const float p = (float)(s_now - s_bl_ramp) / 350000.0f;
+        if (p >= 1.0f) { s_bl_ramp = 0; set_light(s_set.brightness); }
+        else set_light((int)((float)s_set.brightness * (1.0f - (1.0f - p) * (1.0f - p)) + 0.5f));
     }
     // hoechstens ca. 33 Bilder/s: jedes Bild schreibt in den PSRAM, aus dem das Display gleichzeitig liest
     static int64_t t_render;
@@ -3389,10 +3408,11 @@ void ui_init(void)
         intro_start(s_now);
         intro_step(s_now);
         gfx_render(intro_frame);
+        set_light(0);                                    // das Licht faehrt in der Animation hoch
     } else {
         gfx_render(draw);
+        set_light(s_set.brightness);
     }
-    plat_backlight(s_set.brightness);
 }
 
 // ---------------------------------------------------------------- Konsole: status
@@ -3452,6 +3472,11 @@ void ui_print_status(void)
         for (int i = 0; i < s_ndir; i++)
             printf("   %-24s Taste %d, %s%s, Personen %d\n", s_dir[i].name, s_dir[i].key, s_dir[i].toggle ? "umschalten" : "halten",
                    s_dir[i].active ? ", AKTIV" : "", s_dir[i].nt);
+    }
+    {
+        char b[120];
+        intro_stats(b, sizeof(b));
+        printf("Startanimation (%s): %s\n", s_set.intro ? "an" : "aus", b);
     }
     printf("RAM: intern frei %u KB, PSRAM frei %u KB\n\n", pi.ram_int_kb, pi.ram_ps_kb);
 }
