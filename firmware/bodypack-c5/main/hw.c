@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "codec.h"
+#include "link.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -121,15 +122,16 @@ static esp_err_t bq_setup(void)
 
 static void bq_poll(void)
 {
-    uint8_t r[8], in;
+    uint8_t r[8], in, old, now;
     hw_charger_t c = { 0 };
-    // REG0B..REG12
-    if (rx(s_bq, 0x0B, r, 8) == ESP_OK && rx(s_bq, 0x00, &in, 1) == ESP_OK) {
+    // REG0C (Fehler) darf laut Datenblatt nicht im Block gelesen werden: einzeln, zweimal (das erste Lesen liefert den alten Stand)
+    if (rx(s_bq, 0x0B, r, 1) == ESP_OK && rx(s_bq, 0x0C, &old, 1) == ESP_OK && rx(s_bq, 0x0C, &now, 1) == ESP_OK &&
+        rx(s_bq, 0x0D, r + 2, 6) == ESP_OK && rx(s_bq, 0x00, &in, 1) == ESP_OK) {
         c.ok = true;
         c.vbus_stat = r[0] >> 5;
         c.chg_stat = (r[0] >> 3) & 3;
         c.power_good = r[0] & 0x04;
-        c.fault = r[1];
+        c.fault = now;
         c.vbat_mv = 2304 + 20 * (r[3] & 0x7F);
         c.vsys_mv = 2304 + 20 * (r[4] & 0x7F);
         c.vbus_mv = (r[6] & 0x80) ? 2600 + 100 * (r[6] & 0x7F) : 0;
@@ -244,6 +246,10 @@ void hw_print(void)
     }
     printf("U3 Lader     : %s, %s, Eingang %d mV, Grenze %d mA, Fehlerregister 0x%02X\n", VB[c.vbus_stat], CH[c.chg_stat],
            c.vbus_mv, c.iin_ma, c.fault);
+    const int ntc = c.fault & 7;
+    printf("               Temperaturfuehler RT1: %s%s\n", ntc == 0 ? "ok" : ntc == 1 || ntc == 5 ? "ZU KALT oder nicht angeschlossen (Laden gesperrt)" :
+           "ZU HEISS oder Kurzschluss (Laden gesperrt)", (c.fault & 0x30) == 0x30 ? ", Ladezeit abgelaufen" : "");
     printf("Spannungen   : VSYS %d mV, Akku-Anschluss %d mV, Ladestrom %d mA\n", c.vsys_mv, c.vbat_mv, c.ichg_ma);
     printf("               (ohne Akku ist der Wert am Akku-Anschluss bedeutungslos)\n");
+    link_print_stats();
 }

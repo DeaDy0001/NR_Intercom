@@ -5,7 +5,12 @@ gefunden = Trägerplatine, sonst Testaufbau mit WM8960-Board.
 
 ## Trägerplatine in Betrieb nehmen
 
-> Der Platinenteil ist gebaut und mit nachgebildeten Bausteinen am PC geprüft, aber **noch nicht auf der echten Platine gelaufen**.
+> Stand 23.12.2026 auf der echten Platine: U10, Codec (ADC und DAC laufen) und Lader antworten, VSYS 3,66 V.
+> Noch offen: Verbindung zum Display, Ton, Akkubetrieb. Ohne Akku laufen beide ESPs zusammen am Netzteil, am Laptop (500 mA) nicht.
+>
+> **Display meldet „Bodypack fehlt“:** Die Zahl in Klammern darunter sind die empfangenen Byte. 0 = Leitung GP2 → RXD offen oder
+> C5 läuft nicht. Gegenprobe mit dem C5 allein: Display abnehmen, an seiner Buchse Pin 3 (TXD) und 4 (RXD) brücken,
+> `c5 platine` muss bei „Display“ steigende empfangene Zeilen zeigen.
 
 1. **Akku und Headset noch nicht anstecken.** USB nur von Laptop, USB-Hub oder einfachem 5-V-Netzteil: Bis die neue Firmware
    läuft, kann der Lader U3 von Schnellladegeräten 9/12 V anfordern, U1 und U2 vertragen das nicht.

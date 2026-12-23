@@ -127,6 +127,7 @@ void net_get_info(net_info_t *info)
     info->roams = s_roams;
     strlcpy(info->ip, s_ip, sizeof(info->ip));
     wifi_ap_record_t ap;
+    if (!s_connected) return;            // sonst meldet der WLAN-Treiber 10x je Sekunde eine Warnung
     if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
         strlcpy(info->ssid, (char *)ap.ssid, sizeof(info->ssid));
         memcpy(info->bssid, ap.bssid, 6);
