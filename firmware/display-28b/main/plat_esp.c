@@ -8,6 +8,8 @@
 #include "esp_timer.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
+#include "esp_system.h"
+#include "esp_attr.h"
 
 volatile int g_draw_ms;          // laengster Durchlauf der Oberflaeche in der letzten Sekunde (main.c)
 
@@ -49,6 +51,28 @@ const char *plat_build(void)
     return b;
 }
 
+// Zaehlt Neustarts in einem Speicher, der einen Reset uebersteht (nicht das Abschalten)
+static RTC_NOINIT_ATTR uint32_t s_rst_magic, s_rst_count;
+
+void plat_count_restart(void)
+{
+    if (esp_reset_reason() == ESP_RST_POWERON || s_rst_magic != 0x4E523238) { s_rst_magic = 0x4E523238; s_rst_count = 0; }
+    else s_rst_count++;
+}
+
+static const char *reset_text(void)
+{
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:  return "eingeschaltet";
+    case ESP_RST_BROWNOUT: return "Unterspannung";
+    case ESP_RST_PANIC:    return "Absturz";
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "Watchdog";
+    case ESP_RST_SW:       return "Firmware";
+    case ESP_RST_USB:      return "USB";
+    default:               return "Reset";
+    }
+}
+
 void plat_info(plat_info_t *o)
 {
     memset(o, 0, sizeof(*o));
@@ -57,5 +81,7 @@ void plat_info(plat_info_t *o)
     snprintf(o->touch, sizeof(o->touch), "%s", board_touch_name());
     o->expander = keys_present() && keys_mode()[0] == 'T';
     snprintf(o->keys, sizeof(o->keys), "%s", keys_mode());
+    snprintf(o->reset, sizeof(o->reset), "%s", reset_text());
+    o->restarts = (int)s_rst_count;
     o->draw_ms = g_draw_ms;
 }

@@ -19,6 +19,7 @@
 #include "keys.h"
 #include "battery.h"
 #include "ui.h"
+#include "plat.h"
 #include "link.h"
 
 static const char *TAG = "main";
@@ -95,6 +96,7 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(err);
 
+    plat_count_restart();
     err = board_init();
     if (err != ESP_OK) ESP_LOGE(TAG, "Display-Board nicht bereit (%s) - Konsole bleibt erreichbar", esp_err_to_name(err));
     const bool exp = err == ESP_OK && keys_init();

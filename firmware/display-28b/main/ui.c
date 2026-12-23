@@ -1232,10 +1232,10 @@ static void home_offline(void)
     const char *title, *sub = "", *sub2 = "", *btn = NULL;
     color_t col = C_WARN;
     bool busy = false;
-    char sb[64];
+    char sb[64], sa[64];
     if (!c->online) {
-        title = "Bodypack fehlt"; sub = "Keine Daten vom Funk-Modul (C5)";
-        snprintf(sb, sizeof(sb), "TXD > GP3   RXD < GP2   GND   (%lu Byte)", (unsigned long)c->bytes);
+        title = "Bodypack fehlt"; snprintf(sa, sizeof(sa), "%lu Byte vom Funk-Modul (C5)", (unsigned long)c->bytes); sub = sa;
+        snprintf(sb, sizeof(sb), "Start: %.23s · Neustarts: %d", s_info.reset, s_info.restarts);
         sub2 = sb;
     } else if (!s_cs.on || c->com_state == COM_ST_OFF) {
         title = "Intercom aus"; sub = "Die Server-Verbindung ist ausgeschaltet"; btn = "Einschalten"; col = C_DIM;
@@ -3323,7 +3323,11 @@ void ui_step(void)
         s_bat_mv = battery_mv();
         s_bat_pct = battery_percent();
     }
-    if (s_now - t_info >= 1000000) { t_info = s_now; plat_info(&s_info); }
+    if (s_now - t_info >= 1000000) {
+        t_info = s_now;
+        plat_info(&s_info);
+        if (s_scr == SCR_HOME && !s_c5.online) inval_content();      // Byte-Zahl und Neustarts laufend zeigen
+    }
     if (s_toast[0] && s_now > s_toast_until) {
         s_toast[0] = 0;
         gfx_invalidate(0, DISP_H - NAV_H - 80, DISP_W, 80);
@@ -3437,6 +3441,7 @@ void ui_print_status(void)
     printf("Anzeige: Seite '%s', Helligkeit %d %%, %s%s%s, Akku %d mV (%d %%)\n", scr_names[s_scr], s_set.brightness,
            s_set.flip ? "gedreht" : "normal", s_locked ? ", Touch gesperrt" : "", s_dimmed ? ", abgedunkelt" : "",
            battery_mv(), battery_percent());
+    printf("Letzter Start: %s, Neustarts seit dem Einschalten: %d\n", pi.reset, pi.restarts);
     printf("Touch: %s, letzte Position %d/%d. Drehgeber: %s. Bildaufbau %d ms\n", pi.touch, s_tp.x, s_tp.y,
            pi.keys, pi.draw_ms);
     printf("C5-Verbindung (UART TX GPIO43, RX GPIO44): %s, %lu Zeilen / %lu Byte empfangen, %lu verworfen\n",

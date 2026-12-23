@@ -77,6 +77,7 @@ void plat_info(plat_info_t *o)
     memset(o, 0, sizeof(*o));
     o->ram_int_kb = 212; o->ram_ps_kb = 6480; o->draw_ms = 24;
     snprintf(o->touch, sizeof(o->touch), "GT911 480x640");
+    snprintf(o->reset, sizeof(o->reset), "Unterspannung"); o->restarts = 12;
     snprintf(o->keys, sizeof(o->keys), "1 direkt (GP4/GP0)");
 }
 bool battery_init(void) { return true; }

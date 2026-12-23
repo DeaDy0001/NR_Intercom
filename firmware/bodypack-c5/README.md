@@ -6,7 +6,8 @@ gefunden = Trägerplatine, sonst Testaufbau mit WM8960-Board.
 ## Trägerplatine in Betrieb nehmen
 
 > Stand 23.12.2026 auf der echten Platine: U10, Codec (ADC und DAC laufen) und Lader antworten, VSYS 3,66 V.
-> Noch offen: Verbindung zum Display, Ton, Akkubetrieb. Ohne Akku laufen beide ESPs zusammen am Netzteil, am Laptop (500 mA) nicht.
+> Noch offen: Verbindung zum Display, Ton, Akkubetrieb. Ohne Akku nahm der Lader nur 500 mA (am D+/D− hängt auch der Hub, das stört seine Erkennung).
+> Seit 23.12. stellt der C5 den Eingang selbst ein: 900 mA am PC, 1500 mA am Netzteil. `c5 platine` zeigt auch den Grund des letzten Neustarts.
 >
 > **Verbindung zum Display:** RXD und TXD sind auf der Platine V1 gegenüber dem Display vertauscht. Der C5 sendet dort deshalb auf GP3 und
 > hört auf GP2 (nach 7 s ohne Antwort probiert er die andere Richtung). `c5 platine` zeigt „Display: verbunden“.

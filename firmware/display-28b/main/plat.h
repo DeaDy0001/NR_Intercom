@@ -16,6 +16,8 @@ typedef struct {
     char     touch[24];      // z. B. "GT911 480x640"
     bool     expander;       // TCA9555 gefunden (Traegerplatine oder Modul)
     char     keys[28];       // Drehgeber: "TCA9555 an 0x27", "1 direkt (GP4/GP0)" oder "nicht angeschlossen"
+    char     reset[24];      // Grund des letzten Starts
+    int      restarts;       // Neustarts ohne Aus/Ein seit dem Einschalten
     int      draw_ms;        // Dauer des letzten ganzen Bildaufbaus
 } plat_info_t;
 
@@ -27,3 +29,4 @@ void        plat_flip(bool flip);
 const char *plat_version(void);
 const char *plat_build(void);
 void        plat_info(plat_info_t *out);
+void        plat_count_restart(void);  // einmal beim Start

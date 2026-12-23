@@ -4,6 +4,8 @@
 #include "codec.h"
 #include "link.h"
 #include "esp_log.h"
+#include "esp_system.h"
+#include "driver/usb_serial_jtag.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -111,11 +113,22 @@ static esp_err_t bq_update(uint8_t reg, uint8_t clr, uint8_t set)
     return tx(s_bq, b, 2);
 }
 
+// Eingangsstrom: Am D+/D- haengt auch der USB-Hub, die Erkennung des Laders bleibt deshalb meist bei 500 mA stehen.
+// Das ist ohne Akku zu wenig fuer C5 und Display. Mit PC (USB-Takt vorhanden) 900 mA, sonst (Netzteil, Station) 1500 mA.
+// Bricht die 5-V-Quelle ein, regelt der Lader selbst zurueck (VINDPM, ca. 4,5 V). Obergrenze in Hardware: R5 = 2,2 A.
+static int s_iin_ma = 900;
+
+static esp_err_t bq_set_input(void)
+{
+    return bq_update(0x00, 0xBF, (uint8_t)((s_iin_ma - 100) / 50));    // HIZ aus, EN_ILIM (Bit 6) bleibt
+}
+
 static esp_err_t bq_setup(void)
 {
     // Der Eingang (TPS2116, USB-Hub) vertraegt nur 5 V: Anforderung von 9/12 V abschalten (HVDCP_EN, MAXC_EN).
     // CONV_RATE = Messwerte jede Sekunde. Watchdog aus, sonst fielen die Werte nach 40 s auf Standard zurueck.
-    esp_err_t e = bq_update(0x02, 0x08 | 0x04, 0x40);
+    esp_err_t e = bq_update(0x02, 0x10 | 0x08 | 0x04, 0x40);    // ICO aus: es gilt der Wert in REG00
+    if (e == ESP_OK) e = bq_set_input();
     if (e == ESP_OK) e = bq_update(0x07, 0x30, 0);
     return e;
 }
@@ -157,12 +170,14 @@ esp_err_t hw_power_off(void)
 
 static void hw_task(void *arg)
 {
-    int low = 0;
+    int low = 0, sec = 0;
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(1000));
+        if (++sec >= 5) s_iin_ma = usb_serial_jtag_is_connected() ? 900 : 1500;
         const bool was = s_chg.ok;
         bq_poll();
         if (s_chg.ok && !was) bq_setup();
+        else if (s_chg.ok && s_chg.iin_ma != s_iin_ma) bq_set_input();    // die Erkennung des Laders schreibt eigene Werte
         // unter 2,5 V: noch keine Messung bzw. kein Akku
         const bool on_bat = s_chg.ok && !s_chg.power_good && s_chg.vbat_mv > 2500;
         if (on_bat && s_chg.vbat_mv < 3400 && hw_p48_on()) {
@@ -221,6 +236,19 @@ esp_err_t hw_init(i2c_master_bus_handle_t bus)
     return ESP_OK;
 }
 
+static const char *reset_text(void)
+{
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:  return "eingeschaltet";
+    case ESP_RST_BROWNOUT: return "UNTERSPANNUNG (3,3 V eingebrochen)";
+    case ESP_RST_PANIC:    return "ABSTURZ der Firmware";
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "WATCHDOG (Firmware haengt)";
+    case ESP_RST_SW:       return "Neustart durch die Firmware";
+    case ESP_RST_USB:      return "Neustart ueber USB";
+    default:               return "Reset";
+    }
+}
+
 void hw_print(void)
 {
     static const char *const VB[8] = { "kein Eingang", "USB-Anschluss (500 mA)", "USB-Ladeanschluss (CDP)", "Netzteil (DCP)",
@@ -233,6 +261,7 @@ void hw_print(void)
     uint8_t in[2] = { 0 };
     const bool eok = rx(s_exp, 0x00, in, 2) == ESP_OK;
     printf("\n=== Traegerplatine ===\n");
+    printf("Letzter Start: %s\n", reset_text());
     printf("U10 Expander : %s, Eingaenge 0x%02X%02X, I2C-Fehler %lu\n", eok ? "ok" : "KEINE ANTWORT", in[1], in[0], (unsigned long)s_err);
     printf("Tasten       : 1 %s  2 %s  3 %s  4 %s\n", in[1] & 1 ? "-" : "GEDRUECKT", in[1] & 2 ? "-" : "GEDRUECKT",
            in[1] & 4 ? "-" : "GEDRUECKT", in[1] & 8 ? "-" : "GEDRUECKT");
