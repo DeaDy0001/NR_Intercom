@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NR Bodypack: parametrisches Gehäuse (CadQuery).
+"""NR Bodypack: parametrisches Gehäuse V2 (CadQuery).
 
 Aufruf:  python gehaeuse.py [Ausgabeordner]
          python gehaeuse.py --flach [Ausgabeordner]   nur die Rückschale ohne Stufe (druckbar ohne Stützen)
@@ -12,6 +12,7 @@ Koordinaten (wie die Platine von der Display-Seite gesehen):
 
 Alle Maße in mm. Werte mit "ANNAHME" stammen nicht aus einem Datenblatt und müssen am Bauteil nachgemessen werden.
 """
+import math
 import os
 import sys
 import cadquery as cq
@@ -30,7 +31,7 @@ GLASS = (2.95, 55.85, 48.48, 119.78)                # Deckglas 52,9 × 71,3
 GLASS_T, GLASS_R = 1.1, 3.0
 S3_PCB = (5.44, 53.36, 50.27, 116.99)
 GLASS_GAP = 0.35        # Luft um das Glas im Fenster
-LIP_T, LIP_W = 0.0, 1.0 # 0 = Glas bündig mit der Front. z. B. 0.8 = Rahmen 0,8 mm über dem Glas, der es 1 mm überlappt und festhält
+LIP_T, LIP_W = 1.0, 1.2 # Rahmen 1 mm über dem Glas (Schutz beim Ablegen auf die Front), überlappt es 1,2 mm und hält es fest
 
 # ---- Bauteile Unterseite
 BAT_H = 21.0            # ANNAHME: Halter + 18650-Zelle über der Platine
@@ -42,6 +43,7 @@ XLR_OPEN = (23.6, 24.0, 6.0)        # Öffnung Breite, Höhe, Eckenradius
 JACK_X = 44.77          # Achse der 6,35-mm-Klinkenbuchse J6 (Mitte der beiden Pin-Reihen)
 JACK_AXIS = 8.5         # ANNAHME: Achse der Klinkenbuchse über der Platine  ← nach dem Einlöten nachmessen
 JACK_D = 12.0           # ANNAHME: Durchmesser der Öffnung
+JACK_RECESS = (17.0, 1.2)           # Senke für die Steckerhülse: Durchmesser, Restwandstärke
 JACK_H = 16.0           # ANNAHME: Höhe des Buchsenkörpers (nur für die Kollisionsprüfung)
 ENC = [(97.14, -1), (97.01, +1)]    # y der Drehgeber-Achsen, Richtung (−1 = nach links, +1 = nach rechts)
 ENC_AXIS = 5.5          # Achse unter der Platine (Datenblatt ED089050)
@@ -60,35 +62,48 @@ KEY_SW_Y, KEY_LED_Y = 7.35, 3.28                    # Taster / LED
 KEY_SW_H = 1.5          # TS-1187A-S16 (Datenblatt)
 KEY_W, KEY_H, KEY_R = 8.6, 9.2, 1.8                 # Öffnung in der Front
 KEY_CY = 5.3
-KEY_PROUD = 0.5         # Überstand der Tastenkappe
+KEY_PROUD = 0.2         # Überstand der Tastenkappe (fast bündig: kein versehentliches Drücken)
+KEY_FUNNEL = 0.9        # Fase um jede Taste
 C5 = (29.5, 52.5, 20.7, 48.7)
 C5_TOP = 7.0            # ANNAHME: C5-Modul direkt eingelötet. Mit 8,5-mm-Buchsenleisten wären es ca. 15 mm (passt dann nicht)
 
 # ---- Gehäuse
-WALL = 2.4              # Seitenwände
-WALL_B = 2.4            # Rückwand
-WALL_TOP = 7.4          # obere Wand: massiv, darin sitzen die zwei oberen Gehäuseschrauben (außerhalb vom Displayglas)
+WALL = 3.0              # Seitenwände
+WALL_B = 3.0            # Rückwand
+WALL_BOT = 5.0          # untere Wand: schützt XLR und Klinke
+WALL_TOP = 9.4          # obere Wand: massiv, darin sitzen die zwei oberen Gehäuseschrauben und die Öse
 TOP_SCREWS_X = (9.0, 50.0)
-T_FRONT = 2.0           # Frontplatte
+T_FRONT = 3.0           # Frontplatte
 CLR = 0.5               # Luft Platine → Wand
 Y_BOTTOM, Y_TOP = -1.0, 120.3       # Innenkante unten / oben (oben 3,5 mm Platz für eine Folien-Antenne)
-R_OUT = 6.0             # Eckenradius außen
-R_IN_B, R_IN_T = 2.0, 5.0           # Eckenradius innen unten / oben
-CH_F, CH_B = 1.2, 2.0   # Fase Frontkante / Rückkante
-Z_SPLIT, LAP, LAP_GAP = 2.0, 1.5, 0.15              # Trennfuge, Überlappung, Spiel
+R_IN_B, R_IN_T = 1.5, 5.0           # Eckenradius innen unten / oben
+CH_F, CH_B = 3.0, 2.2   # breite 45°-Kante vorne / Fase hinten
+SHOULDER = 5.0          # Schultern neben den Drehknöpfen: so weit stehen sie seitlich vor (0 = keine)
+KNOB_GAP = 9.3          # halbe Breite der Nische für den Drehknopf
+Z_SPLIT, LAP, LAP_GAP = 2.0, 2.5, 0.15              # Trennfuge, Überlappung, Spiel
 FLACH = "--flach" in sys.argv
 STEP_ON = not FLACH     # Rückseite im Akku-Bereich schlanker als unten an der XLR-Buchse (braucht Stützen beim Druck)
-LABEL = "NR INTERCOM"   # vertiefter Schriftzug auf der Front ("" = keiner)
-PILOT = 2.6             # Kernloch für M3 direkt in Kunststoff (für Einschmelzmuttern M3: 4,0)
+LOGO = True             # NetRock-Logo 0,6 mm tief in der Front (weißes Einlegeteil für Mehrfarbdruck wird mit erzeugt)
+LOGO_W, LOGO_Y, LOGO_T = 50.0, 29.0, 0.6
+GRIP = True             # Griffrillen an den Seiten
+EYE = (14.0, 3.6)       # Öse für ein Sicherungsband in der oberen Wand (Breite, Höhe)
+PILOT = 2.6             # Kernloch für M3 direkt in Kunststoff (nur noch die 2 optionalen Platinenschrauben)
+INSERT_D, INSERT_L = 4.0, 5.0       # Loch für Einschmelzmuttern M3 (außen Ø 4,2, Länge 4 mm)
 SCREW_D, SCREW_HEAD = 3.4, 6.4                      # Durchgang und Senkkopf M3
+SINK_BOTTOM = 1.0       # untere Schraubenköpfe 1 mm versenkt, damit überall dieselbe Schraube (M3 × 35) passt
+# ---- Gürtelclip (eigenes Teil, 4 × M3 × 8 Senkkopf von innen durch die Rückwand)
+CLIP = True
+CLIP_W, CLIP_T, CLIP_GAP, CLIP_ARM = 30.0, 6.0, 5.5, 4.0    # Breite, Dicke der Platte, Spalt für den Gürtel, Dicke des Bügels
+CLIP_Y = (43.0, 110.0)
+CLIP_SCREWS = [(19.5, 56.0), (39.5, 56.0), (19.5, 98.0), (39.5, 98.0)]
 
 EPS = 0.01
 Z_GLASS = S3_GAP + S3_STACK                         # Vorderseite Displayglas
 Z_F = Z_GLASS + LIP_T                               # Front (bündig mit dem Glas, wenn LIP_T = 0)
 Z_B = -(PCB_T + max(BAT_H, XLR_H) + 0.5 + WALL_B)   # Außenseite Rückwand
 XO0, XO1 = -CLR - WALL, PCB_W + CLR + WALL
-YO0, YO1 = Y_BOTTOM - WALL, Y_TOP + WALL_TOP
-TOP_SCREW_Y = Y_TOP + 2.2
+YO0, YO1 = Y_BOTTOM - WALL_BOT, Y_TOP + WALL_TOP
+TOP_SCREW_Y = Y_TOP + 4.0
 XI0, XI1 = -CLR, PCB_W + CLR
 Z_CEIL = Z_F - T_FRONT
 Z_FLOOR = Z_B + WALL_B
@@ -127,6 +142,53 @@ def prism(x0, x1, y0, y1, rb, rt, z0, z1):
     return w.extrude(z1 - z0).translate((0, 0, z0))
 
 
+def rounded(pts):
+    """Vieleck aus (x, y, r), jede Ecke mit Radius r verrundet (2D-Kontur für extrude)."""
+    n, seg = len(pts), []
+    for i in range(n):
+        (px, py, _), (x, y, r), (nx, ny, _) = pts[i - 1], pts[i], pts[(i + 1) % n]
+        a, b = (px - x, py - y), (nx - x, ny - y)
+        la, lb = math.hypot(*a), math.hypot(*b)
+        a, b = (a[0] / la, a[1] / la), (b[0] / lb, b[1] / lb)
+        half = math.acos(max(-1, min(1, a[0] * b[0] + a[1] * b[1]))) / 2
+        t = r / math.tan(half)                       # Abstand Ecke → Beginn des Bogens
+        m = (a[0] + b[0], a[1] + b[1]); lm = math.hypot(*m); m = (m[0] / lm, m[1] / lm)
+        d = r / math.sin(half) - r                   # Abstand Ecke → Bogenmitte
+        seg.append(((x + a[0] * t, y + a[1] * t), (x + m[0] * d, y + m[1] * d), (x + b[0] * t, y + b[1] * t)))
+    w = cq.Workplane("XY").moveTo(*seg[0][0])
+    for i, (p0, pm, p1) in enumerate(seg):
+        if i:
+            w = w.lineTo(*p0)
+        w = w.threePointArc(pm, p1)
+    return w.close()
+
+
+def outline():
+    """Außenkontur: schräge Ecken, Schultern neben den Drehknöpfen (die Nischen werden später ausgeschnitten)."""
+    def side(x, s):                                  # rechte (s = +1) bzw. linke Seite, von unten nach oben
+        y = ENC[1][0] if s > 0 else ENC[0][0]
+        h = SHOULDER
+        ramp = [(x, y - KNOB_GAP - 7.0, 2.6), (x + s * h, y - KNOB_GAP - 3.2, 3.3)] if h > 0 else []
+        return [(x - s * 5, YO0, 5.0), (x, YO0 + 5, 5.0)] + ramp + [(x + s * h, 111.5, 7.0), (x - s * 9, YO1, 7.0)]
+    return rounded(side(XO1, 1) + side(XO0, -1)[::-1])
+
+
+def niches():
+    """Nischen für die Drehknöpfe: über die ganze Tiefe offen, damit man von vorne und hinten an den Knopf kommt."""
+    r = []
+    for (y, d) in ENC:
+        x = XO0 if d < 0 else XO1
+        q, h, c = KNOB_GAP, SHOULDER, 1.2                      # c: gebrochene Kanten an der Mündung
+        p = [(x, y - q, 2.0), (x + d * (h - c), y - q, 0.3), (x + d * (h + 1), y - q - c - 1, 0.3), (x + d * 30, y - q - c - 1, 0.3),
+             (x + d * 30, y + q + c + 1, 0.3), (x + d * (h + 1), y + q + c + 1, 0.3), (x + d * (h - c), y + q, 0.3), (x, y + q, 2.0)]
+        r.append(rounded(p).extrude(Z_F - Z_B + 10).translate((0, 0, Z_B - 5)))
+    return r
+
+
+def body(z0, z1):
+    return outline().extrude(z1 - z0).translate((0, 0, z0))
+
+
 def slot_y(xc, zc, w, h, r, y0, y1):
     """Öffnung mit runden Ecken in einer Wand quer zu y (Breite in x, Höhe in z)."""
     s = cq.Workplane("XY").rect(w, h).extrude(y1 - y0).edges("|Z").fillet(r)
@@ -137,6 +199,33 @@ def slot_x(yc, zc, w, h, r, x0, x1):
     """Öffnung mit runden Ecken in einer Wand quer zu x (Breite in y, Höhe in z)."""
     s = cq.Workplane("XY").rect(h, w).extrude(x1 - x0).edges("|Z").fillet(r)
     return s.rotate((0, 0, 0), (0, 1, 0), 90).translate((x0, yc, zc))
+
+
+def funnel(w, h, r, c):
+    """45°-Trichter: Rechteck w × h (Radius r) wird über die Höhe c um c größer. Liegt in XY, große Seite unten (z = 0)."""
+    big_ = cq.Workplane("XY").sketch().rect(w + 2 * c, h + 2 * c).vertices().fillet(r + c).finalize()
+    return big_.extrude(c, taper=45)
+
+
+def funnel_y(xc, zc, w, h, r, c):
+    return funnel(w, h, r, c).rotate((0, 0, 0), (1, 0, 0), -90).translate((xc, YO0 - EPS, zc))
+
+
+def eye(e=0.0):
+    """Öse für das Sicherungsband: Durchbruch in der oberen Wand, an Front und Rückseite angefast."""
+    w, h = EYE
+    y = Y_TOP + 1.9 + h / 2
+    c = prism(PCB_W / 2 - w / 2, PCB_W / 2 + w / 2, y - h / 2, y + h / 2, h / 2 - 0.01, h / 2 - 0.01, Z_B - 1, Z_F + 1)
+    f = funnel(w, h, h / 2 - 0.01, 0.8)
+    return c.union(f.translate((PCB_W / 2, y, Z_B_T - EPS))).union(
+        f.rotate((0, 0, 0), (1, 0, 0), 180).translate((PCB_W / 2, y, Z_F + EPS)))
+
+
+def groove(xw, s, y):
+    """Eine schräge V-Rille, 0,8 mm tief, in der Seitenwand bei x = xw."""
+    d = 0.8
+    v = cq.Workplane("XY").polyline([(xw - s * d, 0), (xw + s * 0.5, -d - 0.5), (xw + s * 0.5, d + 0.5)]).close().extrude(24.0)
+    return v.rotate((0, 0, 0), (1, 0, 0), 25).translate((0, y, -25.0))
 
 
 def step_block(y0, z0):
@@ -166,7 +255,7 @@ def key_rect(xc, e, z0, z1, r=None):
 
 # ============================================================== Grundkörper
 def shells():
-    outer = prism(XO0, XO1, YO0, YO1, R_OUT, R_OUT, Z_B, Z_F)
+    outer = body(Z_B, Z_F)
     outer = outer.faces(">Z").edges().chamfer(CH_F)
     if STEP > 0:
         outer = outer.cut(step_block(Y_STEP_O, Z_B))
@@ -181,13 +270,16 @@ def shells():
         outer = outer.newObject([e for e in outer.edges().vals() if back_edge(e)]).chamfer(CH_B)
     else:
         outer = outer.faces("<Z").edges().chamfer(CH_B)
-    body = outer.cut(cavity())
+    if SHOULDER > 0:
+        for n in niches():
+            outer = outer.cut(n)
+    hollow = outer.cut(cavity())
     big = 400
-    back = body.intersect(box(-big, big, -big, big, Z_B - 1, Z_SPLIT))
-    lap_out = prism(XO0, XO1, YO0, YO1, R_OUT, R_OUT, Z_SPLIT - EPS, Z_SPLIT + LAP).cut(
+    back = hollow.intersect(box(-big, big, -big, big, Z_B - 1, Z_SPLIT))
+    lap_out = outer.intersect(box(-big, big, -big, big, Z_SPLIT - EPS, Z_SPLIT + LAP)).cut(
         cavity(WALL / 2 + LAP_GAP / 2, Z_SPLIT - 1, Z_SPLIT + LAP + 1))
     back = back.union(lap_out)
-    front = body.intersect(box(-big, big, -big, big, Z_SPLIT + LAP, Z_F + 1))
+    front = hollow.intersect(box(-big, big, -big, big, Z_SPLIT + LAP, Z_F + 1))
     lap_in = cavity(WALL / 2 - LAP_GAP / 2, Z_SPLIT + LAP_GAP, Z_SPLIT + LAP + EPS).cut(cavity(0, Z_SPLIT - 1, Z_SPLIT + LAP + 1))
     front = front.union(lap_in)
     return back, front
@@ -227,14 +319,31 @@ def back_shell(back):
     for (x, y) in SCREWS[:2]:                        # Auflage oben: Kernloch für eine optionale Schraube M3 × 8 von oben
         cut.append(cyl_z(x, y, PILOT / 2, zp - 10, 1))
     for (x, y) in SCREWS[2:] + [(tx, TOP_SCREW_Y) for tx in TOP_SCREWS_X]:      # die vier Gehäuseschrauben von hinten
-        zb = Z_B_T if y > Y_STEP_O + STEP else Z_B
+        zb = Z_B_T if y > Y_STEP_O + STEP else Z_B + SINK_BOTTOM
         cut.append(cyl_z(x, y, SCREW_D / 2, Z_B - 1, Z_SPLIT + LAP + 1))
         cone = (cq.Workplane("XY").circle(SCREW_HEAD / 2).workplane(offset=(SCREW_HEAD - SCREW_D) / 2)
                 .circle(SCREW_D / 2).loft().translate((x, y, zb)))
         cut.append(cone)
+        if zb > Z_B and y < Y_STEP_O:
+            cut.append(cyl_z(x, y, SCREW_HEAD / 2, Z_B - 1, zb + EPS))
+    if CLIP:                                         # Schrauben für den Clip: Senkköpfe innen, bündig mit dem Boden
+        for (x, y) in CLIP_SCREWS:
+            cut.append(cyl_z(x, y, SCREW_D / 2, Z_B - 1, Z_FLOOR_T + 1))
+            cut.append(cq.Workplane("XY").circle(SCREW_D / 2).workplane(offset=(SCREW_HEAD - SCREW_D) / 2).circle(SCREW_HEAD / 2)
+                       .loft().translate((x, y, Z_FLOOR_T - (SCREW_HEAD - SCREW_D) / 2 - 0.2)))
+            cut.append(cyl_z(x, y, SCREW_HEAD / 2, Z_FLOOR_T - 0.21, Z_FLOOR_T + 1))
+    cut.append(eye())
+    if GRIP:                                         # schräge Griffrillen (V-förmig, ohne Stützen druckbar)
+        for i in range(15):
+            cut.append(groove(XO0, -1, 16.0 + 4.0 * i))
+        for i in range(4):
+            cut.append(groove(XO1, 1, 16.0 + 4.0 * i))
     # XLR-Kombibuchse und Klinke in der unteren Stirnwand
     cut.append(slot_y(XLR_X, -PCB_T - XLR_AXIS, XLR_OPEN[0], XLR_OPEN[1], XLR_OPEN[2], YO0 - 1, Y_BOTTOM + 0.5))
+    cut.append(funnel_y(XLR_X, -PCB_T - XLR_AXIS, XLR_OPEN[0], XLR_OPEN[1], XLR_OPEN[2], 1.0))
     cut.append(cyl_y(JACK_X, -PCB_T - JACK_AXIS, JACK_D / 2, YO0 - 1, Y_BOTTOM + 0.5))
+    cut.append(cyl_y(JACK_X, -PCB_T - JACK_AXIS, JACK_RECESS[0] / 2, YO0 - 1, Y_BOTTOM - JACK_RECESS[1]))    # Steckerhülse
+    cut.append(funnel_y(JACK_X, -PCB_T - JACK_AXIS, JACK_RECESS[0], JACK_RECESS[0], JACK_RECESS[0] / 2 - 0.01, 1.0))
     # Drehgeber: nach oben offene Schlitze (die Platine wird von oben eingelegt)
     for (y, d) in ENC:
         x0, x1 = (XO0 - 1, XI0 + 0.5) if d < 0 else (XI1 - 0.5, XO1 + 1)
@@ -266,8 +375,15 @@ def front_shell(front):
         add.append(box(x0 + EPS + g0, x1 - EPS - g1, 104.0, 108.0, 0, Z_SPLIT + LAP_GAP + EPS))   # unterhalb der Fuge mit Luft zur Rückschale
     # Schraubdome unten (durch die Platinenlöcher zwischen den Tasten)
     for (x, y) in SCREWS[2:]:
-        b = cyl_z(x, y, 3.0, 0, Z_CEIL + EPS)
-        add.append(b.intersect(box(x - 5, x + 2.6, y - 5, y + 5, -1, 50)))       # abgeflacht zur Taste T3 hin
+        b = cyl_z(x, y, 4.0, 0, Z_CEIL + EPS)
+        add.append(b.intersect(box(x - 5, x + 3.2, y - 5, min(y + 5, C5[2] - 0.2), -1, 50)))       # abgeflacht zu T3 und zum C5 hin
+    xm = SCREWS[2][0]                                # Rippe zwischen den Domen (Aussparung für den Steg der Tastenleiste)
+    add.append(box(xm - 1.2, xm + 1.2, SCREWS[2][1], SCREWS[3][1], 3.5, Z_CEIL - 2.0))
+    add.append(box(xm - 1.2, xm + 1.2, 12.0, SCREWS[3][1], 3.5, Z_CEIL + EPS))
+    # Rippen unter der freien Frontfläche
+    for x in (4.0, 14.0, 24.0, 35.0, 45.0, 55.0):
+        add.append(box(x - 0.8, x + 0.8, 14.0, GLASS[2] - GLASS_GAP - 0.5, Z_CEIL - 2.2, Z_CEIL + EPS))
+    add.append(box(XI0 - EPS, XI1 + EPS, 30.2, 31.8, Z_CEIL - 2.2, Z_CEIL + EPS))
     # Zungen, die die Drehgeber-Schlitze der Rückschale schließen
     for (y, d) in ENC:
         x0, x1 = (XO0, XI0) if d < 0 else (XI1, XO1)
@@ -278,31 +394,65 @@ def front_shell(front):
         front = front.union(a)
 
     if LIP_T > 0:                                    # Rahmen hält das Glas: sichtbares Fenster kleiner, Tasche fürs Glas dahinter
-        cut = [window(-LIP_W, Z_CEIL - 1, Z_F + 1), window(0, Z_CEIL - 1, Z_GLASS + 0.1)]
+        w = GLASS[1] - GLASS[0] + 2 * (GLASS_GAP - LIP_W); h = GLASS[3] - GLASS[2] + 2 * (GLASS_GAP - LIP_W)
+        bev = funnel(w, h, GLASS_R + GLASS_GAP - LIP_W, LIP_T).rotate((0, 0, 0), (1, 0, 0), 180).translate(
+            ((GLASS[0] + GLASS[1]) / 2, (GLASS[2] + GLASS[3]) / 2, Z_F + EPS))        # Rahmen läuft schräg zum Glas aus
+        cut = [window(-LIP_W, Z_CEIL - 1, Z_F + 1), window(0, Z_CEIL - 4, Z_GLASS + 0.1), bev]
     else:
         cut = [window(0, Z_CEIL - 1, Z_F + 1)]
     for xc in KEYS_X:
         cut.append(key_rect(xc, 0, Z_CEIL - 1, Z_F + 1))
+        cut.append(funnel(KEY_W, KEY_H, KEY_R, KEY_FUNNEL).rotate((0, 0, 0), (1, 0, 0), 180).translate((xc, KEY_CY, Z_F + EPS)))
     for (x, y) in SCREWS[2:]:
-        cut.append(cyl_z(x, y, PILOT / 2, -1, 8.5))
+        cut.append(cyl_z(x, y, INSERT_D / 2, -1, INSERT_L))
+        cut.append(cyl_z(x, y, 1.7, 0, INSERT_L + 2.0))
     for tx in TOP_SCREWS_X:
-        cut.append(cyl_z(tx, TOP_SCREW_Y, PILOT / 2, Z_SPLIT - 1, Z_F - 3.0))
+        cut.append(cyl_z(tx, TOP_SCREW_Y, INSERT_D / 2, Z_SPLIT - 1, Z_SPLIT + LAP + INSERT_L))
+        cut.append(cyl_z(tx, TOP_SCREW_Y, 1.7, Z_SPLIT, Z_SPLIT + LAP + INSERT_L + 1.0))
+    cut.append(eye())
     if DOCK:
         cut.append(box(XI1 - 0.5, XO1 + 1, DOCK_Y[0], DOCK_Y[1], Z_SPLIT - 1, DOCK_Z[1]))
     for c in cut:
         front = front.cut(c)
-    if LABEL:
-        try:
-            txt = (cq.Workplane("XY").workplane(offset=Z_F - 0.4)
-                   .text(LABEL, 3.4, 0.6, halign="left", valign="center", kind="bold", combine=False)
-                   .translate((XI0 + 4.0, GLASS[2] - GLASS_GAP - 5.2, 0)))
-            front = front.cut(txt)
-        except Exception as e:                               # Schrift ist nur Zierde
-            print("  Schriftzug übersprungen:", e)
+    if LOGO:
+        front = front.cut(logo(0.0))
     return front
 
 
+# ============================================================== Logo (aus firmware/display-28b/assets, Konturen in logo.json)
+def logo(e):
+    """Logo als Körper: e = 0 Tasche in der Front, e > 0 Einlegeteil mit Luft nach oben."""
+    import json
+    here = os.path.dirname(os.path.abspath(__file__))
+    data = json.load(open(os.path.join(here, "logo.json")))
+    k = LOGO_W / data["w"]
+    x0, y0 = PCB_W / 2 - LOGO_W / 2, LOGO_Y - data["h"] * k / 2
+    faces = []
+    for sh in data["shapes"]:
+        wires = [cq.Wire.makePolygon([cq.Vector(x0 + x * k, y0 + y * k, Z_F - LOGO_T) for x, y in ring], close=True) for ring in sh]
+        faces.append(cq.Face.makeFromWires(wires[0], wires[1:]))
+    sol = [cq.Solid.extrudeLinear(f, cq.Vector(0, 0, LOGO_T + (EPS if e == 0 else 0))) for f in faces]
+    return cq.Workplane("XY").newObject([cq.Compound.makeCompound(sol)])
+
+
 # ============================================================== Kleinteile
+def clip():
+    """Gürtelclip: Platte + federnder Bügel, Seitenansicht (y, z) gezeichnet und in x ausgezogen. Auf der Seite liegend drucken."""
+    y0, y1 = CLIP_Y
+    z0 = Z_B_T; z1 = z0 - CLIP_T; z2 = z1 - CLIP_GAP; z3 = z2 - CLIP_ARM
+    ro = (CLIP_T + CLIP_GAP + CLIP_ARM) / 2
+    pts = [(y0, z0, 1.2), (y1 + 4, z0, 5.0), (y1 + 4, z3, 6.5), (y0 + 14, z3, 8.0), (y0 - 3, z3 - 3.0, 1.4), (y0 - 4, z3 + 0.4, 1.4),
+           (y0 + 6.5, z2 + 1.9, 2.0), (y0 + 15, z2, 4.0), (y1 - 1, z2, 2.6), (y1 - 1, z1, 2.6), (y0, z1, 2.0)]
+    c = rounded(pts).extrude(CLIP_W)                 # x → y, y → z, Auszug → x
+    c = c.rotate((0, 0, 0), (0, 1, 0), 90).rotate((0, 0, 0), (1, 0, 0), 90)
+    bb = c.val().BoundingBox()
+    c = c.translate((PCB_W / 2 - (bb.xmin + bb.xmax) / 2, 0, 0))
+    c = c.edges("<X or >X").chamfer(0.8)
+    for (x, y) in CLIP_SCREWS:
+        c = c.cut(cyl_z(x, y, INSERT_D / 2, z0 - 5.3, z0 + 1))
+    return c
+
+
 def key_strip():
     """Vier Tastenkappen an einem Steg, aus transparentem oder weißem Material drucken (Lichtleiter für die LEDs)."""
     z_fl0, z_fl1 = Z_CEIL - 1.3, Z_CEIL - 0.2
@@ -317,6 +467,8 @@ def key_strip():
         pipe = box(xc - 1.6, xc + 1.6, KEY_LED_Y - 1.6, KEY_LED_Y + 1.6, 1.4, z_fl0 + EPS)
         k = cap.union(fl).union(fl2).union(plunger).union(pipe)
         parts = k if parts is None else parts.union(k)
+    xd = SCREWS[2][0] + 3.2 + 0.25                   # Platz für den Schraubdom links neben T3
+    parts = parts.cut(box(SCREWS[2][0], xd, -2, 9.3, Z_CEIL - 3, Z_CEIL - 0.1))
     y1 = KEY_CY + KEY_H / 2 + 0.8
     bar = box(KEYS_X[0], KEYS_X[-1], y1 - 1.2, y1, z_fl0, z_fl0 + 0.8)
     return parts.union(bar)
@@ -324,19 +476,20 @@ def key_strip():
 
 def s1_cap():
     zs = -PCB_T - S1_AXIS
-    body = slot_x(S1_Y, zs, 5.0, 4.0, 0.9, PCB_W + 0.2, XO1 + 0.6)
+    cap = slot_x(S1_Y, zs, 5.0, 4.0, 0.9, PCB_W + 0.2, XO1 + 0.5)
     flange = slot_x(S1_Y, zs, 7.4, 6.4, 1.0, PCB_W + 0.2, PCB_W + 1.2)
-    return body.union(flange)
+    return cap.union(flange)
 
 
 def knob():
-    """Drehknopf für die Drehgeber (D-Achse Ø 4,75, Fläche auf 4,0)."""
-    k = cq.Workplane("XY").circle(7.5).extrude(12.0).faces(">Z").edges().chamfer(1.2).faces("<Z").edges().chamfer(0.5)
-    bore = cq.Workplane("XY").circle(2.45).extrude(9.5).intersect(box(-5, 1.65, -5, 5, -1, 20))
-    k = k.cut(bore)
-    for i in range(24):                              # feine Rillen am Umfang
-        k = k.cut(box(7.2, 8.0, -0.35, 0.35, 1.5, 10.0).rotate((0, 0, 0), (0, 0, 1), i * 15))
-    return k
+    """Drehknopf für die Drehgeber (D-Achse Ø 4,75, Fläche auf 4,0): griffige Kerben, Mulde und Zeigerkerbe."""
+    r, h = 8.0, 12.6
+    k = cq.Workplane("XY").circle(r).extrude(h).faces(">Z").edges().chamfer(1.4).faces("<Z").edges().chamfer(0.5)
+    for i in range(18):
+        k = k.cut(cyl_z(r + 0.55, 0, 1.15, 2.0, h + 1).rotate((0, 0, 0), (0, 0, 1), i * 20))
+    k = k.cut(cq.Workplane("XY").circle(4.6).workplane(offset=0.8).circle(5.4).loft().translate((0, 0, h - 0.8 + EPS)))
+    bore = cq.Workplane("XY").circle(2.45).extrude(11.0).intersect(box(-5, 1.65, -5, 5, -1, 20))
+    return k.cut(bore)
 
 
 # ============================================================== Platine als Klotzmodell (Kollisionsprüfung, Bilder)
@@ -407,16 +560,21 @@ def main():
         b = back_shell(back0)
         print(f"Rückschale flach: {Z_F - Z_B:.1f} mm tief, gültig {b.val().isValid()},",
               "keine Kollision" if check({"rueckschale-flach": b}, dummy()) else "KOLLISION")
+        print(f"  Schrauben M3 Senkkopf: unten 2 × 35 (Eingriff {Z_B + SINK_BOTTOM + 35:.1f} mm), "
+              f"oben 2 × 40 (Eingriff {Z_B_T + 40 - Z_SPLIT - LAP:.1f} mm)")
         cq.exporters.export(b, os.path.join(out, "nr-bodypack-rueckschale-flach.step"))        # Einbaulage
         b = b.translate((0, 0, -b.val().BoundingBox().zmin))
         for ext in ("stl", "3mf"):
             cq.exporters.export(b, os.path.join(out, f"nr-bodypack-rueckschale-flach.{ext}"), tolerance=0.02, angularTolerance=0.15)
         return
     parts = {"rueckschale": back_shell(back0), "frontschale": front_shell(front0), "tasten": key_strip(), "s1_kappe": s1_cap()}
+    if CLIP:
+        parts["clip"] = clip()
     dm = dummy()
     print(f"Außenmaße: {XO1 - XO0:.1f} × {YO1 - YO0:.1f} × {Z_F - Z_B:.1f} mm (B × L × T), Front z = {Z_F:.1f}, Rückwand z = {Z_B:.1f}")
-    print(f"Schrauben von hinten, M3 Senkkopf: unten 2 × M3 × {5 * round(((-Z_B) + 5.5) / 5):.0f} (Spitze bis z = +8), "
-          f"oben 2 × M3 × {5 * round(((-Z_B_T) + 8.5) / 5):.0f} (Spitze bis z = +{Z_F - 3.0:.1f})")
+    L = 35.0
+    print(f"4 × M3 × {L:.0f} Senkkopf von hinten, Eingriff in die Einschmelzmutter: unten {Z_B + SINK_BOTTOM + L:.1f} mm, "
+          f"oben {Z_B_T + L - Z_SPLIT - LAP:.1f} mm")
     for n, p in parts.items():
         v = p.val()
         print(f"  {n}: Volumen {v.Volume() / 1000:.1f} cm³, gültig {v.isValid()}, Körper {len(p.solids().vals())}")
@@ -432,20 +590,27 @@ def main():
         "s1_kappe": parts["s1_kappe"].rotate((0, 0, 0), (0, 1, 0), -90),
         "drehknopf": knob(),
     }
+    if CLIP:
+        pr["clip"] = parts["clip"].rotate((0, 0, 0), (0, 1, 0), 90)
+    if LOGO:
+        pr["logo_einlage"] = flip(logo(1))           # gleiche Lage wie die Frontschale (Mehrfarbdruck)
     for n, p in pr.items():
         p = p.translate((0, 0, -zmin(p)))
         cq.exporters.export(p, os.path.join(out, f"nr-bodypack-{n}.stl"), tolerance=0.02, angularTolerance=0.15)
         cq.exporters.export(p, os.path.join(out, f"nr-bodypack-{n}.3mf"), tolerance=0.02, angularTolerance=0.15)
     # STEP zum Weiterbearbeiten im CAD: jedes Teil einzeln, alle in Einbaulage (passen beim Import zusammen)
-    kn_l = knob().rotate((0, 0, 0), (0, 1, 0), -90).translate((XO0 - 1.0, ENC[0][0], -PCB_T - ENC_AXIS))
-    kn_r = knob().rotate((0, 0, 0), (0, 1, 0), 90).translate((XO1 + 1.0, ENC[1][0], -PCB_T - ENC_AXIS))
+    kn_l = knob().rotate((0, 0, 0), (0, 1, 0), -90).translate((XO0 - 0.9, ENC[0][0], -PCB_T - ENC_AXIS))
+    kn_r = knob().rotate((0, 0, 0), (0, 1, 0), 90).translate((XO1 + 0.9, ENC[1][0], -PCB_T - ENC_AXIS))
     cad = dict(parts); cad["drehknopf_links"] = kn_l; cad["drehknopf_rechts"] = kn_r
+    if LOGO:
+        cad["logo_einlage"] = logo(1)
     board = cq.Compound.makeCompound([o for p in dm.values() for o in p.vals()])
     for n, p in cad.items():
         cq.exporters.export(p, os.path.join(out, f"nr-bodypack-{n}.step"))
     cq.exporters.export(board, os.path.join(out, "nr-bodypack-platine-klotzmodell.step"))
     col = {"rueckschale": (0.14, 0.15, 0.17), "frontschale": (0.14, 0.15, 0.17), "tasten": (0.92, 0.96, 0.96),
-           "s1_kappe": (0.85, 0.85, 0.87), "drehknopf_links": (0.75, 0.76, 0.78), "drehknopf_rechts": (0.75, 0.76, 0.78)}
+           "s1_kappe": (0.85, 0.85, 0.87), "drehknopf_links": (0.75, 0.76, 0.78), "drehknopf_rechts": (0.75, 0.76, 0.78),
+           "clip": (0.14, 0.15, 0.17), "logo_einlage": (1, 1, 1)}
     dcol = {"pcb": (0.05, 0.36, 0.2), "glas": (0.02, 0.02, 0.03), "akku": (0.17, 0.43, 0.7), "pogo": (0.78, 0.64, 0.23)}
     asm = cq.Assembly(name="NR_Bodypack")
     for n, p in cad.items():
@@ -453,7 +618,7 @@ def main():
     for n, p in dm.items():
         asm.add(p, name="platine_" + n, color=cq.Color(*dcol.get(n, (0.45, 0.46, 0.48))))
     asm.save(os.path.join(out, "nr-bodypack-zusammenbau.step"))
-    for n, p in list(parts.items()) + [("platine_" + k, v) for k, v in dm.items()]:
+    for n, p in list(cad.items()) + [("platine_" + k, v) for k, v in dm.items()]:
         cq.exporters.export(p, os.path.join(out, "_" + n + ".stl"), tolerance=0.05, angularTolerance=0.2)   # für die Bilder
     print("geschrieben nach", out)
     import subprocess
