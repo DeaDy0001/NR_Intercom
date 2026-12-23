@@ -61,7 +61,7 @@ typedef enum { SCR_HOME, SCR_IO, SCR_AUDIO, SCR_KEYS, SCR_SYS,  // die Bereiche 
                SCR_KSEL, SCR_DEDIT, SCR_DUSERS, SCR_COUNT } screen_t;
 
 enum {
-    ID_NONE, ID_TAB, ID_LOCK = ID_TAB + 5, ID_BACK, ID_HERO, ID_LOCAL_TALK,
+    ID_NONE, ID_TAB, ID_LOCK = ID_TAB + 5, ID_BAT, ID_BACK, ID_HERO, ID_LOCAL_TALK,
     ID_FOCUS_BACK, ID_FOCUS_PREV, ID_FOCUS_NEXT,
     ID_BRIGHT, ID_DIM, ID_FLIP, ID_INFO, ID_TESTPAT, ID_TOUCHTEST,
     ID_WIFI_OPEN, ID_COM_TOGGLE, ID_COM_FIND, ID_COM_HOST, ID_COM_PORT, ID_COM_PIN,
@@ -110,6 +110,8 @@ static bool s_out_latch[LINK_MAX_IO];                 // Dauersenden auf diesem 
 static int64_t s_focus_t;                             // seit wann der Kanal hervorgehoben ist
 #define MEM_WAIT_US 6000000                           // so lange auf die Teilnehmerliste warten (der C5 meldet nach 3 s)
 static int s_bat_mv = -1, s_bat_pct = -1;
+static int s_ichg = 0;             // geglaetteter Ladestrom in mA
+static int s_chg_last = 0;
 static int s_scroll[SCR_COUNT], s_scroll_max;
 static float s_vel;                                   // Nachlauf beim Rollen (Pixel/s)
 static bool s_locked, s_dimmed;
@@ -191,6 +193,32 @@ static void toast(const char *msg)
     s_toast_until = s_now + 2200000;
     gfx_invalidate(0, DISP_H - NAV_H - 80, DISP_W, 80);
     gfx_invalidate(0, DISP_H - 90, DISP_W, 90);
+}
+
+// ---- Laden
+#define BAT_CAP_MAH 7000            // 2 x 18650 parallel, je 3500 mAh (nur fuer die Restzeit)
+
+static bool charging(void) { return s_c5.online && s_c5.chg == 1; }
+
+// Restzeit rein rechnerisch: fehlende Ladung / Ladestrom, 10 % Zuschlag fuer das langsame Ende. In 5-Minuten-Schritten.
+static int charge_min(void)
+{
+    if (!charging() || s_ichg < 100 || s_bat_pct < 0) return -1;
+    const int m = (100 - clampi(s_bat_pct, 0, 99)) * (BAT_CAP_MAH / 100) * 66 / s_ichg;
+    return m < 5 ? 5 : (m + 2) / 5 * 5;
+}
+
+static void charge_text(char *b, size_t n)
+{
+    const int m = charge_min();
+    if (!s_c5.online || !s_c5.chg) snprintf(b, n, "%s", s_c5.online ? "Akkubetrieb" : "–");
+    else if (s_c5.chg == 2) snprintf(b, n, "Akku voll");
+    else if (s_c5.chg == 4) snprintf(b, n, "Gesperrt: Temperaturfühler RT1");
+    else if (s_c5.chg == 5) snprintf(b, n, "Fehler am Lader");
+    else if (s_c5.chg == 3) snprintf(b, n, "Lädt nicht");
+    else if (m < 0) snprintf(b, n, "Lädt");
+    else if (m < 60) snprintf(b, n, "Lädt · voll in ca. %d min", m);
+    else snprintf(b, n, "Lädt · voll in ca. %d h %02d min", m / 60, m % 60);
 }
 
 static void go(screen_t s)
@@ -904,7 +932,22 @@ static void draw_status(void)
         const color_t bc = p > 30 ? C_TEXT : p > 15 ? C_WARN : C_TALK;
         gfx_rrect_frame(378, 16, 36, 20, 6, 2, C_DIM, C_BG);
         gfx_rrect(414, 22, 4, 8, 2, C_DIM);
-        gfx_rrect(381, 19, 4 + 26 * p / 100, 14, 3, bc);
+        const bool full = s_c5.online && s_c5.chg == 2, stop = s_c5.online && s_c5.chg >= 4;
+        gfx_rrect(381, 19, 4 + 26 * p / 100, 14, 3, charging() || full ? C_LISTEN : bc);
+        if (charging() || stop) {                         // Blitz, bei gesperrtem Laden ein Ausrufezeichen
+            for (int k = 0; k < 2; k++) {                 // erst dunkler Rand, dann das Zeichen
+                const color_t cc = k ? stop ? C_WARN : C_TEXT : C_BLACK;
+                const float t = k ? 2.6f : 6.5f;
+                if (stop) {
+                    gfx_line(396, 18, 396, 27, t, cc);
+                    gfx_line(396, 33, 396, 33.5f, t, cc);
+                } else {
+                    gfx_line(399, 17, 392, 26, t, cc);
+                    gfx_line(392, 26, 400, 26, t, cc);
+                    gfx_line(400, 26, 393, 35, t, cc);
+                }
+            }
+        }
         snprintf(b, sizeof(b), "%d", p);
         gfx_text_box(&font_xs, 422, 15, 46, ALIGN_LEFT, b, C_TEXT);
     } else if (!s_info.expander) {                       // Testaufbau ohne Akku am Display-Board
@@ -914,6 +957,7 @@ static void draw_status(void)
 hits:
     hit(ID_ME, 0, 0, 204, SB_H + 6, H_BTN);
     hit(ID_LOCK, 290, 0, 84, SB_H + 6, H_BTN);
+    if (s_bat_mv > 2500) hit(ID_BAT, 374, 0, DISP_W - 374, SB_H + 6, H_BTN);
 }
 
 static void draw_nav(void)
@@ -1729,6 +1773,8 @@ static void draw_info(void)
     row_info("RAM frei", b, C_TEXT);
     if (s_bat_mv > 2500) snprintf(b, sizeof(b), "%d mV · %d %%", s_bat_mv, s_bat_pct); else snprintf(b, sizeof(b), "kein Akku am Display");
     row_info("Akku", b, C_TEXT);
+    charge_text(b, sizeof(b));
+    row_info("Laden", b, s_c5.online && s_c5.chg >= 4 ? C_WARN : charging() ? C_LISTEN : C_TEXT);
     snprintf(b, sizeof(b), "%lld s", (long long)(s_now / 1000000));
     row_info("Laufzeit", b, C_TEXT);
     snprintf(b, sizeof(b), "%d ms", s_info.draw_ms);
@@ -2697,6 +2743,7 @@ static void click(const hit_t *h)
         return;
     }
     switch (id) {
+    case ID_BAT: { char t[64]; charge_text(t, sizeof(t)); toast(t); break; }
     case ID_LOCK:
         if (!s_locked) { s_locked = true; inval_status(); toast("Gesperrt · Schloss halten"); }
         break;
@@ -3252,7 +3299,12 @@ static void poll(void)
     // Statusleiste
     uint32_t h = 2166136261u;
     const int bars = rssi_bars(c->online && c->wifi, c->rssi);
-    FH(h, c->online); FH(h, c->wifi); FH(h, bars); FH(h, c->com_state); FH(h, s_bat_pct); FH(h, s_locked);
+    FH(h, c->online); FH(h, c->wifi); FH(h, bars); FH(h, c->com_state); FH(h, s_bat_pct); FH(h, s_locked); FH(h, c->chg);
+    if (c->online && c->chg != s_chg_last) {              // Kabel an- oder abgesteckt, voll, Fehler: kurz melden
+        s_ichg = 0;
+        if (c->chg && s_bat_mv > 2500) { char t[64]; charge_text(t, sizeof(t)); toast(t); }
+        s_chg_last = c->chg;
+    }
     h = fnv(h, c->com_user, strlen(c->com_user));
     { const bool lg = com_login(); FH(h, lg); }
     if (h != sig_status) { sig_status = h; inval_status(); }
@@ -3322,6 +3374,8 @@ void ui_step(void)
         t_bat = s_now;
         s_bat_mv = battery_mv();
         s_bat_pct = battery_percent();
+        if (!charging()) s_ichg = 0;
+        else s_ichg = s_ichg ? s_ichg + (s_c5.ichg_ma - s_ichg) / 8 : s_c5.ichg_ma;
     }
     if (s_now - t_info >= 1000000) {
         t_info = s_now;

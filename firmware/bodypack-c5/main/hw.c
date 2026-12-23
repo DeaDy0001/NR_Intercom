@@ -156,6 +156,16 @@ static void bq_poll(void)
 
 void hw_charger(hw_charger_t *o) { *o = s_chg; }
 
+int hw_charge_state(void)
+{
+    const hw_charger_t c = s_chg;
+    if (!c.ok) return -1;
+    if (!c.power_good) return 0;
+    if (c.fault & 0x07) return 4;
+    if (c.fault & 0x38) return 5;                 // Eingang, Uebertemperatur, Ladezeit abgelaufen, Ueberspannung am Akku
+    return c.chg_stat == 3 ? 2 : c.chg_stat ? 1 : 3;
+}
+
 esp_err_t hw_power_off(void)
 {
     if (!s_board) return ESP_ERR_NOT_SUPPORTED;

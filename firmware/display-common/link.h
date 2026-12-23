@@ -18,6 +18,8 @@ typedef struct {
     // Live-Werte (L-Zeile)
     float jack_db, board_db, peak_db, out_db, gate_gain_db;
     bool  talk, codec_ok, wifi;
+    int   chg;             // Lader der Traegerplatine: 0 unbekannt/kein Netz, 1 laedt, 2 voll, 3 laedt nicht, 4 Temperaturfuehler, 5 Fehler
+    int   ichg_ma;         // Ladestrom
     int   rssi, channel;
     bool  band_5g;
     uint32_t clips;        // Millisekunden mit uebersteuertem Mikrofon seit Start des C5

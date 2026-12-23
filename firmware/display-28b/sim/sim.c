@@ -432,6 +432,10 @@ int main(int argc, char **argv)
 
     st.com_state = COM_ST_SEARCH; run(300); shot("16-suche-server");
     st.wifi = false; st.com_state = COM_ST_NOWIFI; run(300); shot("17-kein-wlan");
+    st.wifi = true; st.com_state = COM_ST_ONLINE;
+    st.chg = 1; st.ichg_ma = 1300; run(4500); tap(430, 26); run(200); shot("17b-laedt");
+    st.chg = 4; st.ichg_ma = 0; run(400); shot("17c-laden-gesperrt");
+    st.chg = 0; run(2600);
     st.online = false; bat_mv = 0; run(2600); shot("18-bodypack-fehlt");
     st.online = true; st.wifi = true; st.com_state = COM_ST_ONLINE; bat_mv = 3920; run(2600);
 
