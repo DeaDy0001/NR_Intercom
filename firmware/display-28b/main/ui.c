@@ -112,6 +112,8 @@ static int64_t s_focus_t;                             // seit wann der Kanal her
 static int s_bat_mv = -1, s_bat_pct = -1;
 static int s_ichg = 0;             // geglaetteter Ladestrom in mA
 static int s_chg_last = 0;
+static bool s_boot, s_boot_off;      // Start laeuft; Ein/Aus-Taste gehalten
+static int64_t s_boot_t, s_boot_down, s_boot_ok;   // Logo steht seit, Finger liegt seit, verbunden seit
 static int s_scroll[SCR_COUNT], s_scroll_max;
 static float s_vel;                                   // Nachlauf beim Rollen (Pixel/s)
 static bool s_locked, s_dimmed;
@@ -1779,6 +1781,8 @@ static void draw_info(void)
     row_info("Laufzeit", b, C_TEXT);
     snprintf(b, sizeof(b), "%d ms", s_info.draw_ms);
     row_info("Bildaufbau", b, C_TEXT);
+    snprintf(b, sizeof(b), "%.23s · %d Neustarts", s_info.reset, s_info.restarts);
+    row_info("Letzter Start", b, s_info.restarts ? C_WARN : C_TEXT);
     grp_end();
     sec("Funk-Modul (ESP32-C5)");
     grp_begin();
@@ -2880,7 +2884,8 @@ void ui_touch(const touch_ev_t *ev)
 {
     s_now = plat_now_us();
     if (intro_running()) {                               // Beruehrung ueberspringt die Startanimation
-        if (ev->type == TP_DOWN) intro_skip(s_now);
+        if (s_boot) s_boot_down = ev->type == TP_UP ? 0 : ev->type == TP_DOWN ? s_now : s_boot_down;
+        else if (ev->type == TP_DOWN) intro_skip(s_now);  // aus dem Menue abgespielt
         s_last_input = s_now;
         return;
     }
@@ -3107,7 +3112,12 @@ static void key_back(void)                          // Drehgeber links druecken:
 void ui_key(key_type_t type, int value)
 {
     s_now = plat_now_us();
-    if (intro_running()) { intro_skip(s_now); s_last_input = s_now; return; }
+    if (intro_running()) {                               // beim Start wirkt nur die Ein/Aus-Taste (2 s = aus)
+        if (type == KEY_PWR_LONG) { s_boot_off = value != 0; if (!value) link_set("off", 1); }
+        else if (!s_boot) intro_skip(s_now);
+        s_last_input = s_now;
+        return;
+    }
     const bool was_dim = s_dimmed;
     wake();
     if (was_dim && (type == KEY_PWR || type == KEY_ENC1_PRESS || type == KEY_ENC2_PRESS)) return;
@@ -3360,7 +3370,78 @@ static void poll(void)
     }
 }
 
-static void intro_frame(void) { intro_draw(); }
+// ---- Start: Animation, dann bleibt das Logo stehen, bis die Verbindung steht
+#define BOOT_HOLD_US 10000000        // so lange beruehren = Einstellungen
+#define BOOT_Y       500             // Bereich unter dem Logo
+
+// Fertig: verbunden, oder es braucht eine Eingabe (PIN, WLAN einrichten, Intercom aus)
+static bool boot_ready(void)
+{
+    const c5_state_t *c = &s_c5;
+    if (ota_progress() != -1) return true;
+    if (!c->online) return false;
+    if (com_online()) return s_nch > 0 || !c->com_nch || (s_boot_ok && s_now - s_boot_ok > 1500000);
+    if (com_login()) return true;
+    return c->have_settings && (!c->com_on || !c->wifi_ssid[0]);
+}
+
+static void boot_draw(void)
+{
+    if (!s_boot_t || !gfx_visible(0, BOOT_Y, DISP_W, DISP_H - BOOT_Y)) return;
+    const c5_state_t *c = &s_c5;
+    const float cx = DISP_W / 2.0f, cy = BOOT_Y + 24.0f;
+    const int64_t wait = s_now - s_boot_t;
+    char t[48], d[64] = "";
+    if (s_boot_off) {
+        gfx_text_box(&font_s, 0, BOOT_Y + 48, DISP_W, ALIGN_CENTER, "Loslassen = ausschalten", C_TEXT);
+        return;
+    }
+    if (s_boot_ok) {
+        icon_check((int)cx, (int)cy, C_LISTEN);
+        gfx_text_box(&font_s, 0, BOOT_Y + 48, DISP_W, ALIGN_CENTER, com_online() ? "Verbunden" : "Bereit", C_TEXT);
+        return;
+    }
+    if (s_boot_down && s_now - s_boot_down > 700000) {    // Finger liegt: Ring fuellt sich
+        const int64_t held = s_now - s_boot_down;
+        const float p = held >= BOOT_HOLD_US ? 1.0f : (float)held / (float)BOOT_HOLD_US;
+        gfx_arc(cx, cy, 16, 4, 0, 360, C_SURF3);
+        gfx_arc(cx, cy, 16, 4, -90, -90 + 360 * p, C_ACCENT);
+        snprintf(t, sizeof(t), "Einstellungen in %d s", clampi((int)((BOOT_HOLD_US - held + 999999) / 1000000), 0, 10));
+        gfx_text_box(&font_s, 0, BOOT_Y + 48, DISP_W, ALIGN_CENTER, t, C_TEXT);
+        gfx_text_box(&font_xs, 0, BOOT_Y + 78, DISP_W, ALIGN_CENTER, "Finger liegen lassen", C_DIM);
+        return;
+    }
+    const float a = (float)((s_now / 4000) % 360);
+    gfx_arc(cx, cy, 16, 4, 0, 360, C_SURF3);
+    gfx_arc(cx, cy, 16, 4, a, a + 100, C_ACCENT);
+    gfx_text_box(&font_s, 0, BOOT_Y + 48, DISP_W, ALIGN_CENTER, "Verbinde \u2026", C_TEXT);
+    if (!c->online) { if (wait > 6000000) snprintf(d, sizeof(d), "Funk-Modul antwortet nicht"); }
+    else if (!c->wifi) snprintf(d, sizeof(d), "WLAN %.40s", c->wifi_ssid);
+    else if (c->com_state == COM_ST_ERROR && c->com_msg[0]) snprintf(d, sizeof(d), "%.60s", c->com_msg);
+    else snprintf(d, sizeof(d), wait > 6000000 ? "Server nicht gefunden" : "Server wird gesucht");
+    gfx_text_fit(&font_xs, 20, BOOT_Y + 78, DISP_W - 40, ALIGN_CENTER, d, C_DIM);
+    if (wait > 5000000)
+        gfx_text_box(&font_xs, 0, BOOT_Y + 108, DISP_W, ALIGN_CENTER, "Einstellungen: 10 Sekunden berühren", C_DIM);
+}
+
+static void boot_step(void)
+{
+    if (!s_boot) return;
+    s_last_input = s_boot_down ? s_now : s_last_input;
+    if (!intro_held()) return;                           // Animation laeuft noch
+    if (!s_boot_t) s_boot_t = s_now;
+    if (!s_boot_ok && (com_online() || boot_ready())) s_boot_ok = s_now;
+    if (s_boot_ok && !com_online() && !boot_ready()) s_boot_ok = 0;                  // gleich wieder weg
+    const bool menu = s_boot_down && s_now - s_boot_down >= BOOT_HOLD_US;
+    if (menu || (s_boot_ok && !s_boot_off && s_now - s_boot_ok > 450000 && boot_ready())) {
+        if (menu) go(SCR_SYS);
+        s_boot = false;
+        intro_hold(false);                               // Logo zoomt weg, danach kommt die Oberflaeche
+    }
+    gfx_invalidate(0, BOOT_Y, DISP_W, DISP_H - BOOT_Y);
+}
+
+static void intro_frame(void) { intro_draw(); boot_draw(); }
 
 
 void ui_step(void)
@@ -3396,7 +3477,7 @@ void ui_step(void)
     }
     // Abdunkeln
     const int dim_s = DIM_S[clampi(s_set.dim, 0, 4)];
-    if (dim_s && !s_dimmed && !s_tp.down && op == -1 && s_now - s_last_input > (int64_t)dim_s * 1000000) {
+    if (dim_s && !s_dimmed && !intro_running() && !s_tp.down && op == -1 && s_now - s_last_input > (int64_t)dim_s * 1000000) {
         s_dimmed = true;
         set_light(s_set.brightness > 12 ? 4 : 2);
     }
@@ -3430,13 +3511,19 @@ void ui_step(void)
     }
     // Startanimation: solange sie laeuft, zeichnet nur sie; ein-/ausgeblendet wird mit der Hintergrundbeleuchtung
     if (intro_running()) {
+        static int64_t t_boot;
+        if (s_now - t_boot >= 50000) { t_boot = s_now; boot_step(); }
         if (intro_step(s_now)) {
             const int64_t t0 = plat_now_us();
             gfx_render(intro_frame);
             intro_note_frame((uint32_t)(plat_now_us() - t0));
         }
-        set_light((int)((float)s_set.brightness * intro_light() + 0.5f));
+        // wartet der Start lange auf den Server, wird das Licht nach 1 min schwaecher (Akku)
+        const float save = s_boot && s_now - s_last_input > 60000000 ? 0.35f : 1.0f;
+        set_light((int)((float)s_set.brightness * intro_light() * save + 0.5f));
         if (intro_running()) return;
+        s_boot_t = 0;
+        s_last_input = s_now;
         s_collect = true;                                // vorbei: Oberflaeche ganz neu (inkl. Bedienflaechen) ...
         gfx_render(draw);
         s_bl_ramp = s_now;                               // ... und dann das Licht hochfahren
@@ -3469,15 +3556,14 @@ void ui_init(void)
     s_tx.hot = -1;
     gfx_invalidate_all();
     s_collect = true;
-    if (s_set.intro) {                                   // Startanimation, danach blendet sie in die Oberflaeche ueber
-        intro_start(s_now);
-        intro_step(s_now);
-        gfx_render(intro_frame);
-        set_light(0);                                    // das Licht faehrt in der Animation hoch
-    } else {
-        gfx_render(draw);
-        set_light(s_set.brightness);
-    }
+    // Animation (oder nur das Logo), dann warten bis verbunden, dann blendet es in die Oberflaeche ueber
+    s_boot = true;
+    if (s_set.intro) intro_start(s_now); else intro_start_logo(s_now);
+    intro_hold(true);
+    s_now = plat_now_us();                               // das Vorbereiten hat Zeit gekostet
+    intro_step(s_now);
+    gfx_render(intro_frame);
+    set_light(0);                                        // das Licht faehrt in der Animation hoch
 }
 
 // ---------------------------------------------------------------- Konsole: status

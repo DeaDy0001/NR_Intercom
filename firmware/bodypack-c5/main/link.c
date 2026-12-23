@@ -576,8 +576,10 @@ static void link_task(void *arg)
         }
         com_status_t cs;
         com_get_status(&cs);
-        if (cs.rev != sent_rev || s_send_channels || now - last_ch > 5000000) {
+        static int sent_state = -1;                    // Zustandswechsel sofort melden, nicht erst nach 1 s
+        if (cs.rev != sent_rev || (int)cs.state != sent_state || s_send_channels || now - last_ch > 5000000) {
             sent_rev = cs.rev;
+            sent_state = (int)cs.state;
             s_send_channels = false;
             last_ch = now;
             send_com();

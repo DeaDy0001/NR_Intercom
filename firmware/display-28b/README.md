@@ -328,3 +328,10 @@ ESP-IDF 5.5. Einstellungen unter `idf.py menuconfig` → **NR Display 2.8B** (Pi
   [FatihErtugral/esp32s3-waveshare-2.8-touch-lcd](https://github.com/FatihErtugral/esp32s3-waveshare-2.8-touch-lcd) und
   [EA7JRS/APRS-LoRa-Plus-Display](https://github.com/EA7JRS/APRS-LoRa-Plus-Display) (beide enthalten dieselbe Folge)
 - Schrift: Inter, SIL Open Font License 1.1
+
+## Start
+
+Nach der Animation bleibt das Logo stehen und zeigt „Verbinde …“, bis der Bodypack am Server angemeldet ist. Dann blendet es in die
+Oberfläche über. Ohne Server: **10 Sekunden irgendwo berühren** öffnet System mit den Einstellungen. Fehlt PIN, Passwort oder WLAN, geht es
+gleich zur Eingabe. Tasten überspringen den Start nicht (der Einschaltknopf wird beim Hochfahren ja gerade losgelassen).
+System → Info zeigt den Grund des letzten Starts, `lcd status` zusätzlich die Bildrate der Animation.

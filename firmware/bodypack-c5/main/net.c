@@ -7,6 +7,7 @@
 #include "esp_netif.h"
 #include "esp_event.h"
 #include "esp_log.h"
+#include "nvs.h"
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -32,13 +33,49 @@ void net_set_antenna(bool external)
              CONFIG_NRB_PIN_ANT_SW, lvl);
 }
 
+// Zuletzt benutzter Kanal: alle 5-GHz-Kanaele abzusuchen dauert mehrere Sekunden (DFS-Kanaele nur lauschend).
+// Der erste Versuch beginnt deshalb dort und nimmt den ersten passenden AP; klappt er nicht, folgt die volle Suche.
+typedef struct { char ssid[33]; uint8_t channel; } last_t;
+static last_t s_last;
+static volatile bool s_quick;      // Konfiguration "schnell" ist gesetzt
+
+static void sta_config(wifi_config_t *wc, bool quick)
+{
+    memset(wc, 0, sizeof(*wc));
+    strlcpy((char *)wc->sta.ssid, g_set.ssid, sizeof(wc->sta.ssid));
+    strlcpy((char *)wc->sta.password, g_set.pass, sizeof(wc->sta.password));
+    wc->sta.scan_method = quick ? WIFI_FAST_SCAN : WIFI_ALL_CHANNEL_SCAN;
+    wc->sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;      // staerksten AP waehlen
+    wc->sta.threshold.authmode = g_set.pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    wc->sta.pmf_cfg.capable = true;
+    wc->sta.rm_enabled = 1;    // 802.11k
+    wc->sta.btm_enabled = 1;   // 802.11v
+    wc->sta.ft_enabled = 1;    // 802.11r
+    if (quick) {
+        wc->sta.channel = s_last.channel;
+        wc->sta.threshold.rssi = -75;                     // zu schwach: lieber alle Kanaele absuchen
+    }
+}
+
+void net_remember(void)
+{
+    wifi_ap_record_t ap;
+    if (!s_connected || esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return;
+    if (s_last.channel == ap.primary && !strcmp(s_last.ssid, g_set.ssid)) return;
+    memset(&s_last, 0, sizeof(s_last));
+    strlcpy(s_last.ssid, g_set.ssid, sizeof(s_last.ssid));
+    s_last.channel = ap.primary;
+    nvs_handle_t h;
+    if (nvs_open("net", NVS_READWRITE, &h) != ESP_OK) return;
+    if (nvs_set_blob(h, "last", &s_last, sizeof(s_last)) == ESP_OK) nvs_commit(h);
+    nvs_close(h);
+}
+
 static volatile bool s_scanning;   // waehrend des Scans nicht automatisch neu verbinden
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        if (g_set.ssid[0]) esp_wifi_connect();
-    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
         wifi_event_sta_connected_t *ev = data;
         if (memcmp(s_last_bssid, ev->bssid, 6) != 0 && s_last_bssid[0] | s_last_bssid[1] | s_last_bssid[2]) {
             s_roams++;
@@ -52,6 +89,12 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         if (s_connected) s_disconnects++;
         s_connected = false;
         ESP_LOGW(TAG, "getrennt (Grund %d), verbinde neu ...", ev->reason);
+        if (s_quick) {                                    // ab jetzt alle Kanaele, staerkster AP
+            s_quick = false;
+            wifi_config_t wc;
+            sta_config(&wc, false);
+            esp_wifi_set_config(WIFI_IF_STA, &wc);
+        }
         if (g_set.ssid[0] && !s_scanning) esp_wifi_connect();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *ev = data;
@@ -76,24 +119,25 @@ esp_err_t net_init(void)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
 
     net_set_antenna(g_set.ant_ext);
+    nvs_handle_t h;
+    if (nvs_open("net", NVS_READONLY, &h) == ESP_OK) {
+        size_t n = sizeof(s_last);
+        if (nvs_get_blob(h, "last", &s_last, &n) != ESP_OK || n != sizeof(s_last)) memset(&s_last, 0, sizeof(s_last));
+        nvs_close(h);
+    }
     return net_connect();
 }
 
 esp_err_t net_connect(void)
 {
-    wifi_config_t wc = { 0 };
-    strlcpy((char *)wc.sta.ssid, g_set.ssid, sizeof(wc.sta.ssid));
-    strlcpy((char *)wc.sta.password, g_set.pass, sizeof(wc.sta.password));
-    wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;          // staerksten AP waehlen
-    wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
-    wc.sta.threshold.authmode = g_set.pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
-    wc.sta.pmf_cfg.capable = true;
-    wc.sta.rm_enabled = 1;    // 802.11k
-    wc.sta.btm_enabled = 1;   // 802.11v
-    wc.sta.ft_enabled = 1;    // 802.11r
-
+    const bool in_band = g_set.band == BAND_AUTO || (s_last.channel > 14) == (g_set.band == BAND_5G);
+    const bool quick = g_set.ssid[0] && s_last.channel && in_band && !strcmp(s_last.ssid, g_set.ssid);
+    wifi_config_t wc;
+    sta_config(&wc, quick);
+    s_quick = false;
     esp_wifi_stop();
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
+    s_quick = quick;
 
     wifi_band_mode_t bm = WIFI_BAND_MODE_AUTO;
     if (g_set.band == BAND_5G) bm = WIFI_BAND_MODE_5G_ONLY;
@@ -110,8 +154,16 @@ esp_err_t net_connect(void)
     } else {
         ESP_LOGI(TAG, "verbinde mit '%s' (Band: %s) ...", g_set.ssid,
                  g_set.band == BAND_5G ? "5 GHz" : g_set.band == BAND_2G ? "2,4 GHz" : "auto");
+        if (quick) ESP_LOGI(TAG, "zuerst auf Kanal %d", s_last.channel);
+        err = esp_wifi_connect();                         // erst jetzt: Band und Kanal stehen fest
+        if (err != ESP_OK) ESP_LOGW(TAG, "Verbindungsversuch: %s", esp_err_to_name(err));
     }
     return ESP_OK;
+}
+
+void net_kick(void)
+{
+    if (!s_connected && !s_scanning && g_set.ssid[0]) esp_wifi_connect();     // laeuft schon einer: der Aufruf bewirkt nichts
 }
 
 bool net_is_connected(void)

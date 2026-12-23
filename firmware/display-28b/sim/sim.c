@@ -375,6 +375,31 @@ int main(int argc, char **argv)
     snprintf(srvs[1].ip, 16, "192.168.10.31"); srvs[1].port = 3002; snprintf(srvs[1].name, 24, "NR_Com Backup"); snprintf(srvs[1].project, 32, "Probe");
     nsrv = 2;
 
+    if (argc > 2 && !strncmp(argv[2], "start", 5)) {    // Start: wartet auf die Verbindung (start = Server kommt, startx = kommt nie)
+        const bool never = argv[2][5] == 'x';
+        sim_intro = true;
+        st.online = st.wifi = false; st.com_state = COM_ST_OFF; const int nch0 = nch; nch = 0;
+        const int64_t t0 = now_us;
+        ui_init();
+        ui_key(KEY_PWR, 1);                             // Loslassen des Einschaltknopfs darf nichts ueberspringen
+        int last_bl = -1, dark = 0, lit = 0;
+        for (int ms = 0; ms < (never ? 26000 : 9000); ms += 100) {
+            if (ms == 1000) { st.online = true; st.com_state = COM_ST_NOWIFI; }
+            if (ms == (never ? 7000 : 5500)) { st.wifi = true; st.com_state = COM_ST_SEARCH; }
+            if (ms == 6500 && !never) { st.com_state = COM_ST_ONLINE; }
+            if (ms == 6700 && !never) nch = nch0;
+            if (never && ms == 13000) tp(TP_DOWN, 200, 300);
+            if (never && ms == 24000) tp(TP_UP, 200, 300);
+            run(100);
+            if (sim_bl > 20) lit = 1;
+            if (lit && sim_bl < 5 && last_bl >= 5) dark++;
+            last_bl = sim_bl;
+            char n[32]; snprintf(n, sizeof(n), "s%05d", ms + 100);
+            if ((ms + 100) % 500 == 0) shot(n);
+        }
+        printf("Licht zwischendurch aus: %d-mal (Soll 0 oder 1: Uebergang zur Oberflaeche), %.1f s\n", dark, (double)(now_us - t0) / 1e6);
+        return 0;
+    }
     if (argc > 2 && !strcmp(argv[2], "intro")) {        // Startanimation Bild fuer Bild (30 Bilder/s)
         sim_intro = true;
         ui_init();
@@ -391,7 +416,7 @@ int main(int argc, char **argv)
         return 0;
     }
     ui_init();
-    run(300);
+    run(2500);
     shot("01-kanaele");
 
     tp(TP_DOWN, 363, 262); run(120);              // TALK auf "Licht" halten

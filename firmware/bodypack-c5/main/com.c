@@ -205,7 +205,7 @@ int com_discover(com_server_t *out, int max, int ms)
     int n = 0;
     int64_t end = esp_timer_get_time() + (int64_t)ms * 1000, next_send = 0;
     char buf[300];
-    while (esp_timer_get_time() < end) {
+    while (esp_timer_get_time() < end && n < max) {      // alle gewuenschten Server gefunden: nicht weiter warten
         int64_t now = esp_timer_get_time();
         if (now >= next_send) {                          // alle 500 ms wiederholen (UDP kann verloren gehen)
             next_send = now + 500000;
@@ -1052,7 +1052,14 @@ static void com_task(void *arg)
         s_restart = false;
         s_relogin = false;
         if (!g_set.com_on) { set_state(COM_OFF, ""); nap(2000); continue; }
-        if (!net_is_connected()) { set_state(COM_NO_WIFI, "warte auf WLAN"); nap(500); continue; }
+        if (!net_is_connected()) {
+            static int64_t t_kick;
+            const int64_t tk = esp_timer_get_time();
+            if (tk - t_kick > 15000000) { if (t_kick) net_kick(); t_kick = tk; }
+            set_state(COM_NO_WIFI, "warte auf WLAN");
+            nap(100);
+            continue;
+        }
         if (!g_set.com_host[0]) strlcpy(g_set.com_host, COM_HOST_AUTO, sizeof(g_set.com_host));
         if (!g_set.com_pin[0]) { set_state(COM_NO_PIN, "PIN am Display eingeben"); nap(60000); continue; }
         if (s_hold) { nap(600000); continue; }    // Zustand IN_USE/REPLACED bleibt stehen, bis das Display antwortet
@@ -1064,14 +1071,14 @@ static void com_task(void *arg)
             http_port = s_srv_port;
         } else if (set_state(COM_SEARCH, autom ? "suche im Netzwerk" : g_set.com_host), !find_server(ip, &http_port)) {
             set_state(COM_SEARCH, autom ? "kein Server im Netzwerk gefunden" : "Servername nicht gefunden");
-            nap(2000);
+            nap(500);
             continue;
         }
         snprintf(s_base, sizeof(s_base), "http://%s:%u/device/v1", ip, http_port);
         snprintf(url, sizeof(url), "%s/hello", s_base);
         if (!s_token[0] && http_req(url, NULL, buf, sizeof(buf), 3000) != 200) {
             set_state(COM_SEARCH, "Server antwortet nicht");
-            nap(3000);
+            nap(1000);
             continue;
         }
 
@@ -1101,7 +1108,7 @@ static void com_task(void *arg)
             if (!login(ip, &rtp_port)) {
                 // PIN oder Passwort falsch: erst nach einer neuen Eingabe wieder versuchen (com_restart weckt)
                 const bool auth = s_st.state == COM_PIN_WRONG || s_st.state == COM_PASSWORD;
-                nap(auth ? 600000 : 3000);
+                nap(auth ? 600000 : 1500);
                 continue;
             }
             strlcpy(s_srv_ip, ip, sizeof(s_srv_ip));
@@ -1114,6 +1121,7 @@ static void com_task(void *arg)
         rtp_set_target(ip, rtp_port);
         if (g_set.mode != MODE_RTP) { g_set.mode = MODE_RTP; audio_set_mode(MODE_RTP); }
         set_state(COM_ONLINE, "");
+        net_remember();
 
         uint32_t since = 0;
         int fails = 0;

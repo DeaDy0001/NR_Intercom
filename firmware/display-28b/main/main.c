@@ -89,6 +89,7 @@ void app_main(void)
 {
     // Flash-Modus-Anforderung ('download') ueberlebt einen Reset: sofort loeschen
     REG_CLR_BIT(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    board_early();                                   // dunkel, bis das erste Bild steht
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());

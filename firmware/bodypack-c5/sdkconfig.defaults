@@ -53,3 +53,6 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 
 # Flash im QIO-Modus: doppelte Lesegeschwindigkeit fuer den Code-Cache (Opus + WLAN aus dem Flash)
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+
+# Schneller im Netz: die vom Router vergebene Adresse nicht noch einmal selbst pruefen (spart ca. 1 s)
+CONFIG_LWIP_DHCP_DOES_NOT_CHECK_OFFERED_IP=y

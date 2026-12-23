@@ -3,8 +3,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Startanimation mit dem NetRock-Logo (ca. 3,8 s). Ein- und Ausblenden ueber die Hintergrundbeleuchtung.
+// Startanimation mit dem NetRock-Logo (ca. 4 s). Ein- und Ausblenden ueber die Hintergrundbeleuchtung.
 void  intro_start(int64_t now_us);
+void  intro_start_logo(int64_t now_us);          // ohne Animation: das fertige Logo einblenden
+void  intro_hold(bool on);                       // true = am Ende beim fertigen Logo stehen bleiben (bis false)
+bool  intro_held(void);                          // steht gerade beim fertigen Logo
 bool  intro_running(void);
 void  intro_skip(int64_t now_us);                // Beruehrung / Taste: gleich zum Ausblenden
 bool  intro_step(int64_t now_us);                // true = jetzt ein neues Bild zeichnen (hoechstens ca. 30/s)

@@ -62,7 +62,10 @@ static void keys_task(void *arg)
     int acc[2] = { 0, 0 };
     int64_t t_down[3] = { 0, 0, 0 };
     bool is_long[3] = { false, false, false };
-    read_port(&last);
+    // Beim Einschalten ist die Ein/Aus-Taste noch gedrueckt: alles, was jetzt gehalten wird, zaehlt erst nach dem Loslassen
+    bool ignore[3];
+    for (int i = 0; i < 10 && !read_port(&last); i++) vTaskDelay(pdMS_TO_TICKS(5));
+    for (int b = 0; b < 3; b++) ignore[b] = !((last >> BTN_BIT[b]) & 1);
     while (1) {
         xSemaphoreTake(s_sem, pdMS_TO_TICKS(20));
         unsigned v;
@@ -85,6 +88,7 @@ static void keys_task(void *arg)
         }
         for (int b = 0; b < 3; b++) {                     // Taster schalten nach GND
             const bool down = !((v >> BTN_BIT[b]) & 1), was = !((last >> BTN_BIT[b]) & 1);
+            if (ignore[b]) { if (!down) ignore[b] = false; continue; }
             if (down && !was) { t_down[b] = now; is_long[b] = false; }
             else if (down && !is_long[b] && now - t_down[b] > (b == 2 ? 2000000 : 600000))   // Ein/Aus: 2 s
                 { is_long[b] = true; send(T_LONG[b], 1); }

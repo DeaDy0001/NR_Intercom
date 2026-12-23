@@ -37,9 +37,11 @@
 #define T_LAS3    2.92f
 #define T_TAG0    2.88f             // I N T E R C O M
 #define T_GLINT0  3.10f             // Sternglitzer
-#define T_EXIT0   3.75f             // Logo zoomt heran und verblasst
-#define T_DARK0   3.88f             // Licht geht aus
-#define T_END     4.15f
+#define T_HOLD    3.84f             // alles steht: hier wartet der Start auf die Verbindung
+#define T_EXIT0   4.00f             // Logo zoomt heran und verblasst
+#define T_DARK0   4.13f             // Licht geht aus
+#define T_END     4.40f
+#define MAX_STEP  66000             // dauert ein Bild laenger, laeuft die Animation langsamer statt zu springen
 
 // Aufbau (Hochformat 480 x 640)
 #define ICON_Y   130
@@ -51,7 +53,8 @@
 
 typedef struct { float x, y, vx, vy, life, max; uint8_t kind; } spark_t;   // kind 0 = Explosion, 1 = Laser
 
-static bool s_run;
+static bool s_run, s_hold, s_held, s_logo_only;
+static int64_t s_real0;
 static int64_t s_t0, s_last;
 static float s_t, s_dt;                                 // Zeit seit dem Start, Dauer des letzten Bildes (Sekunden)
 static uint8_t s_fx[DISP_W], s_fy[DISP_H];              // Verlauf des Hintergrunds (getrennt in x und y)
@@ -172,7 +175,9 @@ void intro_start(int64_t now_us)
     s_rng = 0x2F6E2B1u;
     s_burst_done = false;
     s_run = true;
-    s_t0 = now_us;
+    s_hold = s_held = s_logo_only = false;
+    s_t0 = s_real0 = now_us;
+    s_ran_us = 0;
     s_last = 0;
     s_t = 0;
     s_frames = s_sum_us = s_max_us = 0;
@@ -182,6 +187,15 @@ void intro_start(int64_t now_us)
     gfx_invalidate_all();
 }
 
+void intro_start_logo(int64_t now_us)
+{
+    intro_start(now_us);
+    s_logo_only = true;
+    s_burst_done = true;
+}
+
+void intro_hold(bool on) { s_hold = on; }
+bool intro_held(void) { return s_run && s_held; }
 bool intro_running(void) { return s_run; }
 
 void intro_skip(int64_t now_us)
@@ -198,11 +212,13 @@ void intro_skip(int64_t now_us)
 float intro_light(void)
 {
     if (!s_run) return 1.0f;
-    return ease_out(phase(s_t, 0.0f, T_LIGHT1)) * (1.0f - ease_io(phase(s_t, T_DARK0, T_END)));
+    const float on = s_logo_only ? (float)(s_last - s_real0) / 1e6f : s_t;
+    return ease_out(phase(on, 0.0f, T_LIGHT1)) * (1.0f - ease_io(phase(s_t, T_DARK0, T_END)));
 }
 
 void intro_note_frame(uint32_t us)
 {
+    if (s_held || s_logo_only) return;                   // gezaehlt wird nur die Animation
     s_frames++;
     s_sum_us += us;
     if (us > s_max_us) s_max_us = us;
@@ -350,9 +366,17 @@ bool intro_step(int64_t now_us)
     if (s_last && now_us - s_last < 33000) return false;          // hoechstens ca. 30 Bilder/s
     const bool first = !s_last;
     s_dt = first ? 0.0f : clampf((float)(now_us - s_last) / 1e6f, 0.0f, 0.1f);
+    if (first) s_t0 = now_us - (s_logo_only ? (int64_t)(T_HOLD * 1e6f) : 0);
+    else if (now_us - s_last > MAX_STEP) s_t0 += now_us - s_last - MAX_STEP;
     s_last = now_us;
     s_t = (float)(now_us - s_t0) / 1e6f;
-    s_ran_us = now_us - s_t0;
+    s_held = s_hold && s_t >= T_HOLD;
+    if (s_held) {
+        s_t = T_HOLD;
+        s_t0 = now_us - (int64_t)(T_HOLD * 1e6f);
+    } else if (s_t < T_HOLD) {
+        s_ran_us = now_us - s_real0;
+    }
     if (s_t >= T_END) {
         s_run = false;
         fast_free(s_glow_box, &logo_box_glow);

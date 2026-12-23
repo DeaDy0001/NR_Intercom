@@ -322,6 +322,16 @@ void board_backlight(int percent)
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
 }
 
+void board_early(void)
+{
+#if CONFIG_NRD_BL_INVERT
+    gpio_set_level(PIN_BL, 1);
+#else
+    gpio_set_level(PIN_BL, 0);
+#endif
+    gpio_set_direction(PIN_BL, GPIO_MODE_OUTPUT);
+}
+
 esp_err_t board_init(void)
 {
     // I2C
