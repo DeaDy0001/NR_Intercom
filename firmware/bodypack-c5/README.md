@@ -9,8 +9,12 @@ gefunden = Trägerplatine, sonst Testaufbau mit WM8960-Board.
 
 1. **Akku und Headset noch nicht anstecken.** USB nur von Laptop, USB-Hub oder einfachem 5-V-Netzteil: Bis die neue Firmware
    läuft, kann der Lader U3 von Schnellladegeräten 9/12 V anfordern, U1 und U2 vertragen das nicht.
-2. Beide ESPs bleiben stecken, die USB-Buchse der Platine verbindet beide (R63 muss entfernt sein).
-3. `NR-Intercom.bat` starten: `ports` (zwei Anschlüsse?), einmalig `display lcd`, dann `update`.
+2. **Neuer, leerer C5:** Er startet ohne Programm ständig neu, sein COM-Port verschwindet dabei immer wieder. Deshalb einmal
+   einzeln aufspielen: C5 von der Platine nehmen, **BOOT** halten, sein eigenes USB-Kabel anstecken, BOOT loslassen, dann
+   `c5 update`. Danach Kabel ab- und wieder anstecken. WLAN und Zugangsdaten sind neu einzugeben (sie liegen im C5).
+3. Das Display ebenso einzeln über seine eigene USB-Buchse: `lcd update`. Danach zuerst nur den C5, dann beide auf die Platine
+   stecken. Die USB-Buchse der Platine verbindet beide (R63 muss entfernt sein), spätere Updates gehen darüber mit `update`.
+   Ohne Akku nimmt der Lader am Laptop nur etwa 500 mA. Fallen beide Ports immer wieder weg, reicht das vermutlich nicht.
 4. `c5 platine` zeigt Spannungen, Lader, Codec und Tasten.
 
 | Befehl | Wirkung |
