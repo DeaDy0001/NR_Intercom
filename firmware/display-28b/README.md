@@ -21,10 +21,12 @@ Es sind nur **drei Drähte** zwischen Display und C5. Die Namen stehen auf der R
 
 | Display 2.8B (Stiftleiste) | ESP32-C5-Zero | Bedeutung |
 |---|---|---|
-| **TXD** (Pin 3, GPIO43) | **GP3** | Display sendet Befehle |
-| **RXD** (Pin 4, GPIO44) | **GP2** | Display empfängt Status, Kanäle, Pegel |
+| **TXD** (Pin 4, GPIO43) | **GP3** | Display sendet Befehle |
+| **RXD** (Pin 3, GPIO44) | **GP2** | Display empfängt Status, Kanäle, Pegel |
 | **GND** (Pin 1) | **GND** | gemeinsame Masse |
 
+- **Es zählt die Beschriftung am Display.** Laut Waveshare-Schaltplan (J7) ist die Reihenfolge GND, 3V3, **RXD, TXD**. In den Zeichnungen
+  und auf der Trägerplatine V1 sind RXD und TXD vertauscht, die Firmware des C5 gleicht das auf der Platine selbst aus.
 - Vom alten AMOLED-Display umstecken: GPIO4 → **TXD**, GPIO10 → **RXD**, GND → **GND**. Am C5 bleibt alles, wie es ist.
 - Beide Boards bekommen Strom über ihr eigenes USB-Kabel. Keine 5-V- oder 3,3-V-Leitung dazwischen legen.
 - WM8960 und die vier Tasten bleiben am C5 (Plan: [verkabelung-c5-wm8960.png](../../docs/img/verkabelung-c5-wm8960.png)).
@@ -92,8 +94,8 @@ Stiftleiste 2 × 12 (Nummern wie im EasyEDA-Symbol der Trägerplatine):
 |---|---|---|---|---|
 | 1 | GND | | 24 | GND |
 | 2 | 3V3 | | 23 | 3V3 |
-| 3 | **TXD** | | 22 | SDA |
-| 4 | **RXD** | | 21 | SCL |
+| 3 | **RXD** | | 22 | SDA |
+| 4 | **TXD** | | 21 | SCL |
 | 5–9 | GP37 … GP33 (PSRAM, frei lassen) | | 20 | GP16 (Touch-INT) |
 | 10 | GND | | 19 | GP4 |
 | 11 | BAT | | 18 | GP0 (BOOT) |

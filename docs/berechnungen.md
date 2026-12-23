@@ -256,7 +256,7 @@ Quelle: `Platine/ESP32-S3_2.8-Touch-LCD/` (Schaltplan, Maßzeichnung, Datenblät
 | U5 MAX17048 (0x36), U16 TCA9555 (0x27) | bleiben am S3-Bus, keine Überschneidung. |
 | **GP16** | ist am Board der Touch-Interrupt (TP_INT) → nicht benutzen. **/INT von U16 an GP4 (Pin 19).** GP4 hat am Board einen Teiler 200 k / 100 k (BAT_ADC), mit R60 10 k Pull-up unkritisch. |
 | GP0 | Boot-Pin, frei lassen. GP33–37 = PSRAM, nicht benutzen. |
-| TXD/RXD | GP43/GP44 (U0TXD/U0RXD). Das Boot-Protokoll des S3 erscheint beim Start am C5, die Firmware ignoriert es. |
+| TXD/RXD | GP43/GP44 (U0TXD/U0RXD). **Fehler in V1:** Am Display ist Pin 3 = RXD und Pin 4 = TXD, die Platine führt sie andersherum. Der C5 tauscht deshalb auf der Platine GP2/GP3 per Firmware (`link.c`, erkennt die Richtung selbst). An der Platine nichts ändern. Das Boot-Protokoll des S3 erscheint beim Start am C5, die Firmware ignoriert es. |
 | BQ_INT | jetzt an U10 P01 (Expander des C5). Der C5 schickt Ladezustand und Laderstatus per UART an den S3. |
 
 **Maße für den Footprint (Draufsicht Trägerplatine, Ursprung = linke obere Ecke des Boards):**

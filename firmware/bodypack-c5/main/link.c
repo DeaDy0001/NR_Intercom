@@ -69,6 +69,23 @@ static void hex_dec(const char *s, char *out, size_t max)
 static volatile uint32_t s_tx_bytes, s_rx_lines;
 static volatile int64_t s_tx_block_max, s_loop_max, s_rx_last;
 
+// Traegerplatine: Am Display liegen RXD und TXD andersherum als im Platinenplan (3. Stelle RXD, 4. Stelle TXD).
+// Deshalb dort TX = GP3 und RX = GP2. Kommt 7 s lang nichts vom Display, wird die andere Richtung probiert
+// (das Display meldet sich mindestens alle 5 s), nach der ersten gueltigen Zeile bleibt es dabei.
+static bool s_swap, s_dir_known;
+static int64_t s_swap_at;
+
+static void set_pins(bool swap)
+{
+    const int a = CONFIG_NRB_PIN_LINK_TX, b = CONFIG_NRB_PIN_LINK_RX;
+    gpio_reset_pin(a);                                  // Ausgang des alten TX-Pins sicher abschalten
+    gpio_reset_pin(b);
+    uart_set_pin(LINK_UART, swap ? b : a, swap ? a : b, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    gpio_pullup_en(swap ? a : b);                       // offene Leitung darf keinen Zeichenmuell erzeugen
+    s_swap = swap;
+    s_swap_at = esp_timer_get_time();
+}
+
 static void send_line(const char *s)
 {
     const int64_t t0 = esp_timer_get_time();
@@ -82,6 +99,8 @@ static void send_line(const char *s)
 void link_print_stats(void)
 {
     const int64_t now = esp_timer_get_time();
+    printf("Display: %s (TX=GP%d, RX=GP%d)\n", !s_rx_last ? "KEINE DATEN" : now - s_rx_last < 7000000 ? "verbunden" : "VERSTUMMT",
+           s_swap ? CONFIG_NRB_PIN_LINK_RX : CONFIG_NRB_PIN_LINK_TX, s_swap ? CONFIG_NRB_PIN_LINK_TX : CONFIG_NRB_PIN_LINK_RX);
     printf("Display: gesendet %lu Byte, empfangen %lu Zeilen (letzte vor %lld ms), Senden klemmte max %lld ms, "
            "Schleife max %lld ms\n", (unsigned long)s_tx_bytes, (unsigned long)s_rx_lines,
            s_rx_last ? (long long)((now - s_rx_last) / 1000) : -1LL, (long long)(s_tx_block_max / 1000),
@@ -515,6 +534,10 @@ static void link_task(void *arg)
                 line[n] = 0;
                 s_rx_lines++;
                 s_rx_last = esp_timer_get_time();
+                if (!s_dir_known && (!strncmp(line, "GET", 3) || !strncmp(line, "V ver=", 6))) {
+                    s_dir_known = true;
+                    ESP_LOGI(TAG, "Display gefunden (TX=GP%d)", s_swap ? CONFIG_NRB_PIN_LINK_RX : CONFIG_NRB_PIN_LINK_TX);
+                }
                 handle_line(line);
                 n = 0;
             } else if (n < (int)sizeof(line) - 1) {
@@ -522,6 +545,10 @@ static void link_task(void *arg)
             }
         }
         int64_t now = esp_timer_get_time();
+        if (!s_dir_known && hw_is_board() && now - s_swap_at > 7000000) {
+            set_pins(!s_swap);
+            n = 0;
+        }
         static int64_t loop_t;
         if (loop_t && now - loop_t > s_loop_max) s_loop_max = now - loop_t;   // ohne die Wartezeit von 20 ms beim Lesen
         static int64_t last_cpu;
@@ -604,11 +631,10 @@ esp_err_t link_init(void)
     esp_err_t err = uart_driver_install(LINK_UART, 512, 2048, 0, NULL, 0);
     if (err != ESP_OK) return err;
     uart_param_config(LINK_UART, &cfg);
-    uart_set_pin(LINK_UART, CONFIG_NRB_PIN_LINK_TX, CONFIG_NRB_PIN_LINK_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-    // RX mit Pull-up, damit eine offene Leitung keinen Zeichenmuell erzeugt
-    gpio_pullup_en(CONFIG_NRB_PIN_LINK_RX);
+    set_pins(hw_is_board());
     xTaskCreate(link_task, "link", 5120, NULL, 4, NULL);   // HTTP-Abfrage bei der Server-Suche
-    ESP_LOGI(TAG, "Display-Verbindung: UART1 TX=GP%d RX=GP%d, %d Baud", CONFIG_NRB_PIN_LINK_TX,
-             CONFIG_NRB_PIN_LINK_RX, LINK_BAUD);
+    ESP_LOGI(TAG, "Display-Verbindung: UART1 TX=GP%d RX=GP%d, %d Baud",
+             s_swap ? CONFIG_NRB_PIN_LINK_RX : CONFIG_NRB_PIN_LINK_TX,
+             s_swap ? CONFIG_NRB_PIN_LINK_TX : CONFIG_NRB_PIN_LINK_RX, LINK_BAUD);
     return ESP_OK;
 }
