@@ -491,7 +491,7 @@ def platine():
               ("DM", "", "14 DMU", U), ("PSELF", "", "18 PSELF", U), ("GND", "", "GND (Pad)", U)],
              [("D1P", "", "12 DP1", U), ("D1M", "", "11 DM1", U), ("D2P", "", "10 DP2", U), ("D2M", "", "9 DM2", U),
               ("XT", "", "4/3 XI/XO", U)], pitch=46, top=70, nums=False)
-    to_text("U2.PSELF", "R63 10 k → GND (busversorgt)")
+    to_text("U2.PSELF", "R63 nicht bestücken (offen lassen)")
     to_text("U2.XT", "Y2 12 MHz (Last-C intern)")
     to_flag("U2.VBUS", "VBUS", C["pwr"], 150); under("U2.VBUS", "C1 10 µF → GND", 20)
     to_text("U2.V33", "C2 1 µF → GND")

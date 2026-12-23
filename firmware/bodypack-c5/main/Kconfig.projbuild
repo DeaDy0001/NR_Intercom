@@ -46,6 +46,9 @@ menu "NR Bodypack"
         config NRB_PIN_LED
             int "WS2812 RGB-LED"
             default 27
+        config NRB_PIN_LED_CHAIN
+            int "Traegerplatine: LED-Kette der 4 Tasten (WS2812B)"
+            default 7
         config NRB_PIN_ANT_SW
             int "Antennen-Umschalter"
             default 26

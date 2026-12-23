@@ -2,7 +2,8 @@
 #include "audio.h"
 #include "settings.h"
 #include "com.h"
-#include "wm8960.h"
+#include "codec.h"
+#include "hw.h"
 #include "net.h"
 #include "led.h"
 #include "sdkconfig.h"
@@ -20,7 +21,7 @@ static const int s_pins[4] = {
 void console_print_status(void);   // console_cmds.c
 void link_send_key(bool down);     // link.c: Drehgeber-Taster an das Display melden
 #if CONFIG_NRB_PIN_ENC_SW >= 0 && CONFIG_NRB_PIN_ENC_SW == CONFIG_NRB_PIN_LED
-#error "Drehgeber-Taster und LED auf demselben Pin (Traegerplatine: GP7 = LED, dort NRB_PIN_ENC_SW = -1)"
+#error "Drehgeber-Taster und LED auf demselben Pin"
 #endif
 
 static void on_press(int idx)
@@ -38,8 +39,9 @@ static void on_press(int idx)
         ESP_LOGI(TAG, "Modus: %s", mode_name(g_set.mode));
         break;
     case 2:
+        if (hw_is_board()) break;                          // nur ein Mikrofoneingang
         g_set.mic = (g_set.mic + 1) % 3;
-        wm8960_set_mic(g_set.mic, g_set.pga_db, g_set.boost);
+        codec_set_mic(g_set.mic, g_set.pga_db, g_set.boost);
         ESP_LOGI(TAG, "Mikrofon: %s", g_set.mic == MIC_ONBOARD ? "links" : g_set.mic == MIC_JACK ? "rechts" : "beide");
         break;
     case 3:
@@ -55,6 +57,22 @@ static void on_release(int idx)
         if (com_online()) com_talk_all(false);
         else g_talk = false;
     }
+}
+
+// Traegerplatine: LED je Taste. Ruhe = gedimmte Statusfarbe, gedrueckt = weiss, Taste 1 rot beim Sprechen
+static void update_chain(uint32_t tick, int keys)
+{
+    static const uint8_t WARN[3] = { 10, 6, 0 }, IDLE[3] = { 0, 5, 6 }, RED[3] = { 60, 0, 0 }, WHITE[3] = { 40, 40, 40 };
+    uint8_t c[4][3];
+    const bool nowifi = !net_is_connected() && g_set.mode == MODE_RTP;
+    for (int i = 0; i < 4; i++) {
+        const uint8_t *s = nowifi ? WARN : IDLE;
+        if (nowifi && (tick / 100) % 2) s = (const uint8_t[3]){ 0, 0, 0 };
+        if (i == 0 && g_talk && g_set.mode == MODE_RTP) s = RED;
+        else if (keys >> i & 1) s = WHITE;
+        for (int k = 0; k < 3; k++) c[i][k] = s[k];
+    }
+    led_chain_set(c);
 }
 
 static void update_led(uint32_t tick)
@@ -81,9 +99,16 @@ static void buttons_task(void *arg)
     uint8_t enc_hist = 0xFF;
     bool enc_down = false;
     uint32_t tick = 0;
+    const bool board = hw_is_board();
+    int keys = 0;                                          // Traegerplatine: Bit 0..3 gedrueckt
     while (1) {
+        if (board) {
+            const int k = hw_keys();
+            if (k >= 0) keys = k;                          // Lesefehler: alten Stand behalten
+        }
         for (int i = 0; i < 4; i++) {
-            hist[i] = (hist[i] << 1) | (gpio_get_level(s_pins[i]) & 1);
+            const int level = board ? !(keys >> i & 1) : gpio_get_level(s_pins[i]) & 1;
+            hist[i] = (hist[i] << 1) | level;
             if (!pressed[i] && (hist[i] & 0x0F) == 0x00) {        // 4x hintereinander gedrueckt
                 pressed[i] = true;
                 on_press(i);
@@ -94,11 +119,12 @@ static void buttons_task(void *arg)
         }
 #if CONFIG_NRB_PIN_ENC_SW >= 0
         // Taster des Drehgebers am Display (Testaufbau: am Display ist kein Pin dafuer frei)
-        enc_hist = (enc_hist << 1) | (gpio_get_level(CONFIG_NRB_PIN_ENC_SW) & 1);
+        enc_hist = board ? 0xFF : (enc_hist << 1) | (gpio_get_level(CONFIG_NRB_PIN_ENC_SW) & 1);   // Platine: GP7 = LEDs
         if (!enc_down && (enc_hist & 0x0F) == 0x00) { enc_down = true; link_send_key(true); }
         else if (enc_down && (enc_hist & 0x0F) == 0x0F) { enc_down = false; link_send_key(false); }
 #endif
         if (tick % 4 == 0) update_led(tick);
+        if (board && tick % 4 == 2) update_chain(tick, keys);
         tick++;
         vTaskDelay(pdMS_TO_TICKS(5));
     }
@@ -106,6 +132,12 @@ static void buttons_task(void *arg)
 
 esp_err_t buttons_init(void)
 {
+    if (hw_is_board()) {
+        if (led_chain_init(CONFIG_NRB_PIN_LED_CHAIN) != ESP_OK) ESP_LOGW(TAG, "Tasten-LEDs nicht verfuegbar");
+        xTaskCreate(buttons_task, "buttons", 3072, NULL, 6, NULL);
+        ESP_LOGI(TAG, "Tasten ueber U10, LEDs an GPIO %d", CONFIG_NRB_PIN_LED_CHAIN);
+        return ESP_OK;
+    }
     uint64_t mask = 0;
     for (int i = 0; i < 4; i++) mask |= 1ULL << s_pins[i];
 #if CONFIG_NRB_PIN_ENC_SW >= 0

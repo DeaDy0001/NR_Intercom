@@ -1741,7 +1741,7 @@ static void draw_info(void)
     row_info("Verbindung", b, c->online ? C_LISTEN : C_WARN);
     snprintf(b, sizeof(b), "%lu-mal · längste Pause %lu ms", (unsigned long)c->link_lost, (unsigned long)c->gap_max_ms);
     row_info("Abbrüche", b, c->link_lost ? C_WARN : C_TEXT);
-    row_info("Audio-Codec", !c->online ? "–" : c->codec_ok ? "WM8960 ok" : "nicht gefunden", c->codec_ok || !c->online ? C_TEXT : C_TALK);
+    row_info("Audio-Codec", !c->online ? "–" : c->codec_ok ? "ok" : "nicht gefunden", c->codec_ok || !c->online ? C_TEXT : C_TALK);
     snprintf(b, sizeof(b), "%.0f / %.0f dBFS", (double)c->board_db, (double)c->jack_db);
     row_info("Mikrofon L / R", c->online ? b : "–", C_TEXT);
     snprintf(b, sizeof(b), "%lu ms · %lu", (unsigned long)c->clips, (unsigned long)c->xruns);
@@ -3166,6 +3166,13 @@ void ui_key(key_type_t type, int value)
         s_locked = !s_locked;
         inval_status();
         toast(s_locked ? "Touch gesperrt" : "Touch entsperrt");
+        break;
+    case KEY_PWR_LONG:                                     // 2 s gehalten (1), dann losgelassen (0): ausschalten
+        if (value) toast("Loslassen = ausschalten");
+        else {
+            toast("Mit USB bleibt das Ger\u00e4t an");
+            link_set("off", 1);
+        }
         break;
     default: break;
     }

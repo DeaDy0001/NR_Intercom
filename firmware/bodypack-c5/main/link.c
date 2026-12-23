@@ -4,7 +4,8 @@
 #include "link.h"
 #include "settings.h"
 #include "audio.h"
-#include "wm8960.h"
+#include "codec.h"
+#include "hw.h"
 #include "net.h"
 #include "rtp.h"
 #include "com.h"
@@ -205,7 +206,7 @@ static void send_live(void)
              "L jack=%.1f board=%.1f peak=%.1f out=%.1f gateg=%.0f talk=%d codecok=%d wifi=%d rssi=%d ch=%d "
              "g5=%d clip=%lu xrun=%lu cpu=%d ip=%s ssid=%s\n",
              as.rms_jack_db, as.rms_board_db, as.mic_peak_db, as.out_peak_db, as.gate_gain_db, g_talk ? 1 : 0,
-             wm8960_present() ? 1 : 0, ni.connected ? 1 : 0, ni.rssi, ni.channel, ni.band_5g ? 1 : 0,
+             codec_present() ? 1 : 0, ni.connected ? 1 : 0, ni.rssi, ni.channel, ni.band_5g ? 1 : 0,
              (unsigned long)as.clips, (unsigned long)(as.rx_overflows + as.tx_underruns), g_cpu_load,
              ni.connected ? ni.ip : "-", g_set.ssid[0] ? g_set.ssid : "-");
     // Leerzeichen in der SSID wuerden das Format stoeren
@@ -225,10 +226,10 @@ static bool apply(const char *k, int v)
         if (k[0] == 'm') g_set.mic = clampi(v, 0, 2);
         else if (k[0] == 'p') g_set.pga_db = clampi(v, -17, 30);
         else g_set.boost = clampi(v, 0, 3);
-        wm8960_set_mic(g_set.mic, g_set.pga_db, g_set.boost);
+        codec_set_mic(g_set.mic, g_set.pga_db, g_set.boost);
     } else if (!strcmp(k, "vol")) {
         g_set.hp_vol = clampi(v, 0, 100);
-        wm8960_set_hp_volume(g_set.hp_vol);
+        codec_set_hp_volume(g_set.hp_vol);
     } else if (!strcmp(k, "rxgain")) {
         g_set.rx_gain_db = clampi(v, 0, 24);
         audio_set_rx_gain(g_set.rx_gain_db);
@@ -255,6 +256,9 @@ static bool apply(const char *k, int v)
         g_set.jb_ms = clampi(v, 5, 300);
     } else if (!strcmp(k, "latch")) {
         g_set.ptt_latch = v ? 1 : 0;
+    } else if (!strcmp(k, "off")) {                     // Ein/Aus-Taste lange gedrueckt (nur Traegerplatine im Akkubetrieb)
+        if (v == 1) hw_power_off();
+        return true;
     } else {
         return false;
     }

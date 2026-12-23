@@ -11,6 +11,9 @@
 #include "settings.h"
 #include "audio.h"
 #include "wm8960.h"
+#include "codec.h"
+#include "aic3204.h"
+#include "hw.h"
 #include "net.h"
 #include "rtp.h"
 #include "nettest.h"
@@ -53,12 +56,13 @@ void console_print_status(void)
     }
     printf("\n       Abbrueche %lu, AP-Wechsel %lu, Antenne %s\n", (unsigned long)ni.disconnects,
            (unsigned long)ni.roams, g_set.ant_ext ? "extern" : "intern");
-    printf("Codec: WM8960 %s (I2C SDA=GP%d, SCL=GP%d, %lu kHz), Schreibfehler %lu, Wiederholungen %lu\n",
-           wm8960_present() ? "gefunden + eingestellt" : "NICHT gefunden",
-           CONFIG_NRB_PIN_I2C_SDA, CONFIG_NRB_PIN_I2C_SCL, (unsigned long)(wm8960_get_i2c_hz() / 1000),
-           (unsigned long)wm8960_write_errors(), (unsigned long)wm8960_i2c_retries());
+    printf("Geraet: %s\n", hw_is_board() ? "Traegerplatine (Details: 'platine')" : "Testaufbau");
+    printf("Codec: %s %s (I2C SDA=GP%d, SCL=GP%d, %lu kHz), Schreibfehler %lu, Wiederholungen %lu\n", codec_name(),
+           codec_present() ? "gefunden + eingestellt" : "NICHT gefunden",
+           CONFIG_NRB_PIN_I2C_SDA, CONFIG_NRB_PIN_I2C_SCL, (unsigned long)(hw_is_board() ? 100 : wm8960_get_i2c_hz() / 1000),
+           (unsigned long)codec_errors(), (unsigned long)wm8960_i2c_retries());
     printf("Audio: Modus %s, Mic %s (PGA %+d dB, Boost %d), Kopfhoerer %d%% (+%d dB Empfang), Mithoerton %d%%, Talk %s\n",
-           mode_name(g_set.mode), g_set.mic == MIC_ONBOARD ? "links (LINPUT1)" : g_set.mic == MIC_JACK ? "rechts (RINPUT1)" : "beide (Test)", g_set.pga_db,
+           mode_name(g_set.mode), hw_is_board() ? "XLR/Klinke" : g_set.mic == MIC_ONBOARD ? "links (LINPUT1)" : g_set.mic == MIC_JACK ? "rechts (RINPUT1)" : "beide (Test)", g_set.pga_db,
            g_set.boost, g_set.hp_vol, g_set.rx_gain_db, g_set.sidetone, g_talk ? "AN" : "aus");
     printf("       Pegel Mic %.1f dBFS, Ausgang %.1f dBFS, Bloecke %lu, I2S-Fehler %lu\n",
            as.mic_peak_db, as.out_peak_db, (unsigned long)as.blocks, (unsigned long)as.i2s_errors);
@@ -186,7 +190,7 @@ static int cmd_mic(int argc, char **argv)
     g_set.mic = !strcmp(argv[1], "board") ? MIC_ONBOARD : !strcmp(argv[1], "both") ? MIC_STEREO : MIC_JACK;
     if (argc > 2) g_set.pga_db = (int8_t)atoi(argv[2]);
     if (argc > 3) g_set.boost = (uint8_t)atoi(argv[3]);
-    wm8960_set_mic(g_set.mic, g_set.pga_db, g_set.boost);
+    codec_set_mic(g_set.mic, g_set.pga_db, g_set.boost);
     save();
     return 0;
 }
@@ -233,7 +237,7 @@ static int cmd_vol(int argc, char **argv)
     if (argc < 2) { printf("vol <0..100>\n"); return 1; }
     int v = atoi(argv[1]);
     g_set.hp_vol = v < 0 ? 0 : v > 100 ? 100 : v;
-    wm8960_set_hp_volume(g_set.hp_vol);
+    codec_set_hp_volume(g_set.hp_vol);
     save();
     return 0;
 }
@@ -344,13 +348,14 @@ static int cmd_i2cscan(int argc, char **argv)
     int found = 0;
     for (int a = 0x08; a < 0x78; a++) {
         if (i2c_master_probe(g_i2c_bus, a, 20) == ESP_OK) {
-            printf("  0x%02X%s\n", a, a == 0x1A ? "  <- WM8960" : "");
+            printf("  0x%02X%s\n", a, a == 0x1A ? "  <- WM8960" : a == 0x18 ? "  <- U9 Codec AIC3204" : a == 0x20 ? "  <- U10 Tasten/Schalter" :
+                   a == 0x6A ? "  <- U3 Lader BQ25895" : "");
             found++;
         }
     }
     if (!found) {
         printf("  keine Geraete gefunden: SDA/SCL vertauscht oder nicht verbunden, 3V3/GND am WM8960 pruefen\n");
-    } else if (!wm8960_present()) {
+    } else if (!hw_is_board() && !wm8960_present()) {
         printf("  WM8960 antwortet jetzt -> 'codec' eingeben (stellt ihn ohne Neustart ein).\n");
     }
     if (!found) {
@@ -362,6 +367,11 @@ static int cmd_i2cscan(int argc, char **argv)
 // WM8960 (erneut) einstellen, ohne Neustart
 static bool codec_setup(void)
 {
+    if (hw_is_board()) {
+        const esp_err_t e = codec_init(g_i2c_bus);
+        printf("%s: %s\n", codec_name(), e == ESP_OK ? "eingestellt" : "antwortet nicht, Analogversorgung ist wieder aus");
+        return e == ESP_OK;
+    }
     if (wm8960_init(g_i2c_bus) != ESP_OK) {
         printf("WM8960 antwortet nicht -> 'i2cdiag' eingeben\n");
         return false;
@@ -396,6 +406,7 @@ static int scan_bus(int sda, int scl, bool *wm)
 static int cmd_i2cdiag(int argc, char **argv)
 {
     const int sda = CONFIG_NRB_PIN_I2C_SDA, scl = CONFIG_NRB_PIN_I2C_SCL;
+    if (hw_is_board()) { printf("nur fuer den Testaufbau -> 'platine' eingeben\n"); return 0; }
     if (wm8960_present()) {
         printf("WM8960 wurde beim Start gefunden, I2C ist in Ordnung.\n");
         return 0;
@@ -451,6 +462,7 @@ static int cmd_codec(int argc, char **argv)
 static int cmd_i2ctest(int argc, char **argv)
 {
     if (!g_i2c_bus) { printf("I2C-Bus nicht aktiv\n"); return 1; }
+    if (hw_is_board()) { printf("nur fuer den Testaufbau -> 'platine' eingeben\n"); return 0; }
     const int n = 100;
     wm8960_detach();
     printf("I2C-Test: je %d x Adresse 0x1A abfragen und %d x schreiben\n", n, n);
@@ -557,8 +569,47 @@ static int cmd_download(int argc, char **argv)
     return 0;
 }
 
+static int cmd_platine(int argc, char **argv)
+{
+    hw_print();
+    return 0;
+}
+
+static int cmd_p48(int argc, char **argv)
+{
+    if (!hw_is_board()) { printf("nur auf der Traegerplatine\n"); return 1; }
+    if (argc < 2) { printf("p48 on|off  Phantomspeisung 48 V (aktuell %s, nach jedem Start aus)\n", hw_p48_on() ? "AN" : "aus"); return 1; }
+    codec_mute(true);
+    const esp_err_t e = hw_p48(!strcmp(argv[1], "on"));
+    codec_mute(false);
+    printf("Phantomspeisung %s%s\n", hw_p48_on() ? "AN" : "aus", e == ESP_OK ? "" : " - nicht geschaltet (Akku zu leer oder U10 antwortet nicht)");
+    return e == ESP_OK ? 0 : 1;
+}
+
+static int cmd_motor(int argc, char **argv)
+{
+    if (hw_motor(true) != ESP_OK) { printf("nur auf der Traegerplatine\n"); return 1; }
+    vTaskDelay(pdMS_TO_TICKS(300));
+    hw_motor(false);
+    return 0;
+}
+
+static int cmd_aus(int argc, char **argv)
+{
+    const esp_err_t e = hw_power_off();
+    printf("%s\n", e == ESP_OK ? "schaltet aus" : e == ESP_ERR_INVALID_STATE ? "USB steckt: die Platine bleibt an" : "geht hier nicht");
+    return 0;
+}
+
 static int cmd_reg(int argc, char **argv)
 {
+    if (hw_is_board()) {
+        if (argc < 3) { printf("reg <seite dez> <register dez> [wert hex]  (TLV320AIC3204)\n"); return 1; }
+        const int p = atoi(argv[1]), rg = atoi(argv[2]);
+        if (argc > 3) aic3204_write(p, rg, (int)strtol(argv[3], NULL, 16) & 0xFF);
+        printf("S%d R%d = 0x%02X\n", p, rg, aic3204_read(p, rg) & 0xFF);
+        return 0;
+    }
     if (argc < 3) { printf("reg <nr hex> <wert hex>  (WM8960 direkt schreiben)\n"); return 1; }
     uint8_t r = (uint8_t)strtol(argv[1], NULL, 16);
     uint16_t v = (uint16_t)strtol(argv[2], NULL, 16);
@@ -610,10 +661,14 @@ void console_cmds_register(void)
         { .command = "com",     .help = "Intercom (NR_Com): com | com server <ip> [port] | com pin <pin> | com on|off | com join <nr>", .func = cmd_com },
         { .command = "otacode", .help = "Update-Code fuer Updates ueber WLAN: otacode <code>", .func = cmd_otacode },
         { .command = "download", .help = "Flash-Modus (Update ohne BOOT-Taste, nutzt NR-Intercom.bat)", .func = cmd_download },
-        { .command = "codec",   .help = "WM8960 neu einstellen (ohne Neustart)", .func = cmd_codec },
+        { .command = "platine", .help = "Traegerplatine pruefen: Spannungen, Lader, Codec, Tasten", .func = cmd_platine },
+        { .command = "p48",     .help = "Phantomspeisung 48 V: p48 on|off", .func = cmd_p48 },
+        { .command = "motor",   .help = "Vibrationsmotor kurz einschalten", .func = cmd_motor },
+        { .command = "aus",     .help = "Geraet ausschalten (Akkubetrieb)", .func = cmd_aus },
+        { .command = "codec",   .help = "Codec neu einstellen (ohne Neustart)", .func = cmd_codec },
         { .command = "i2ctest", .help = "I2C-Qualitaet messen (100/50/20/10 kHz)", .func = cmd_i2ctest },
         { .command = "i2cscan", .help = "I2C-Bus absuchen (WM8960 = 0x1A)", .func = cmd_i2cscan },
-        { .command = "reg",     .help = "WM8960-Register schreiben: reg <nr> <wert> (hex)", .func = cmd_reg },
+        { .command = "reg",     .help = "Codec-Register: reg <nr> <wert> (hex), Platine: reg <seite> <register> [wert hex]", .func = cmd_reg },
         { .command = "log",     .help = "Log-Ausgaben: log on|off", .func = cmd_log },
         { .command = "factory", .help = "Werkseinstellungen", .func = cmd_factory },
         { .command = "restart", .help = "Neustart", .func = cmd_restart },

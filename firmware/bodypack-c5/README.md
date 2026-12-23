@@ -1,4 +1,35 @@
-# Bodypack-Firmware ESP32-C5 (Phase 1: Hardware- und Funktest)
+# Bodypack-Firmware ESP32-C5
+
+Dieselbe Datei läuft auf der **Trägerplatine** und im **Testaufbau**. Beim Start sucht der C5 den Baustein U10 (I2C 0x20):
+gefunden = Trägerplatine, sonst Testaufbau mit WM8960-Board.
+
+## Trägerplatine in Betrieb nehmen
+
+> Der Platinenteil ist gebaut und mit nachgebildeten Bausteinen am PC geprüft, aber **noch nicht auf der echten Platine gelaufen**.
+
+1. **Akku und Headset noch nicht anstecken.** USB nur von Laptop, USB-Hub oder einfachem 5-V-Netzteil: Bis die neue Firmware
+   läuft, kann der Lader U3 von Schnellladegeräten 9/12 V anfordern, U1 und U2 vertragen das nicht.
+2. Beide ESPs bleiben stecken, die USB-Buchse der Platine verbindet beide (R63 muss entfernt sein).
+3. `NR-Intercom.bat` starten: `ports` (zwei Anschlüsse?), einmalig `display lcd`, dann `update`.
+4. `c5 platine` zeigt Spannungen, Lader, Codec und Tasten.
+
+| Befehl | Wirkung |
+|---|---|
+| `c5 platine` | Selbsttest: U10, Tasten, Schalter, Codec U9, Lader U3, Spannungen |
+| `c5 p48 on` / `off` | Phantomspeisung 48 V, nach jedem Start aus |
+| `c5 motor` | Vibrationsmotor 0,3 s |
+| `c5 aus` | Gerät ausschalten (nur ohne USB) |
+| `c5 reg <seite> <register> [wert]` | Codec-Register lesen oder schreiben |
+
+- **Ein/Aus (S1):** Mit USB ist die Platine immer an. Im Akkubetrieb: kurz drücken = Touch sperren, 2 s halten und loslassen =
+  ausschalten, etwa 2 s drücken = einschalten.
+- **Einschaltfolge:** alles aus → Lader einstellen → I2S-Takt → ±5 V → Codec → 0,6 s später Kopfhörerverstärker.
+  Antwortet der Codec nicht, wird die Analogversorgung wieder abgeschaltet.
+- **Akku:** unter 3,4 V geht die Phantomspeisung aus, unter 3,2 V schaltet das Gerät ab.
+- **Tasten 1 bis 4** haben dieselbe Funktion wie im Testaufbau, außer Taste 3 (nur ein Mikrofoneingang).
+- Noch nicht enthalten: Dock (LAN), höherer Eingangsstrom am Dock, Vibration bei Ruf.
+
+# Testaufbau
 
 Diese Firmware läuft auf dem **Waveshare ESP32-C5-Zero** zusammen mit dem vorhandenen **Waveshare WM8960 Audio Board**.
 Damit lässt sich testen:

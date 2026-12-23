@@ -2,6 +2,8 @@
 #include <string.h>
 #include "audio.h"
 #include "settings.h"
+#include "hw.h"
+#include "codec.h"
 #include "sdkconfig.h"
 #include "driver/i2s_std.h"
 #include "esp_log.h"
@@ -93,6 +95,8 @@ static void audio_task(void *arg)
     const float g_rel = 0.00014f;  // Gate schliesst in ~150 ms
     const float env_a = 0.1f * AUDIO_BLOCK_MS;   // Huellkurve ~10 ms
     int gate_hold = 0;
+    const bool board = hw_is_board();
+    int32_t dc = 0;
 
     while (1) {
         size_t got = 0;
@@ -105,8 +109,8 @@ static void audio_task(void *arg)
                 int64_t now = esp_timer_get_time();
                 if (now - last_warn > 5000000) {   // hoechstens alle 5 s melden
                     last_warn = now;
-                    ESP_LOGW(TAG, "kein I2S-Takt vom WM8960 (Codec per I2C erreichbar? 'i2cscan' / CLK->GP%d, WS->GP%d pruefen)",
-                             CONFIG_NRB_PIN_I2S_BCLK, CONFIG_NRB_PIN_I2S_WS);
+                    ESP_LOGW(TAG, "kein I2S-Takt (%s, per I2C erreichbar? 'i2cscan' / BCLK GP%d, WS GP%d pruefen)",
+                             codec_name(), CONFIG_NRB_PIN_I2S_BCLK, CONFIG_NRB_PIN_I2S_WS);
                 }
             }
             continue;
@@ -114,6 +118,15 @@ static void audio_task(void *arg)
         int64_t t0 = esp_timer_get_time();
 
         // Mikrofon-Kanal waehlen: LINPUT1 = linker I2S-Kanal, RINPUT1 = rechter
+        // Traegerplatine: ein Mikrofon am linken Kanal. Auf beide Kanaele legen (dann stimmen Pegelanzeige und
+        // "beide"-Test) und den Gleichanteil abziehen (Hochpass ca. 15 Hz), den der AIC3204 sonst durchlaesst.
+        if (board) {
+            for (int i = 0; i < AUDIO_BLOCK; i++) {
+                const int32_t x = (int32_t)in[2 * i] * 16384;
+                dc += (x - dc) >> 9;
+                in[2 * i] = in[2 * i + 1] = sat16((x - dc) >> 14);
+            }
+        }
         const int ch = (g_set.mic == MIC_ONBOARD) ? 0 : 1;
         int32_t mpk = 0;
         int64_t sl = 0, sr = 0;
@@ -236,8 +249,9 @@ esp_err_t audio_init(void)
     g_play_stream = xStreamBufferCreate(AUDIO_RATE * AUDIO_PLAY_RING_MS / 1000 * sizeof(int16_t), 1);
     if (!g_tx_stream || !g_play_stream) return ESP_ERR_NO_MEM;
 
-    // ESP32 = I2S-Slave, WM8960 liefert BCLK und WS
-    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_SLAVE);
+    // Testaufbau: ESP32 = Slave, der WM8960 liefert BCLK und WS. Traegerplatine: ESP32 = Master, der AIC3204 folgt.
+    const bool master = hw_is_board();
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, master ? I2S_ROLE_MASTER : I2S_ROLE_SLAVE);
     chan_cfg.dma_desc_num = AUDIO_DMA_DESC;
     chan_cfg.dma_frame_num = AUDIO_BLOCK;
     chan_cfg.auto_clear = true;
@@ -268,7 +282,7 @@ esp_err_t audio_init(void)
     audio_set_rx_gain(g_set.rx_gain_db);
     // hoechste Prioritaet: bei nur 4 ms Puffer darf WLAN den Audio-Task nicht aufhalten
     xTaskCreate(audio_task, "audio", 4096, NULL, configMAX_PRIORITIES - 1, NULL);
-    ESP_LOGI(TAG, "I2S Slave aktiv: BCLK=%d WS=%d DIN=%d DOUT=%d, Modus %s",
+    ESP_LOGI(TAG, "I2S %s aktiv: BCLK=%d WS=%d DIN=%d DOUT=%d, Modus %s", master ? "Master" : "Slave",
              CONFIG_NRB_PIN_I2S_BCLK, CONFIG_NRB_PIN_I2S_WS, CONFIG_NRB_PIN_I2S_DIN,
              CONFIG_NRB_PIN_I2S_DOUT, mode_name(s_mode));
     return ESP_OK;

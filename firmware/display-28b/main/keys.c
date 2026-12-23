@@ -86,8 +86,11 @@ static void keys_task(void *arg)
         for (int b = 0; b < 3; b++) {                     // Taster schalten nach GND
             const bool down = !((v >> BTN_BIT[b]) & 1), was = !((last >> BTN_BIT[b]) & 1);
             if (down && !was) { t_down[b] = now; is_long[b] = false; }
-            else if (down && !is_long[b] && now - t_down[b] > 600000) { is_long[b] = true; send(T_LONG[b], 1); }
+            else if (down && !is_long[b] && now - t_down[b] > (b == 2 ? 2000000 : 600000))   // Ein/Aus: 2 s
+                { is_long[b] = true; send(T_LONG[b], 1); }
             else if (!down && was && !is_long[b] && now - t_down[b] > 25000) send(T_PRESS[b], 1);
+            // Ausschalten erst beim Loslassen: eine noch gedrueckte Taste wuerde den Lader (QON) sofort wieder einschalten
+            else if (b == 2 && !down && was && is_long[b]) send(KEY_PWR_LONG, 0);
         }
         last = v;
     }

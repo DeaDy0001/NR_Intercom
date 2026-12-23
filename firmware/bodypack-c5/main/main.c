@@ -1,6 +1,7 @@
 // NR_Intercom Bodypack - ESP32-C5 (Funk + Audio), Test-Firmware Phase 1
 //
-// - WM8960 (Waveshare Audio Board) als I2S-Master, ESP32-C5 als Slave, 48 kHz
+// - laeuft auf der Traegerplatine (TLV320AIC3204, ESP32-C5 = I2S-Master) und im Testaufbau
+//   (WM8960-Board = I2S-Master), Erkennung beim Start in hw.c, 48 kHz
 // - Modi: loop (Mic -> Kopfhoerer), tone (1 kHz), rtp (Opus oder L16 ueber WLAN)
 // - WLAN 5 GHz, Stromsparen aus, Roaming 802.11k/v/r
 // - Funk-Messung (nettest) gegen tools/udp_echo.py
@@ -15,6 +16,8 @@
 #include "sdkconfig.h"
 #include "settings.h"
 #include "wm8960.h"
+#include "hw.h"
+#include "codec.h"
 #include "audio.h"
 #include "net.h"
 #include "rtp.h"
@@ -59,15 +62,17 @@ void app_main(void)
     ESP_ERROR_CHECK(i2c_new_master_bus(&bus_cfg, &bus));
     g_i2c_bus = bus;
 
-    if (wm8960_init(bus) == ESP_OK) {
-        wm8960_set_mic(g_set.mic, g_set.pga_db, g_set.boost);
-        wm8960_set_hp_volume(g_set.hp_vol);
+    hw_init(bus);                                   // erkennt Traegerplatine oder Testaufbau
+    if (hw_is_board()) {
+        ESP_ERROR_CHECK(audio_init());              // zuerst der I2S-Takt: die PLL des Codecs haengt daran
+        if (codec_init(bus) != ESP_OK) ESP_LOGE(TAG, "Codec U9 nicht bereit, Analogversorgung aus. 'platine' zeigt Details");
     } else {
-        ESP_LOGE(TAG, "WM8960 fehlt: Verkabelung SDA=GPIO%d / SCL=GPIO%d / 3V3 / GND pruefen, dann 'codec' eingeben",
-                 CONFIG_NRB_PIN_I2C_SDA, CONFIG_NRB_PIN_I2C_SCL);
+        if (codec_init(bus) != ESP_OK) {
+            ESP_LOGE(TAG, "WM8960 fehlt: Verkabelung SDA=GPIO%d / SCL=GPIO%d / 3V3 / GND pruefen, dann 'codec' eingeben",
+                     CONFIG_NRB_PIN_I2C_SDA, CONFIG_NRB_PIN_I2C_SCL);
+        }
+        ESP_ERROR_CHECK(audio_init());
     }
-
-    ESP_ERROR_CHECK(audio_init());
     ESP_ERROR_CHECK(net_init());
     ESP_ERROR_CHECK(rtp_init());
     ESP_ERROR_CHECK(buttons_init());

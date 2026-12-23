@@ -98,7 +98,8 @@ void app_main(void)
     err = board_init();
     if (err != ESP_OK) ESP_LOGE(TAG, "Display-Board nicht bereit (%s) - Konsole bleibt erreichbar", esp_err_to_name(err));
     const bool exp = err == ESP_OK && keys_init();
-    if (!exp) {
+    if (exp) battery_gauge_init();
+    else {
         if (!battery_init()) ESP_LOGW(TAG, "Akku-Messung nicht verfuegbar");
         else if (err == ESP_OK && keys_probe_direct(battery_mv)) {    // Testaufbau: Drehgeber an GP4/GP0
             battery_deinit();

@@ -27,7 +27,9 @@ und die Datenblätter in `Platine/Datenblätter/`. Werte mit „ca.“ sind Absc
 - **U15 TPS2116, Vorrang Station:** VIN1 = Station. Umschaltschwelle = 1,0 V × (100 k + 33 k) / 33 k = **4,03 V**
   (mit der Toleranz der Referenz 0,92–1,08 V: 3,7–4,35 V). Liegt die Station an (5 V), lädt sie; sonst USB-C.
 - **CH334F:** 12-MHz-Quarz mit CL 12 pF. Der Chip hat ca. 16 pF je Pin eingebaut, in Reihe ca. 8 pF plus Leiterbahn,
-  passt. PSELF 10 kΩ → GND = busversorgt.
+  passt. **R63 (PSELF 10 kΩ → GND) nicht bestücken:** Mit R63 meldet
+  sich der Hub als busversorgt und gibt je Anschluss nur 100 mA frei. Windows lehnt dann beide ESPs ab („zu wenig Strom“).
+  An der fertigen Platine bestätigt, ohne R63 kommt die Meldung nicht mehr.
 
 ## 3. Lader BQ25895, Akku, Schutz
 
@@ -321,7 +323,7 @@ Pin für Pin gegen die Datenblätter in `Platine/Datenblätter/`. Alle Blöcke w
 | Block | Ergebnis |
 |---|---|
 | USB-C J1, R1/R2 5,1 kΩ, F1 3 A, U1 USBLC6-2P6 | Pins und Werte stimmen. |
-| U2 CH334F | Pinbelegung stimmt (V5 Pin 19, VDD33 Pin 20, PSELF Pin 18 über 10 kΩ an GND). OVCUR# und RESET# dürfen offen bleiben (interne Pull-ups). Quarz ohne externe Kondensatoren ist richtig (16 pF eingebaut). |
+| U2 CH334F | Pinbelegung stimmt (V5 Pin 19, VDD33 Pin 20, PSELF Pin 18 muss offen bleiben: **R63 nicht bestücken**). OVCUR# und RESET# dürfen offen bleiben (interne Pull-ups). Quarz ohne externe Kondensatoren ist richtig (16 pF eingebaut). |
 | U15 TPS2116 | MODE an VIN1, Teiler 100 k / 33 k → Station hat ab 4,03 V Vorrang. Ohne Station wird automatisch USB genommen. **Nachtrag 18.11.:** C89/C90 (je 1 µF) direkt an VIN2/VIN1 fehlten, siehe Abschnitt 17. |
 | U3 BQ25895 | Alle Pins wie im Datenblatt: CE und OTG an GND, DSEL und INT mit 10 kΩ an 3,3 V, REGN 4,7 µF, BTST 47 nF, TS-Teiler 5,23 k / 30,1 k + NTC 10 k, SYS 2× 10 µF, BAT 10 µF. |
 | U4 DW01A, Q1 FS8205A | Pins stimmen (Q1: 1 = S1, 3 = S2, 4 = G2, 6 = G1). R8 100 Ω, C9 100 nF, R9 1 kΩ wie im Datenblatt. Ladeschluss 4,2 V liegt unter der Schutzschwelle 4,25 V. |

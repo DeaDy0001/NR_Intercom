@@ -7,7 +7,7 @@
 "A · USB-C, Hub, Umschalter";"C1";"10 µF X5R";"≥ 16 V";"0805";"Hub V5"
 "A · USB-C, Hub, Umschalter";"C2";"1 µF X5R";"≥ 10 V";"0603";"Hub VDD33"
 "A · USB-C, Hub, Umschalter";"Y2";"12 MHz, CL 12 pF, YXC YSX321SC";"—";"SMD 3225 (4 Pads)";"Hub-Takt (Last-C im CH334F)"
-"A · USB-C, Hub, Umschalter";"R63";"10 kΩ 1 %";"Standard";"0603";"PSELF → GND"
+"A · USB-C, Hub, Umschalter";"R63";"nicht bestücken";"-";"0603";"PSELF bleibt offen: mit 10 kΩ nach GND meldet Windows zu wenig Strom für beide ESPs"
 "A · USB-C, Hub, Umschalter";"U15";"TI TPS2116";"5 V / 2,5 A";"SOT-583 (DRL-8)";"5 V: Station (Vorrang) oder USB-C → Lader"
 "A · USB-C, Hub, Umschalter";"R61, R62";"100 kΩ, 33 kΩ 1 %";"Standard";"0603";"PR1-Teiler, Umschalten ab ca. 4 V"
 "A · USB-C, Hub, Umschalter";"C46";"10 µF X5R";"≥ 16 V";"0805";"5 V von der Station"
