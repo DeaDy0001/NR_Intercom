@@ -112,7 +112,8 @@ static int64_t s_focus_t;                             // seit wann der Kanal her
 static int s_bat_mv = -1, s_bat_pct = -1;
 static int s_ichg = 0;             // geglaetteter Ladestrom in mA
 static int s_chg_last = 0;
-static bool s_boot, s_boot_off;      // Start laeuft; Ein/Aus-Taste gehalten
+static bool s_boot;                  // Start laeuft
+static enum { OFF_NO, OFF_COUNT, OFF_ANIM, OFF_DARK, OFF_CHARGE } s_off;   // Ausschalten, siehe off_step()
 static int64_t s_boot_t, s_boot_down, s_boot_ok;   // Logo steht seit, Finger liegt seit, verbunden seit
 static int s_scroll[SCR_COUNT], s_scroll_max;
 static float s_vel;                                   // Nachlauf beim Rollen (Pixel/s)
@@ -2883,6 +2884,7 @@ static void wake(void)
 void ui_touch(const touch_ev_t *ev)
 {
     s_now = plat_now_us();
+    if (s_off) { s_last_input = s_now; return; }         // aus: Beruehren macht nur den Ladebildschirm heller
     if (intro_running()) {                               // Beruehrung ueberspringt die Startanimation
         if (s_boot) s_boot_down = ev->type == TP_UP ? 0 : ev->type == TP_DOWN ? s_now : s_boot_down;
         else if (ev->type == TP_DOWN) intro_skip(s_now);  // aus dem Menue abgespielt
@@ -3109,12 +3111,14 @@ static void key_back(void)                          // Drehgeber links druecken:
     }
 }
 
+static bool off_key(key_type_t type, int value);
+
 void ui_key(key_type_t type, int value)
 {
     s_now = plat_now_us();
-    if (intro_running()) {                               // beim Start wirkt nur die Ein/Aus-Taste (2 s = aus)
-        if (type == KEY_PWR_LONG) { s_boot_off = value != 0; if (!value) link_set("off", 1); }
-        else if (!s_boot) intro_skip(s_now);
+    if (off_key(type, value)) return;                    // Ein/Aus-Taste gehalten, bzw. Geraet ist aus
+    if (intro_running()) {                               // beim Start wirkt nur die Ein/Aus-Taste (halten = aus)
+        if (!s_boot) intro_skip(s_now);
         s_last_input = s_now;
         return;
     }
@@ -3223,13 +3227,6 @@ void ui_key(key_type_t type, int value)
         s_locked = !s_locked;
         inval_status();
         toast(s_locked ? "Touch gesperrt" : "Touch entsperrt");
-        break;
-    case KEY_PWR_LONG:                                     // 2 s gehalten (1), dann losgelassen (0): ausschalten
-        if (value) toast("Loslassen = ausschalten");
-        else {
-            toast("Mit USB bleibt das Ger\u00e4t an");
-            link_set("off", 1);
-        }
         break;
     default: break;
     }
@@ -3371,7 +3368,7 @@ static void poll(void)
 }
 
 // ---- Start: Animation, dann bleibt das Logo stehen, bis die Verbindung steht
-#define BOOT_HOLD_US 10000000        // so lange beruehren = Einstellungen
+#define BOOT_HOLD_US 10000000        // so lange beruehren = Einstellungen (steht absichtlich nicht am Bildschirm)
 #define BOOT_Y       500             // Bereich unter dem Logo
 
 // Fertig: verbunden, oder es braucht eine Eingabe (PIN, WLAN einrichten, Intercom aus)
@@ -3392,10 +3389,6 @@ static void boot_draw(void)
     const float cx = DISP_W / 2.0f, cy = BOOT_Y + 24.0f;
     const int64_t wait = s_now - s_boot_t;
     char t[48], d[64] = "";
-    if (s_boot_off) {
-        gfx_text_box(&font_s, 0, BOOT_Y + 48, DISP_W, ALIGN_CENTER, "Loslassen = ausschalten", C_TEXT);
-        return;
-    }
     if (s_boot_ok) {
         icon_check((int)cx, (int)cy, C_LISTEN);
         gfx_text_box(&font_s, 0, BOOT_Y + 48, DISP_W, ALIGN_CENTER, com_online() ? "Verbunden" : "Bereit", C_TEXT);
@@ -3420,8 +3413,6 @@ static void boot_draw(void)
     else if (c->com_state == COM_ST_ERROR && c->com_msg[0]) snprintf(d, sizeof(d), "%.60s", c->com_msg);
     else snprintf(d, sizeof(d), wait > 6000000 ? "Server nicht gefunden" : "Server wird gesucht");
     gfx_text_fit(&font_xs, 20, BOOT_Y + 78, DISP_W - 40, ALIGN_CENTER, d, C_DIM);
-    if (wait > 5000000)
-        gfx_text_box(&font_xs, 0, BOOT_Y + 108, DISP_W, ALIGN_CENTER, "Einstellungen: 10 Sekunden berühren", C_DIM);
 }
 
 static void boot_step(void)
@@ -3433,7 +3424,7 @@ static void boot_step(void)
     if (!s_boot_ok && (com_online() || boot_ready())) s_boot_ok = s_now;
     if (s_boot_ok && !com_online() && !boot_ready()) s_boot_ok = 0;                  // gleich wieder weg
     const bool menu = s_boot_down && s_now - s_boot_down >= BOOT_HOLD_US;
-    if (menu || (s_boot_ok && !s_boot_off && s_now - s_boot_ok > 450000 && boot_ready())) {
+    if (menu || (s_boot_ok && s_now - s_boot_ok > 450000 && boot_ready())) {
         if (menu) go(SCR_SYS);
         s_boot = false;
         intro_hold(false);                               // Logo zoomt weg, danach kommt die Oberflaeche
@@ -3443,6 +3434,161 @@ static void boot_step(void)
 
 static void intro_frame(void) { intro_draw(); boot_draw(); }
 
+// ---- Ausschalten: Taste halten -> 5 s Zaehler -> Animation -> dunkel. Der C5 schaltet Ton und Funk sofort ab und trennt
+// den Akku, sobald die Taste losgelassen ist. Mit USB laeuft das Geraet weiter und zeigt nur Logo, Ladestand und Restzeit.
+#define OFF_COUNT_US 5000000
+#define ON_HOLD_US   1000000            // Ladebildschirm: so lange halten = einschalten
+static int64_t s_off_t, s_off_frame, s_off_send;  // Beginn des Abschnitts, letztes Bild, letzte Nachricht an den C5
+static int64_t s_off_rel;                         // Taste losgelassen seit (0 = noch gedrueckt)
+static int64_t s_on_t;                            // Ladebildschirm: Taste gedrueckt seit
+static int64_t s_nosup_t;                         // Ladebildschirm: USB ist weg seit
+static float s_off_an;                            // Zeit in der Animation (springt nicht, wenn ein Bild laenger dauert)
+
+static void draw_charge(void)
+{
+    const int cx = DISP_W / 2, cy = 330;
+    const int pct = s_bat_pct;
+    const bool chg = s_c5.online && s_c5.chg == 1, full = s_c5.online && s_c5.chg == 2;
+    const bool stop = s_c5.online && s_c5.chg >= 3;
+    const color_t c = stop ? C_WARN : C_LISTEN;
+    char b[64];
+    gfx_fill_rect(0, 0, DISP_W, DISP_H, C_BLACK);
+    logo_draw_small(cx, 48);
+    gfx_arc(cx, cy, 104, 14, 0, 360, C_SURF);
+    if (full || pct >= 100) gfx_arc(cx, cy, 104, 14, 0, 360, c);
+    else if (pct > 0) gfx_arc(cx, cy, 104, 14, -90, -90 + 3.6f * (float)pct, c);
+    if (pct >= 0) snprintf(b, sizeof(b), "%d %%", full ? 100 : pct); else snprintf(b, sizeof(b), "–");
+    gfx_text_box(&font_xl, 0, cy - 44, DISP_W, ALIGN_CENTER, b, C_TEXT);
+    if (chg) {                                    // Blitz, atmet
+        const float a = 0.65f + 0.35f * sinf((float)(s_now % 2000000) / 2000000.0f * 6.2831853f);
+        const color_t bc = gfx_blend(C_BLACK, C_LISTEN, (unsigned)(255.0f * a));
+        const float bx = (float)cx, by = (float)cy + 44;
+        gfx_line(bx + 4, by - 15, bx - 7, by + 2, 4, bc);
+        gfx_line(bx - 7, by + 2, bx + 7, by - 2, 4, bc);
+        gfx_line(bx + 7, by - 2, bx - 4, by + 15, 4, bc);
+    } else if (full) icon_check(cx, cy + 44, C_LISTEN);
+    const int m = charge_min();
+    if (chg && m >= 0) {
+        if (m < 60) snprintf(b, sizeof(b), "%d min", m); else snprintf(b, sizeof(b), "%d h %02d min", m / 60, m % 60);
+        gfx_text_box(&font_s, 0, 484, DISP_W, ALIGN_CENTER, "Voll in ca.", C_DIM);
+        gfx_text_box(&font_l, 0, 512, DISP_W, ALIGN_CENTER, b, C_TEXT);
+    } else {
+        charge_text(b, sizeof(b));
+        gfx_text_fit(&font_m, 16, 500, DISP_W - 32, ALIGN_CENTER, b, stop ? C_WARN : C_TEXT);
+    }
+}
+
+static void off_frame(void)
+{
+    if (s_off == OFF_COUNT) outro_draw_count((float)(OFF_COUNT_US - (s_now - s_off_t)) / 1e6f, OFF_COUNT_US / 1e6f);
+    else if (s_off == OFF_ANIM) outro_draw(s_off_an);
+    else if (s_off == OFF_CHARGE) draw_charge();
+    else gfx_fill_rect(0, 0, DISP_W, DISP_H, C_BLACK);
+}
+
+static bool off_key(key_type_t type, int value)      // true = Taste ist hier erledigt
+{
+    if (type == KEY_PWR_LONG && value && s_off == OFF_NO) {
+        if (ota_progress() >= 0) return true;            // Update laeuft: nicht ausschalten
+        if (s_tp.down) {                                 // ein Finger liegt noch: Knopf loslassen, ohne ihn auszuloesen
+            if (s_tp.h.id != ID_NONE && s_tp.h.kind == H_PRESS) press(&s_tp.h, false);
+            s_tp.down = false;
+            s_tx.hot = -1;
+        }
+        s_boot_down = 0;
+        s_dimmed = false;
+        s_bl_ramp = 0;
+        s_off = OFF_COUNT;
+        s_off_t = s_now - PWR_HOLD_US;
+        s_off_rel = s_off_frame = 0;
+        outro_prepare();
+        gfx_invalidate_all();
+        return true;
+    }
+    if (s_off == OFF_NO) return type == KEY_PWR_LONG;
+    s_last_input = s_now;
+    if (type != KEY_PWR_LONG) return true;
+    if (s_off == OFF_COUNT) {                            // vor Ablauf losgelassen: weiter wie vorher
+        if (!value) { s_off = OFF_NO; set_light(s_set.brightness); gfx_invalidate_all(); }
+        return true;
+    }
+    if (!value && !s_off_rel) s_off_rel = s_now;
+    s_on_t = value && s_off == OFF_CHARGE ? s_now - PWR_HOLD_US : 0;
+    return true;
+}
+
+static void off_step(void)
+{
+    const bool supply = s_c5.online && s_c5.chg > 0;     // USB oder Station liefert Strom
+    // dem C5 sagen, dass Schluss ist; wiederholen, bis er es bestaetigt
+    if (s_off >= OFF_ANIM && s_c5.online && s_now - s_off_send >= 500000) {
+        const int want = s_off_rel ? 3 : 2;
+        if (s_c5.power == 0) { if (s_off_rel) { s_off_send = s_now; link_set("off", 1); } }     // aeltere C5-Firmware
+        else if (s_c5.power < want) { s_off_send = s_now; link_set("off", want); }
+    }
+    if (s_off == OFF_CHARGE && s_on_t && s_now - s_on_t >= ON_HOLD_US) {      // einschalten: beide Prozessoren neu starten
+        set_light(0);
+        link_set("off", 0);
+        plat_restart();
+        return;
+    }
+    if (s_now - s_off_frame < 33000) return;
+    const float dt = s_off_frame ? (float)(s_now - s_off_frame) / 1e6f : 0.0f;
+    s_off_frame = s_now;
+    switch (s_off) {
+    case OFF_COUNT:
+        if (s_now - s_off_t >= OFF_COUNT_US) {
+            s_off = OFF_ANIM;
+            s_off_an = 0;
+            s_off_send = 0;
+            gfx_invalidate_all();
+            break;
+        }
+        gfx_invalidate(DISP_W / 2 - OUTRO_R, OUTRO_CY - OUTRO_R, 2 * OUTRO_R, 2 * OUTRO_R);
+        set_light(s_set.brightness);
+        break;
+    case OFF_ANIM:
+        s_off_an += dt > 0.066f ? 0.066f : dt;
+        set_light((int)((float)s_set.brightness * outro_light(s_off_an) + 0.5f));
+        if (s_off_an >= OUTRO_T) { s_off = OFF_DARK; s_off_t = s_now; gfx_invalidate_all(); break; }
+        // bewegt sich nur um das Logo; der Hintergrund wird zwischendurch ganz dunkel
+        if (s_off_an > 0.80f && s_off_an < 1.32f) gfx_invalidate_all();
+        else gfx_invalidate(0, 60, DISP_W, 420);
+        break;
+    case OFF_DARK:                                       // im Akkubetrieb ist hier gleich der Strom weg
+        set_light(0);
+        if ((supply && s_now - s_off_t > 300000) || (s_off_rel && s_now - s_off_rel > 5000000 && s_now - s_off_t > 5000000)) {
+            s_off = OFF_CHARGE;
+            s_off_t = s_last_input = s_now;
+            s_on_t = s_nosup_t = 0;
+            gfx_invalidate_all();
+        }
+        break;
+    case OFF_CHARGE: {
+        const float in = (float)(s_now - s_off_t) / 600000.0f, p = in > 1.0f ? 1.0f : in;      // weich einblenden
+        const int full = s_now - s_last_input > 20000000 && s_set.brightness > 15 ? 15 : s_set.brightness;
+        set_light((int)((float)full * p + 0.5f));
+        if (supply || !s_c5.online) s_nosup_t = 0;
+        else if (!s_nosup_t) s_nosup_t = s_now;
+        else if (s_c5.power == 3 && s_now - s_nosup_t > 300000 && s_now - s_nosup_t < 6000000) set_light(0);   // abgesteckt: gleich ganz aus
+        static int64_t t_sig;
+        static int last_pct, last_chg, last_min;
+        const int m = charge_min();
+        if (s_now - t_sig >= 1000000 && (last_pct != s_bat_pct || last_chg != s_c5.chg || last_min != m)) {
+            t_sig = s_now;
+            last_pct = s_bat_pct; last_chg = s_c5.chg; last_min = m;
+            gfx_invalidate_all();
+        } else if (charging()) {
+            static int64_t t_bolt;
+            if (s_now - t_bolt >= 100000) { t_bolt = s_now; gfx_invalidate(DISP_W / 2 - 14, 330 + 24, 28, 40); }
+        }
+        break;
+    }
+    default: break;
+    }
+    if (gfx_dirty()) gfx_render(off_frame);
+}
+
 
 void ui_step(void)
 {
@@ -3450,13 +3596,18 @@ void ui_step(void)
     s_now = plat_now_us();
     const int op = ota_progress();
     if (op != s_ota_last) { s_ota_last = op; gfx_invalidate_all(); }
-    if (s_now - t_link >= 100000) { t_link = s_now; poll(); }
+    if (s_now - t_link >= 100000) { t_link = s_now; if (s_off) link_get(&s_c5); else poll(); }
     if (s_now - t_bat >= 2000000) {
         t_bat = s_now;
         s_bat_mv = battery_mv();
         s_bat_pct = battery_percent();
         if (!charging()) s_ichg = 0;
         else s_ichg = s_ichg ? s_ichg + (s_c5.ichg_ma - s_ichg) / 8 : s_c5.ichg_ma;
+    }
+    if (s_off) { off_step(); return; }
+    if (s_c5.online && s_c5.power > 1) {                  // Display neu gestartet, der C5 ist noch aus: einschalten
+        static int64_t t_on;
+        if (s_now - t_on >= 1000000) { t_on = s_now; link_set("off", 0); }
     }
     if (s_now - t_info >= 1000000) {
         t_info = s_now;

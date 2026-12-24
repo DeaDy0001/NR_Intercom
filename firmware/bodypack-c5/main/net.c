@@ -37,6 +37,7 @@ void net_set_antenna(bool external)
 // Der erste Versuch beginnt deshalb dort und nimmt den ersten passenden AP; klappt er nicht, folgt die volle Suche.
 typedef struct { char ssid[33]; uint8_t channel; } last_t;
 static last_t s_last;
+static volatile bool s_off;        // net_stop(): nicht mehr verbinden
 static volatile bool s_quick;      // Konfiguration "schnell" ist gesetzt
 
 static void sta_config(wifi_config_t *wc, bool quick)
@@ -88,6 +89,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         wifi_event_sta_disconnected_t *ev = data;
         if (s_connected) s_disconnects++;
         s_connected = false;
+        if (s_off) return;
         ESP_LOGW(TAG, "getrennt (Grund %d), verbinde neu ...", ev->reason);
         if (s_quick) {                                    // ab jetzt alle Kanaele, staerkster AP
             s_quick = false;
@@ -161,9 +163,16 @@ esp_err_t net_connect(void)
     return ESP_OK;
 }
 
+void net_stop(void)
+{
+    s_off = true;
+    esp_wifi_stop();
+    s_connected = false;
+}
+
 void net_kick(void)
 {
-    if (!s_connected && !s_scanning && g_set.ssid[0]) esp_wifi_connect();     // laeuft schon einer: der Aufruf bewirkt nichts
+    if (!s_off && !s_connected && !s_scanning && g_set.ssid[0]) esp_wifi_connect();     // laeuft schon einer: der Aufruf bewirkt nichts
 }
 
 bool net_is_connected(void)

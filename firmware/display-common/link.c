@@ -149,6 +149,7 @@ static void parse_kv(char *tok, bool settings)
         else if (!strcmp(k, "rssi")) s->rssi = i;
         else if (!strcmp(k, "chg")) s->chg = i < 0 ? 0 : i;
         else if (!strcmp(k, "ichg")) s->ichg_ma = i;
+        else if (!strcmp(k, "pw")) s->power = i;
         else if (!strcmp(k, "ch")) s->channel = i;
         else if (!strcmp(k, "g5")) s->band_5g = i;
         else if (!strcmp(k, "clip")) s->clips = strtoul(v, NULL, 10);

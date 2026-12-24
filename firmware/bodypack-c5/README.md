@@ -30,8 +30,13 @@ gefunden = Trägerplatine, sonst Testaufbau mit WM8960-Board.
 | `c5 aus` | Gerät ausschalten (nur ohne USB) |
 | `c5 reg <seite> <register> [wert]` | Codec-Register lesen oder schreiben |
 
-- **Ein/Aus (S1):** Mit USB ist die Platine immer an. Im Akkubetrieb: kurz drücken = Touch sperren, 2 s halten und loslassen =
-  ausschalten, etwa 2 s drücken = einschalten.
+- **Ein/Aus (S1):** kurz drücken = Touch sperren. **5 s halten = ausschalten** (Rückwärts-Zähler am Display, früher loslassen bricht ab).
+  - Im Akkubetrieb ist das Gerät dann ganz aus. Einschalten: etwa 2 s drücken, oder USB anstecken.
+  - Mit USB oder Station gehen Ton, Funk und Tasten-LEDs aus, der Akku lädt weiter. Das Display zeigt nur Logo, Ladestand und Restzeit.
+    Einschalten: 1 s halten. Wird USB abgesteckt, schaltet sich das Gerät ganz ab.
+  - Der Akku wird erst beim Loslassen getrennt: Die Taste liegt auch am Lader (QON) und schaltet ihn dort wieder ein. Zu sehen ist
+    davon nichts. Ablauf und Befehle: `main/power.h`.
+  - Notausgang im Akkubetrieb, falls das Display hängt: 12 bis 18 s halten, der Lader nimmt dann kurz den Strom weg.
 - **Einschaltfolge:** alles aus → Lader einstellen → I2S-Takt → ±5 V → Codec → 0,6 s später Kopfhörerverstärker.
   Antwortet der Codec nicht, wird die Analogversorgung wieder abgeschaltet.
 - **Akku:** unter 3,4 V geht die Phantomspeisung aus, unter 3,2 V schaltet das Gerät ab.

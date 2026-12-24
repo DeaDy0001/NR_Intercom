@@ -3,6 +3,7 @@
 #include <string.h>
 #include "codec.h"
 #include "link.h"
+#include "power.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "driver/usb_serial_jtag.h"
@@ -123,6 +124,9 @@ static esp_err_t bq_set_input(void)
     return bq_update(0x00, 0xBF, (uint8_t)((s_iin_ma - 100) / 50));    // HIZ aus, EN_ILIM (Bit 6) bleibt
 }
 
+void hw_battery_connect(void) { bq_update(0x09, 0x20, 0); }                       // BATFET_DIS = 0
+void hw_hold_reset(bool on)   { bq_update(0x09, 0x04, on ? 0x04 : 0); }           // BATFET_RST_EN
+
 static esp_err_t bq_setup(void)
 {
     // Der Eingang (TPS2116, USB-Hub) vertraegt nur 5 V: Anforderung von 9/12 V abschalten (HVDCP_EN, MAXC_EN).
@@ -130,6 +134,7 @@ static esp_err_t bq_setup(void)
     esp_err_t e = bq_update(0x02, 0x10 | 0x08 | 0x04, 0x40);    // ICO aus: es gilt der Wert in REG00
     if (e == ESP_OK) e = bq_set_input();
     if (e == ESP_OK) e = bq_update(0x07, 0x30, 0);
+    if (e == ESP_OK && !power_is_off()) hw_hold_reset(true);
     return e;
 }
 

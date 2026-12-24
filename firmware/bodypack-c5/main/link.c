@@ -10,6 +10,7 @@
 #include "rtp.h"
 #include "com.h"
 #include "ota.h"
+#include "power.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -225,11 +226,11 @@ static void send_live(void)
     char b[320];
     snprintf(b, sizeof(b),
              "L jack=%.1f board=%.1f peak=%.1f out=%.1f gateg=%.0f talk=%d codecok=%d wifi=%d rssi=%d ch=%d "
-             "g5=%d clip=%lu xrun=%lu cpu=%d chg=%d ichg=%d ip=%s ssid=%s\n",
+             "g5=%d clip=%lu xrun=%lu cpu=%d chg=%d ichg=%d pw=%d ip=%s ssid=%s\n",
              as.rms_jack_db, as.rms_board_db, as.mic_peak_db, as.out_peak_db, as.gate_gain_db, g_talk ? 1 : 0,
              codec_present() ? 1 : 0, ni.connected ? 1 : 0, ni.rssi, ni.channel, ni.band_5g ? 1 : 0,
              (unsigned long)as.clips, (unsigned long)(as.rx_overflows + as.tx_underruns), g_cpu_load,
-             hw_charge_state(), hc.ichg_ma,
+             hw_charge_state(), hc.ichg_ma, power_state(),
              ni.connected ? ni.ip : "-", g_set.ssid[0] ? g_set.ssid : "-");
     // Leerzeichen in der SSID wuerden das Format stoeren
     for (char *p = strstr(b, "ssid="); p && *p && *p != '\n'; p++) if (*p == ' ') *p = '_';
@@ -278,9 +279,6 @@ static bool apply(const char *k, int v)
         g_set.jb_ms = clampi(v, 5, 300);
     } else if (!strcmp(k, "latch")) {
         g_set.ptt_latch = v ? 1 : 0;
-    } else if (!strcmp(k, "off")) {                     // Ein/Aus-Taste lange gedrueckt (nur Traegerplatine im Akkubetrieb)
-        if (v == 1) hw_power_off();
-        return true;
     } else {
         return false;
     }
@@ -517,7 +515,9 @@ static void handle_line(char *line)
     } else if (!strcmp(cmd, "SET")) {
         char *k = strtok(NULL, " \r\n");
         char *v = strtok(NULL, " \r\n");
-        if (k && v && apply(k, atoi(v))) {
+        if (k && v && !strcmp(k, "off")) {                // Ein/Aus-Taste, siehe power.h (keine Einstellung)
+            power_request(atoi(v));
+        } else if (k && v && apply(k, atoi(v))) {
             s_save_at = esp_timer_get_time() + 2000000;   // gesammelt speichern (Flash schonen)
             s_send_settings = true;
         } else {

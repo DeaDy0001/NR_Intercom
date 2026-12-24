@@ -44,6 +44,7 @@ void display_blit(const uint16_t *src, int stride, int x, int y, int w, int h)
 
 void display_present(void) {}
 
+static bool off_deaf;                            // C5 reagiert nicht aufs Ausschalten
 static bool sim_intro;                           // Startanimation nur im Modus "intro"
 static int sim_bl;
 static void shot(const char *name)
@@ -82,7 +83,10 @@ void plat_info(plat_info_t *o)
 }
 bool battery_init(void) { return true; }
 int battery_mv(void) { return bat_mv; }
-int battery_percent(void) { return bat_mv < 2500 ? -1 : 74; }
+static int bat_pct = 74;
+int battery_percent(void) { return bat_mv < 2500 ? -1 : bat_pct; }
+static int restarts;
+void plat_restart(void) { restarts++; printf("  -> NEUSTART (einschalten)\n"); }
 int ota_progress(void) { return ota_pct; }
 const char *ota_message(void) { return "WLAN nicht erreichbar (S3 kann nur 2,4 GHz)"; }
 void ota_clear_error(void) { ota_pct = -1; }
@@ -94,7 +98,9 @@ esp_err_t link_init(void) { return ESP_OK; }
 void link_get(c5_state_t *o) { *o = st; }
 void link_set(const char *name, int v)
 {
-    printf("  -> SET %s %d\n", name, v);
+    printf("  %.2f s -> SET %s %d\n", (double)now_us / 1e6, name, v);
+    if (!strcmp(name, "off") && v >= 2 && st.power && !off_deaf) st.power = v;
+    if (!strcmp(name, "off") && v == 0) st.power = 1;
     if (!strcmp(name, "vol")) st.vol = v; else if (!strcmp(name, "pga")) st.pga = v; else if (!strcmp(name, "boost")) st.boost = v;
     else if (!strcmp(name, "latch")) st.latch = v; else if (!strcmp(name, "side")) st.side = v; else if (!strcmp(name, "gate")) st.gate = v;
     else if (!strcmp(name, "mic")) st.mic = v; else if (!strcmp(name, "rxgain")) st.rxgain = v; else if (!strcmp(name, "band")) st.band = v;
@@ -399,6 +405,36 @@ int main(int argc, char **argv)
         }
         printf("Licht zwischendurch aus: %d-mal (Soll 0 oder 1: Uebergang zur Oberflaeche), %.1f s\n", dark, (double)(now_us - t0) / 1e6);
         return 0;
+    }
+    if (argc > 2 && !strcmp(argv[2], "off")) {          // Ausschalten: abbrechen, Akku, USB, volle Ladung, gesperrt, einschalten
+        st.power = 1;
+        ui_init();
+        run(2500);
+        sim_intro = true;                               // ab hier mit Hintergrundbeleuchtung
+#define EXPECT(c) do { if (!(c)) { printf("FEHLER Zeile %d: %s\n", __LINE__, #c); err++; } } while (0)
+        int err = 0;
+        ui_key(KEY_PWR, 1); run(100); ui_key(KEY_PWR, 1); run(100);     // kurz druecken sperrt weiter nur den Touch
+        ui_key(KEY_PWR_LONG, 1); run(1200); shot("o1-zaehler4");
+        ui_key(KEY_PWR_LONG, 0); run(200); shot("o2-abgebrochen"); EXPECT(st.power == 1 && sim_bl == 80);
+        tp(TP_DOWN, 363, 262); run(200); EXPECT(chs[2].talk || chs[0].talk || chs[1].talk);       // TALK gehalten: muss losgehen
+        ui_key(KEY_PWR_LONG, 1); run(200); tp(TP_UP, 363, 262); run(4100); shot("o3-zaehler1"); EXPECT(st.power == 1);
+        run(230);
+        for (int i = 0; i < 18; i++) { char n[16]; snprintf(n, sizeof(n), "p%02d", i); shot(n); run(100); }
+        EXPECT(st.power == 2 && sim_bl == 0);           // Taste noch gehalten, kein USB: dunkel, Akku noch verbunden
+        run(3000); EXPECT(st.power == 2 && sim_bl == 0);
+        ui_key(KEY_PWR_LONG, 0); run(600); EXPECT(st.power == 3 && sim_bl == 0); shot("o4-dunkel");
+        st.chg = 1; st.ichg_ma = 0; run(2000); st.ichg_ma = 1400; run(4000); shot("o5-laedt"); EXPECT(sim_bl == 80);
+        run(30000); EXPECT(sim_bl == 15); ui_touch(&(touch_ev_t){ TP_DOWN, 5, 5 }); ui_touch(&(touch_ev_t){ TP_UP, 5, 5 });
+        run(100); EXPECT(sim_bl == 80);
+        bat_pct = 31; run(30000); ui_key(KEY_PWR, 1); run(100); shot("o6-31"); EXPECT(!restarts);
+        st.chg = 4; st.ichg_ma = 0; run(4000); shot("o7-gesperrt");
+        st.chg = 2; bat_pct = 99; run(4000); shot("o8-voll");
+        ui_key(KEY_PWR_LONG, 1); run(300); ui_key(KEY_PWR_LONG, 0); run(500); EXPECT(!restarts);    // zu kurz
+        st.chg = 0; run(1000); EXPECT(sim_bl == 0);     // abgesteckt: gleich dunkel
+        st.chg = 1; run(1000); EXPECT(sim_bl > 0);
+        ui_key(KEY_PWR_LONG, 1); run(480); EXPECT(!restarts); run(100); EXPECT(restarts >= 1); EXPECT(st.power == 1);
+        printf("Ausschalten: %d Fehler\n", err);
+        return err != 0;
     }
     if (argc > 2 && !strcmp(argv[2], "intro")) {        // Startanimation Bild fuer Bild (30 Bilder/s)
         sim_intro = true;

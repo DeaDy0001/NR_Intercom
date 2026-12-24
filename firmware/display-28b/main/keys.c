@@ -90,10 +90,10 @@ static void keys_task(void *arg)
             const bool down = !((v >> BTN_BIT[b]) & 1), was = !((last >> BTN_BIT[b]) & 1);
             if (ignore[b]) { if (!down) ignore[b] = false; continue; }
             if (down && !was) { t_down[b] = now; is_long[b] = false; }
-            else if (down && !is_long[b] && now - t_down[b] > (b == 2 ? 2000000 : 600000))   // Ein/Aus: 2 s
+            else if (down && !is_long[b] && now - t_down[b] > (b == 2 ? PWR_HOLD_US : 600000))
                 { is_long[b] = true; send(T_LONG[b], 1); }
             else if (!down && was && !is_long[b] && now - t_down[b] > 25000) send(T_PRESS[b], 1);
-            // Ausschalten erst beim Loslassen: eine noch gedrueckte Taste wuerde den Lader (QON) sofort wieder einschalten
+            // Ein/Aus: auch das Loslassen melden (die Oberflaeche zaehlt 5 s bis zum Ausschalten)
             else if (b == 2 && !down && was && is_long[b]) send(KEY_PWR_LONG, 0);
         }
         last = v;

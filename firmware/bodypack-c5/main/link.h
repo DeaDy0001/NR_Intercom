@@ -6,6 +6,7 @@ void link_print_stats(void);   // Statistik der Verbindung zum Display (Konsole 
 //
 // S3 -> C5:  GET                 alle Einstellungen schicken
 //            SET <name> <wert>   Einstellung setzen (wird sofort angewendet, 2 s spaeter gespeichert)
+//            SET off 0|1|2|3     Ein/Aus-Taste, siehe power.h (keine Einstellung, wird nicht gespeichert)
 //            TALK 0|1            Sprechen aus/an
 //            CH <i> join|leave|talk|vol <wert>   Kanal bedienen (i = Position in der Kanalliste)
 //            CHSEL <i>           Kanal am Display hervorgehoben (-1 = keiner): dessen Teilnehmer mitschicken
@@ -20,7 +21,7 @@ void link_print_stats(void);   // Statistik der Verbindung zum Display (Konsole 
 //            AE i=<Anzahl> o=<Anzahl> ok=<1: Server liefert Ein-/Ausgaenge>
 //            T <hex>             kurze Meldung fuers Display (z. B. Befehl vom Server abgelehnt)
 // C5 -> S3:  S name=wert ...     Einstellungen (nach GET, nach jeder Aenderung und alle 5 s)
-//            L name=wert ...     Live-Werte alle 100 ms (Pegel, WLAN, Talk, Codec)
+//            L name=wert ...     Live-Werte alle 100 ms (Pegel, WLAN, Talk, Codec, Lader, pw = 1 an / 2, 3 aus)
 //            N st=.. nch=..      Intercom-Status (1 Hz)
 //            C i= j= t= v= a= n=<hex> s=<hex>   ein Kanal: betreten, Talk, Lautstaerke, Zahl der Sprecher,
 //                                Name, Name des Sprechers ("-" = niemand);  danach CE n=<Anzahl>

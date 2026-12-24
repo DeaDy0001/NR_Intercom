@@ -17,6 +17,7 @@ typedef struct {
 
 esp_err_t net_init(void);
 esp_err_t net_connect(void);
+void      net_stop(void);                 // Funk aus (Geraet ausgeschaltet, laedt nur noch)
 void      net_kick(void);                 // Sicherheitsnetz: Verbindungsversuch neu anstossen
 void      net_remember(void);             // Kanal des WLANs merken: der naechste Start sucht zuerst dort          // nutzt g_set.ssid / g_set.pass / g_set.band
 void      net_get_info(net_info_t *info);

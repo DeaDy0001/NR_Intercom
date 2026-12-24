@@ -332,6 +332,13 @@ ESP-IDF 5.5. Einstellungen unter `idf.py menuconfig` → **NR Display 2.8B** (Pi
 ## Start
 
 Nach der Animation bleibt das Logo stehen und zeigt „Verbinde …“, bis der Bodypack am Server angemeldet ist. Dann blendet es in die
-Oberfläche über. Ohne Server: **10 Sekunden irgendwo berühren** öffnet System mit den Einstellungen. Fehlt PIN, Passwort oder WLAN, geht es
+Oberfläche über. Ohne Server: **10 Sekunden irgendwo berühren** öffnet System mit den Einstellungen (steht nicht am Bildschirm). Fehlt PIN, Passwort oder WLAN, geht es
 gleich zur Eingabe. Tasten überspringen den Start nicht (der Einschaltknopf wird beim Hochfahren ja gerade losgelassen).
 System → Info zeigt den Grund des letzten Starts, `lcd status` zusätzlich die Bildrate der Animation.
+
+## Ausschalten
+
+Ein/Aus-Taste 5 s halten: Ring und Zahl zählen herunter (sichtbar ab 0,5 s, Loslassen bricht ab), dann fällt das Logo zu einer Lichtlinie
+zusammen und das Bild wird dunkel. Liegt USB oder die Station an, blendet danach der Ladebildschirm ein: kleines Logo, Ladestand, Restzeit.
+Nach 20 s wird er schwächer beleuchtet, Berühren macht ihn wieder hell. 1 s halten schaltet ein. Während eines Updates ist Ausschalten gesperrt.
+Code: `off_step()` in `main/ui.c`, Animation `outro_draw()` in `main/intro.c`. PC-Vorschau und Test: `sim <ordner> off`.

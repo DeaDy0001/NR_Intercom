@@ -114,6 +114,7 @@ typedef struct {
 
 esp_err_t com_init(void);
 int       com_discover(com_server_t *out, int max, int ms);   // blockiert ms Millisekunden
+void      com_stop(int ms);                         // Geraet geht aus: abmelden (wartet hoechstens ms), dann Ruhe
 void      com_restart(void);                        // nach Aenderung von Host/Port/PIN/Ein-Aus
 // Eigenes Profil am Server aendern (POST /device/v1/profile): field = "name" | "pin" | "password" | "nopassword".
 // Laeuft im Hintergrund, das Ergebnis kommt als Meldung ans Display.

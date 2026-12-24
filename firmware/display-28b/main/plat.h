@@ -29,4 +29,5 @@ void        plat_flip(bool flip);
 const char *plat_version(void);
 const char *plat_build(void);
 void        plat_info(plat_info_t *out);
+void        plat_restart(void);        // gewollter Neustart (Einschalten vom Ladebildschirm), zaehlt nicht
 void        plat_count_restart(void);  // einmal beim Start

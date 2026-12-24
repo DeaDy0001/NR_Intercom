@@ -30,6 +30,7 @@ typedef struct {
 
 static SemaphoreHandle_t s_lock;
 static QueueHandle_t s_q;
+static volatile bool s_stop, s_stopped;    // com_stop(): abmelden und nicht mehr anmelden
 static TaskHandle_t s_task;
 static com_channel_t s_ch[COM_MAX_CH];
 static com_member_t s_mem[COM_MAX_MEM];        // Teilnehmer des beobachteten Kanals
@@ -947,6 +948,15 @@ static void cmd_task(void *arg)
         if (c.ch_id == -2) { if (s_prof_pending) profile_run(); continue; }    // Profil aendern
         if (c.ch_id == -3) { if (s_dsave_pending) direct_save_run(); continue; }   // Direkt-Knopf speichern
         if (c.ch_id == -4) { if (s_users_pending) users_run(); continue; }       // Personenliste
+        if (c.ch_id == -5) {                                                     // ausschalten: sofort abmelden
+            if (s_token[0]) {
+                snprintf(url, sizeof(url), "%s/logout", s_base);
+                snprintf(body, sizeof(body), "{\"token\":\"%s\"}", s_token);
+                http_req(url, body, resp, sizeof(resp), 1200);
+            }
+            s_stopped = true;
+            continue;
+        }
         if (!s_token[0]) continue;
         snprintf(url, sizeof(url), "%s/cmd", s_base);
         if (!strcmp(c.cmd, "direct"))
@@ -1051,7 +1061,7 @@ static void com_task(void *arg)
     while (1) {
         s_restart = false;
         s_relogin = false;
-        if (!g_set.com_on) { set_state(COM_OFF, ""); nap(2000); continue; }
+        if (!g_set.com_on || s_stop) { set_state(COM_OFF, ""); nap(2000); continue; }
         if (!net_is_connected()) {
             static int64_t t_kick;
             const int64_t tk = esp_timer_get_time();
@@ -1128,7 +1138,7 @@ static void com_task(void *arg)
         bool expired = false;
         s_watch_sent = 0;                         // neue oder fortgesetzte Sitzung: Beobachtung neu melden
         s_watch_off = false;
-        while (!s_restart && !s_relogin && g_set.com_on) {
+        while (!s_restart && !s_relogin && g_set.com_on && !s_stop) {
             char now_ip[16];
             my_ip(now_ip);
             if (now_ip[0] && strcmp(now_ip, s_sess_ip)) {   // neue eigene Adresse (z. B. Basisstation) -> fortsetzen
@@ -1153,7 +1163,7 @@ static void com_task(void *arg)
             if (++fails >= 3) { set_state(COM_SEARCH, "Verbindung unterbrochen, setze fort ..."); break; }
             nap(1000);
         }
-        if (s_restart || !g_set.com_on) {            // Server/PIN geaendert oder Intercom aus: echt abmelden
+        if (s_restart || !g_set.com_on || s_stop) {         // Server/PIN geaendert oder Intercom aus: echt abmelden
             if (s_token[0]) {
                 char body[80];
                 snprintf(url, sizeof(url), "%s/logout", s_base);
@@ -1179,6 +1189,18 @@ void com_logout(void)                // Display "Abmelden": sofort als abgemelde
     s_st.has_pw = -1;
     xSemaphoreGive(s_lock);
     set_state(COM_NO_PIN, "Abgemeldet");
+    com_restart();
+}
+
+void com_stop(int ms)
+{
+    if (!s_q) return;
+    s_stop = true;
+    // ueber den Befehls-Task: der Haupttask haengt gerade bis zu 5 s in der Abfrage an den Server
+    cmd_t c = { .cmd = "stop", .ch_id = -5 };
+    xQueueReset(s_q);
+    xQueueSend(s_q, &c, 0);
+    for (int t = 0; t < ms && !s_stopped; t += 20) vTaskDelay(pdMS_TO_TICKS(20));
     com_restart();
 }
 

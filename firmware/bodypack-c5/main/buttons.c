@@ -4,6 +4,7 @@
 #include "com.h"
 #include "codec.h"
 #include "hw.h"
+#include "power.h"
 #include "net.h"
 #include "led.h"
 #include "sdkconfig.h"
@@ -26,6 +27,7 @@ void link_send_key(bool down);     // link.c: Drehgeber-Taster an das Display me
 
 static void on_press(int idx)
 {
+    if (power_is_off()) return;
     if (com_key(idx + 1, true)) return;                    // ein Direkt-Knopf liegt auf dieser Taste (hat Vorrang)
     switch (idx) {
     case 0:
@@ -63,7 +65,8 @@ static void on_release(int idx)
 static void update_chain(uint32_t tick, int keys)
 {
     static const uint8_t WARN[3] = { 10, 6, 0 }, IDLE[3] = { 0, 5, 6 }, RED[3] = { 60, 0, 0 }, WHITE[3] = { 40, 40, 40 };
-    uint8_t c[4][3];
+    uint8_t c[4][3] = { 0 };
+    if (power_is_off()) { led_chain_set(c); return; }
     const bool nowifi = !net_is_connected() && g_set.mode == MODE_RTP;
     for (int i = 0; i < 4; i++) {
         const uint8_t *s = nowifi ? WARN : IDLE;
@@ -77,6 +80,7 @@ static void update_chain(uint32_t tick, int keys)
 
 static void update_led(uint32_t tick)
 {
+    if (power_is_off()) { led_set(0, 0, 0); return; }
     if (!net_is_connected() && g_set.mode == MODE_RTP) {
         bool on = (tick / 50) % 2;                 // gelb blinkend: kein WLAN
         led_set(on ? 20 : 0, on ? 12 : 0, 0);

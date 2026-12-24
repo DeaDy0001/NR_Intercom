@@ -31,4 +31,6 @@ void      hw_charger(hw_charger_t *out);
 int       hw_charge_state(void);                  // fuer das Display: -1 unbekannt, 0 kein Netz, 1 laedt, 2 voll, 3 Netz, laedt nicht,
                                                   // 4 gesperrt: Temperaturfuehler RT1 fehlt / zu kalt / zu heiss, 5 Fehler
 esp_err_t hw_power_off(void);                     // Akku trennen (nur wirksam ohne USB), Ein/Aus-Taste schaltet wieder ein
+void      hw_battery_connect(void);               // Trennung aufheben
+void      hw_hold_reset(bool on);                 // Lader: Ein/Aus-Taste 12-18 s halten = Strom kurz weg (Notausgang)
 void      hw_print(void);                         // Konsolenbefehl "platine"

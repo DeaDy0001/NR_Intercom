@@ -10,6 +10,7 @@ typedef struct { touch_type_t type; int x, y; } touch_ev_t;
 // Tasten der Traegerplatine (TCA9555 U16): zwei Drehgeber und die Ein/Aus-Taste
 typedef enum { KEY_ENC1_TURN, KEY_ENC2_TURN, KEY_ENC1_PRESS, KEY_ENC2_PRESS, KEY_ENC1_LONG, KEY_ENC2_LONG,
                KEY_PWR, KEY_PWR_LONG } key_type_t;
+#define PWR_HOLD_US 500000       // Ein/Aus-Taste: ab hier KEY_PWR_LONG mit Wert 1, beim Loslassen mit Wert 0
 
 void ui_init(void);
 void ui_touch(const touch_ev_t *ev);

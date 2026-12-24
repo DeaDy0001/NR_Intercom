@@ -722,3 +722,120 @@ void intro_draw(void)
     draw_glints(t);
     draw_sparks(1);                                      // Laserfunken: vor der Schrift
 }
+
+// ---------------------------------------------------------------- Ausschalten
+void outro_prepare(void) { make_tables(); }
+
+static void draw_bg_dim(int k)                           // Hintergrund mit Helligkeit k = 0..256
+{
+    if (k >= 256) { draw_bg(); return; }
+    for (int y = 0; y < DISP_H; y++) {
+        int x0, x1;
+        uint16_t *row = gfx_row(y, &x0, &x1);
+        if (!row) continue;
+        const int fy = (s_fy[y] * k) >> 8, yd = (y & 1) * 2;
+        for (int x = x0; x < x1; x++) row[x] = s_lut[yd + (x & 1)][(s_fx[x] * fy) >> 8];
+    }
+}
+
+void outro_draw_count(float left, float total)
+{
+    const float cx = DISP_W / 2.0f, cy = OUTRO_CY, r = 100.0f;
+    draw_bg();
+    const color_t bg = bg_at(DISP_W / 2, OUTRO_CY);
+    const float p = clampf(left / total, 0, 1);
+    const color_t c = mix(RGB(255, 80, 70), C_BLUE, (left - 0.6f) / 2.0f);   // zum Schluss rot
+    const int n = (int)ceilf(left - 0.001f);
+    const float f = clampf((float)n - left, 0, 1);       // Anteil der laufenden Sekunde: ein Ring laeuft nach aussen
+    gfx_arc(cx, cy, 52.0f + 40.0f * ease_out(f), 2.0f, 0, 360, mix(bg, c, 0.45f * (1.0f - f)));
+    gfx_arc(cx, cy, r, 10.0f, 0, 360, mix(bg, C_WHITE, 0.12f));
+    if (p > 0.002f) {
+        const float a = (-90.0f + 360.0f * p) * 0.01745329f, tx = cx + r * cosf(a), ty = cy + r * sinf(a);
+        gfx_arc(cx, cy, r, 10.0f, -90.0f, -90.0f + 360.0f * p, c);
+        flare(tx, ty, 52, 52, c, 0.8f);
+        flare(tx, ty, 26, 26, C_WHITE, 1.0f);
+    }
+    const char b[2] = { (char)('0' + (n < 1 ? 1 : n > 9 ? 9 : n)), 0 };
+    gfx_text_box(&font_xl, 0, OUTRO_CY - font_xl.line_h / 2, DISP_W, ALIGN_CENTER, b, C_WHITE);
+    gfx_text_box(&font_m, 0, 92, DISP_W, ALIGN_CENTER, "Ausschalten in", C_WHITE);
+    gfx_text_box(&font_s, 0, 430, DISP_W, ALIGN_CENTER, "Loslassen = abbrechen", RGB(150, 172, 188));
+}
+
+static void logo_squash(float cy, float sx, float sy, int alpha)   // ganzes Logo um seine Mitte gestreckt
+{
+    const float mx = DISP_W / 2.0f, my = (float)logo_cy();
+    draw_icon(mx, cy + ((float)icon_cy() - my) * sy, sx, sy, alpha);
+    const int w = (int)((float)logo_txt1.w * sx + 0.5f), x = (int)(mx - (float)w * 0.5f);
+    blit(logo_txt1.px, logo_txt1.w, logo_txt1.h, x, (int)(cy + ((float)txt1_y() - my) * sy), w,
+         (int)((float)logo_txt1.h * sy + 0.5f), C_WHITE, alpha, DISP_W);
+    blit(logo_txt2.px, logo_txt2.w, logo_txt2.h, x, (int)(cy + ((float)txt2_y() - my) * sy), w,
+         (int)((float)logo_txt2.h * sy + 0.5f), C_WHITE, alpha, DISP_W);
+}
+
+// Ring stuerzt ein -> Blitz, das Logo erscheint -> faellt zu einer Lichtlinie zusammen -> Punkt -> dunkel
+void outro_draw(float t)
+{
+    const float cx = DISP_W / 2.0f, cy = OUTRO_CY;
+    draw_bg_dim((int)(256.0f * (1.0f - ease_io(phase(t, 0.85f, 1.20f)))));
+    if (t < 0.28f) {
+        const float p = ease_in(phase(t, 0.0f, 0.28f));
+        gfx_arc(cx, cy, 100.0f * (1.0f - p) + 3.0f, 10.0f * (1.0f - p) + 3.0f, 0, 360, mix(RGB(255, 80, 70), C_WHITE, p));
+        flare(cx, cy, 40.0f + 140.0f * p, 40.0f + 140.0f * p, C_WHITE, p);
+        return;
+    }
+    if (t < 1.12f) {
+        const float in = phase(t, 0.28f, 0.50f), q = phase(t, 0.88f, 1.12f);
+        const float s = 0.72f + 0.28f * ease_back(in);
+        logo_squash(cy, s * (1.0f + 0.10f * q), s * (1.0f - 0.99f * ease_in(q)), (int)(255.0f * phase(t, 0.28f, 0.38f)));
+        const float a = 1.0f - ease_out(phase(t, 0.28f, 0.62f));                // Blitz klingt aus
+        if (a > 0.04f) {
+            flare(cx, cy, 380.0f, 380.0f, C_BLUE, a);
+            flare(cx, cy, 200.0f, 200.0f, C_WHITE, a);
+            flare(cx, cy, 480.0f, 26.0f * a + 4.0f, C_WHITE, a);
+        }
+        if (q > 0.0f) {                                                          // Licht sammelt sich in der Linie
+            flare(cx, cy, 480.0f, 40.0f, C_BLUE, 0.7f * q);
+            flare(cx, cy, 480.0f, 12.0f, C_WHITE, q);
+        }
+        return;
+    }
+    const float l = 1.0f - ease_io(phase(t, 1.12f, 1.38f)), d = 1.0f - ease_io(phase(t, 1.40f, OUTRO_T - 0.05f));
+    flare(cx, cy, 480.0f * l, 36.0f, C_BLUE, 0.7f);
+    flare(cx, cy, 480.0f * l, 11.0f, C_WHITE, 1.0f);
+    if (d > 0.02f) {
+        const float k = 1.0f - 0.7f * l;
+        flare(cx, cy, 120.0f * k * d + 8.0f, 120.0f * k * d + 8.0f, C_BLUE, 0.7f * d);
+        star(cx, cy, 60.0f * k * d + 6.0f, d);
+    }
+}
+
+float outro_light(float t) { return 1.0f - ease_io(phase(t, 1.50f, OUTRO_T)); }
+
+// Maske in halber Groesse: Mittelwert aus 2 x 2 Punkten (glatte Kanten)
+static void blit_half(const logo_mask_t *m, int x, int y, color_t c)
+{
+    const int w = m->w / 2, h = m->h / 2;
+    if (!gfx_visible(x, y, w, h)) return;
+    for (int yy = y; yy < y + h; yy++) {
+        int x0, x1;
+        uint16_t *row = gfx_row(yy, &x0, &x1);
+        if (!row) continue;
+        if (x0 < x) x0 = x;
+        if (x1 > x + w) x1 = x + w;
+        const uint8_t *a = m->px + (yy - y) * 2 * m->w, *b = a + m->w;
+        for (int xx = x0; xx < x1; xx++) {
+            const int i = (xx - x) * 2;
+            const unsigned v = (unsigned)(a[i] + a[i + 1] + b[i] + b[i + 1]) / 4;
+            if (v) row[xx] = bl(row[xx], c, v);
+        }
+    }
+}
+
+void logo_draw_small(int cx, int y)
+{
+    blit_half(&logo_box, cx - logo_box.w / 4, y, C_WHITE);
+    blit_half(&logo_sym, cx - logo_box.w / 4, y, C_NAVY);
+    const int y1 = y + (logo_box.h + TXT_GAP) / 2, y2 = y1 + (logo_txt1.h + logo_txt_gap) / 2;
+    blit_half(&logo_txt1, cx - logo_txt1.w / 4, y1, C_WHITE);
+    blit_half(&logo_txt2, cx - logo_txt2.w / 4, y2, C_WHITE);
+}

@@ -54,14 +54,26 @@ const char *plat_build(void)
 // Zaehlt Neustarts in einem Speicher, der einen Reset uebersteht (nicht das Abschalten)
 static RTC_NOINIT_ATTR uint32_t s_rst_magic, s_rst_count;
 
+#define RST_WANTED 0x4E52454Eu
+static bool s_wanted;
+
+void plat_restart(void)
+{
+    s_rst_magic = RST_WANTED;
+    vTaskDelay(pdMS_TO_TICKS(60));                       // die letzte Zeile an den C5 noch hinausschicken
+    esp_restart();
+}
+
 void plat_count_restart(void)
 {
-    if (esp_reset_reason() == ESP_RST_POWERON || s_rst_magic != 0x4E523238) { s_rst_magic = 0x4E523238; s_rst_count = 0; }
+    s_wanted = s_rst_magic == RST_WANTED;
+    if (s_wanted || esp_reset_reason() == ESP_RST_POWERON || s_rst_magic != 0x4E523238) { s_rst_magic = 0x4E523238; s_rst_count = 0; }
     else s_rst_count++;
 }
 
 static const char *reset_text(void)
 {
+    if (s_wanted) return "eingeschaltet";
     switch (esp_reset_reason()) {
     case ESP_RST_POWERON:  return "eingeschaltet";
     case ESP_RST_BROWNOUT: return "Unterspannung";

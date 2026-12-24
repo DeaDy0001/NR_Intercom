@@ -13,5 +13,14 @@ void  intro_skip(int64_t now_us);                // Beruehrung / Taste: gleich z
 bool  intro_step(int64_t now_us);                // true = jetzt ein neues Bild zeichnen (hoechstens ca. 30/s)
 void  intro_draw(void);                          // Zeichenfunktion fuer gfx_render
 float intro_light(void);                         // Faktor fuer die Hintergrundbeleuchtung 0..1
+// Ausschalten: Ring mit Rueckwaerts-Zaehler, danach die Animation (Logo faellt zu einer Lichtlinie zusammen)
+#define OUTRO_CY   270
+#define OUTRO_R    130                           // so weit reicht der bewegte Bereich um die Mitte
+#define OUTRO_T    1.75f                         // Dauer der Animation in Sekunden
+void  outro_prepare(void);
+void  outro_draw_count(float left, float total); // noch left von total Sekunden
+void  outro_draw(float t);                       // t = 0..OUTRO_T
+float outro_light(float t);
+void  logo_draw_small(int cx, int y);            // Logo in halber Groesse (211 x 137) auf schwarzem Grund
 void  intro_note_frame(uint32_t us);             // Dauer eines gezeichneten Bildes (Statistik)
 void  intro_stats(char *out, size_t max);        // "N Bilder in x s (y Bilder/s) ..."
