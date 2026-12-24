@@ -12,3 +12,4 @@
 esp_err_t   ota_init(void);
 void        ota_s3_line(const char *line);   // Zeile "O ..." vom S3 (Fortschritt) bzw. "V ..." (Version)
 const char *ota_s3_version(void);
+unsigned    ota_stack_free(void);            // kleinster freier Stack des Update-Tasks in Byte

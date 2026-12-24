@@ -621,6 +621,8 @@ def ota_one(dev, board):
             if d.get("mac") == dev.get("mac") and (okey == "c5" or d.get("s3")):
                 if okey == "s3" and d.get("s3") == dev.get("s3") and time.time() - t_done < 15:
                     continue          # S3 meldet die neue Version erst einige Sekunden nach seinem Neustart
+                if okey == "c5" and dev.get("s3") and not d.get("s3") and time.time() - t_done < 40:
+                    continue          # der C5 kennt das Display erst wieder, wenn es sich gemeldet hat (alle 5 s)
                 info(f"  {d.get('name')}: C5 {d.get('c5')}, S3 {d.get('s3') or '?'}  - fertig.")
                 return True
     warn("  Bodypack meldet sich nicht zurueck. 'devices' oder 'c5 status' pruefen.")
@@ -679,8 +681,8 @@ def handle(line):
         show_devices()
     elif cmd == "wlan" or (cmd == "update" and len(parts) > 1 and parts[1].lower() == "wlan"):
         pull_then("ota-all")
-    elif cmd == "ota-all":              # intern: Display zuerst (der C5 reicht dessen Fortschritt weiter), dann C5
-        ota([display_kind(), "c5"])
+    elif cmd == "ota-all":              # intern: zuerst C5 (er stoesst das Display-Update an), dann Display
+        ota(["c5", display_kind()])
     elif cmd == "display":
         if len(parts) > 1 and parts[1].lower() in DISPLAYS:
             set_display(parts[1].lower())

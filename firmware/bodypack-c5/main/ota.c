@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <stdlib.h>
+#include <errno.h>
 #include "ota.h"
 #include "settings.h"
 #include "net.h"
@@ -23,6 +24,26 @@ static const char *TAG = "ota";
 static int s_sock = -1;
 static struct sockaddr_in s_peer;        // wer das Update angestossen hat (bekommt den Fortschritt)
 static volatile bool s_busy;
+static volatile bool s_s3_busy;          // das Display laedt gerade
+static volatile uint32_t s_s3_ms;        // letzte "O"-Zeile vom Display (ms seit Start)
+static TaskHandle_t s_udp_task;
+#define UDP_STACK     4608
+#define S3_TIMEOUT_MS 60000              // so lange darf das Display schweigen
+
+static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+unsigned ota_stack_free(void)
+{
+    return s_udp_task ? (unsigned)uxTaskGetStackHighWaterMark(s_udp_task) : 0;
+}
+
+static void s3_finished(void)
+{
+    s_s3_busy = false;
+    s_busy = false;
+    ESP_LOGI(TAG, "Update-Task: Stack min. %u von %d Byte frei, RAM frei %u, minimal %u Byte", ota_stack_free(), UDP_STACK,
+             (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size());
+}
 static char s_url[200];
 static char s_s3_ver[40];
 
@@ -55,7 +76,7 @@ static void c5_ota_task(void *arg)
     const char *why = "";
     static char buf[2048];
     if (!part || !c) { why = "kein OTA-Bereich"; goto out; }
-    if (esp_http_client_open(c, 0) != ESP_OK) { why = "PC nicht erreichbar (Firewall? TCP 8070)"; goto out; }
+    if (esp_http_client_open(c, 0) != ESP_OK) { why = "Download-Adresse nicht erreichbar (Server an? Firewall?)"; goto out; }
     int total = esp_http_client_fetch_headers(c);
     int status = esp_http_client_get_status_code(c);
     if (status != 200) { why = "Datei nicht gefunden"; goto out; }
@@ -109,9 +130,10 @@ void ota_s3_line(const char *line)
         return;
     }
     // "O p=<pct>" | "O ok" | "O err=<text>"
+    s_s3_ms = now_ms();
     const char *p = strstr(line, "p=");
     if (p) { report("{\"ota\":\"progress\",\"target\":\"s3\",\"pct\":%d}", atoi(p + 2)); return; }
-    if (strstr(line, " ok")) { report("{\"ota\":\"done\",\"target\":\"s3\"}"); s_busy = false; return; }
+    if (strstr(line, " ok")) { report("{\"ota\":\"done\",\"target\":\"s3\"}"); s3_finished(); return; }
     const char *e = strstr(line, "err=");
     if (e) {
         char m[64];
@@ -121,7 +143,7 @@ void ota_s3_line(const char *line)
         m[n] = 0;
         for (char *q = m; *q; q++) if (*q == '"' || *q == '\\') *q = '\'';
         report("{\"ota\":\"error\",\"target\":\"s3\",\"msg\":\"%s\"}", m);
-        s_busy = false;
+        s3_finished();
     }
 }
 
@@ -132,8 +154,16 @@ static void udp_task(void *arg)
     while (1) {
         struct sockaddr_in from;
         socklen_t fl = sizeof(from);
-        int len = recvfrom(s_sock, buf, sizeof(buf) - 1, 0, (struct sockaddr *)&from, &fl);
-        if (len <= 0) continue;
+        int len = recvfrom(s_sock, buf, sizeof(buf) - 1, 0, (struct sockaddr *)&from, &fl);   // hoechstens 1 s
+        if (s_s3_busy && (int32_t)(now_ms() - s_s3_ms) > S3_TIMEOUT_MS) {
+            ESP_LOGE(TAG, "Update S3: Display antwortet nicht");
+            report("{\"ota\":\"error\",\"target\":\"s3\",\"msg\":\"Display antwortet nicht\"}");
+            s3_finished();
+        }
+        if (len <= 0) {
+            if (len < 0 && errno != EAGAIN && errno != EWOULDBLOCK) vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
         buf[len] = 0;
         buf[strcspn(buf, "\r\n")] = 0;
         if (!strncmp(buf, "NRBP?", 5)) {
@@ -172,6 +202,8 @@ static void udp_task(void *arg)
                 }
             } else if (!strcmp(target, "s3")) {
                 reply_to(&from, "{\"ota\":\"start\",\"target\":\"s3\"}");
+                s_s3_ms = now_ms();
+                s_s3_busy = true;
                 link_s3_ota(url);
             } else {
                 s_busy = false;
@@ -211,7 +243,9 @@ esp_err_t ota_init(void)
     if (s_sock < 0) return ESP_FAIL;
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(OTA_UDP_PORT), .sin_addr.s_addr = htonl(INADDR_ANY) };
     if (bind(s_sock, (struct sockaddr *)&a, sizeof(a)) != 0) return ESP_FAIL;
-    if (xTaskCreate(udp_task, "ota_udp", 3072, NULL, 4, NULL) != pdPASS) return ESP_ERR_NO_MEM;
+    const struct timeval tv = { .tv_sec = 1 };              // damit das Zeitlimit fuer das Display laeuft
+    setsockopt(s_sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    if (xTaskCreate(udp_task, "ota_udp", UDP_STACK, NULL, 4, &s_udp_task) != pdPASS) return ESP_ERR_NO_MEM;
     ESP_LOGI(TAG, "Update ueber WLAN bereit (UDP %d), laeuft aus %s", OTA_UDP_PORT, run ? run->label : "?");
     return ESP_OK;
 }

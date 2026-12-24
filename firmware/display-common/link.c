@@ -389,7 +389,7 @@ static int64_t s_last_line;          // wann zuletzt eine Zeile ankam (Diagnose)
 
 static void link_task(void *arg)
 {
-    static char line[512];
+    static char line[672];                             // laengste Zeile: OTA mit Adresse, WLAN-Name und Passwort als Hex
     int n = 0;
     uint8_t buf[128];
     int64_t last_get = 0;

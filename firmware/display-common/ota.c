@@ -43,12 +43,15 @@ static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
 
 static bool wifi_up(void)
 {
-    static bool init;
+    static bool init, netif;
     if (!init) {
-        s_ev = xEventGroupCreate();
-        esp_netif_init();
-        esp_event_loop_create_default();
-        esp_netif_create_default_wifi_sta();
+        if (!netif) {                             // nur einmal, auch wenn danach etwas fehlschlaegt
+            s_ev = xEventGroupCreate();
+            esp_netif_init();
+            esp_event_loop_create_default();
+            esp_netif_create_default_wifi_sta();
+            netif = true;
+        }
         wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
         if (esp_wifi_init(&cfg) != ESP_OK) return false;
         esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_ip, NULL);
@@ -56,6 +59,7 @@ static bool wifi_up(void)
         esp_wifi_set_mode(WIFI_MODE_STA);
         init = true;
     }
+    xEventGroupClearBits(s_ev, EV_IP);            // zweiter Versuch: wieder auf das WLAN warten
     wifi_config_t wc = { 0 };
     strlcpy((char *)wc.sta.ssid, s_ssid, sizeof(wc.sta.ssid));
     strlcpy((char *)wc.sta.password, s_pass, sizeof(wc.sta.password));
@@ -80,7 +84,7 @@ static void ota_task(void *arg)
     esp_http_client_config_t http = { .url = s_url, .timeout_ms = 10000, .buffer_size = 4096 };
     esp_https_ota_config_t cfg = { .http_config = &http };
     esp_https_ota_handle_t h = NULL;
-    if (esp_https_ota_begin(&cfg, &h) != ESP_OK) { fail("PC nicht erreichbar (Firewall? TCP 8070)"); goto out; }
+    if (esp_https_ota_begin(&cfg, &h) != ESP_OK) { fail("Download-Adresse nicht erreichbar (Server an? Firewall?)"); goto out; }
     int last = 0;
     esp_err_t err;
     while ((err = esp_https_ota_perform(h)) == ESP_ERR_HTTPS_OTA_IN_PROGRESS) {

@@ -278,3 +278,10 @@ Wenn `status` beim minimalen freien RAM unter 10.000 Byte fällt, auf ein C5-Boa
 ## Noch nicht enthalten (nächste Schritte)
 - Anbindung an NR_Com (Login, Socket.IO, PlainTransport), sobald der Com-Dev das Server-Event fertig hat
 - ~~Verbindung zum ESP32-S3-Display-Board (UART)~~ erledigt: Menü „Bodypack-Einstellungen“ am S3
+
+## Update über WLAN: Reihenfolge und Diagnose
+
+Zuerst der C5, dann das Display (`wlan` und die Server-Seite „Bodypack-Updates“ machen das so). Der C5 stößt das Display-Update an:
+Firmware bis `4e5cc20` stürzt dabei ab (Stack-Überlauf in `udp_task`) und braucht deshalb zuerst das C5-Update.
+Meldet sich das Display 60 s nicht, bricht der C5 mit „Display antwortet nicht“ ab und ist wieder bereit.
+`c5 status` zeigt unter „Stack“ den kleinsten freien Stack des Update-Tasks (mindestens 500 Byte sollten bleiben) und darunter den freien RAM.

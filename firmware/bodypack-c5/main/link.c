@@ -371,12 +371,18 @@ void link_send_key(bool down)
 
 void link_s3_ota(const char *url)
 {
-    char u[420], ss[68], pw[132], b[640];
-    hex_enc(url, u, sizeof(u));
-    hex_enc(g_set.ssid, ss, sizeof(ss));
-    hex_enc(g_set.pass, pw, sizeof(pw));
-    snprintf(b, sizeof(b), "OTA %s %s %s\n", u, ss, pw);
+    // Nur vom Update-Task benutzt. Fester Puffer und kein snprintf: auf dem Stack waeren das 2,6 KB (lief frueher ueber)
+    static char b[640] = "OTA ";
+    const char *part[3] = { url, g_set.ssid, g_set.pass };
+    size_t n = 4;
+    for (int i = 0; i < 3; i++) {
+        hex_enc(part[i], b + n, i == 0 ? 402 : 132);
+        n += strlen(b + n);
+        b[n++] = i < 2 ? ' ' : '\n';
+    }
+    b[n] = 0;
     send_line(b);
+    memset(b + 4, 0, sizeof(b) - 4);                      // WLAN-Passwort nicht liegen lassen
     ESP_LOGI(TAG, "S3-Update angestossen: %s", url);
 }
 
