@@ -11,6 +11,9 @@ Drahtloses Intercom-Bodypack (Beltpack) als Client für die bestehende NR_Com-So
 **Ohne Kabel über WLAN:** `devices` (Bodypacks im Netz), `wlan` bzw. `c5 wlan` / `s3 wlan` (Firmware holen und
 über WLAN aufspielen). Voraussetzung: einmalig per USB `update` (neue Speicheraufteilung mit zwei Programmbereichen).
 
+**Über den Server** (Admin → „Bodypack-Updates“): Im Ordner **[`Server-Update`](Server-Update)** liegen immer die zwei neuesten Dateien zum
+Hochladen, `C5_<Datum>_<Version>-app.bin` und `Display_<Datum>_<Version>-app.bin`. `tools/export_bins.sh` legt sie bei jedem neuen Stand dort ab.
+
 ## Hardware
 
 Ziel (siehe Hardware-Konzept):

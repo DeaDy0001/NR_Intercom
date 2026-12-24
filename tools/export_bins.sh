@@ -21,4 +21,5 @@ for spec in bodypack-c5:nr-bodypack-c5:nr_bodypack_c5 display-s3:nr-display-s3:n
     cp "$dir/build/$app.bin"                           "bin/$name-app.bin"
     cp "$dir/build/ota_data_initial.bin"               "bin/$name-otadata.bin"
     echo "exportiert: $name"
+    sh ../tools/server_update.sh "$name"                 # Dateien fuer die Server-Seite "Bodypack-Updates"
 done
