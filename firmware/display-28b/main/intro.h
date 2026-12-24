@@ -21,6 +21,11 @@ void  outro_prepare(void);
 void  outro_draw_count(float left, float total); // noch left von total Sekunden
 void  outro_draw(float t);                       // t = 0..OUTRO_T
 float outro_light(float t);
+// USB angesteckt: eine Welle laeuft von rechts unten ueber den ganzen Bildschirm. Wird ueber die fertige Oberflaeche gezeichnet
+#define CWAVE_T    2.1f                          // Dauer in Sekunden
+void  cwave_start(bool warn);                    // gruen = laedt, gelb = angesteckt, laedt aber nicht
+void  cwave_step(float t);                       // vor jedem Bild: Lage berechnen und den bewegten Bereich anmelden
+void  cwave_draw(void);
 void  logo_draw_small(int cx, int y);            // Logo in halber Groesse (211 x 137) auf schwarzem Grund
 void  intro_note_frame(uint32_t us);             // Dauer eines gezeichneten Bildes (Statistik)
 void  intro_stats(char *out, size_t max);        // "N Bilder in x s (y Bilder/s) ..."

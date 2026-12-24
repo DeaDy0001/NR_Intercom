@@ -235,6 +235,40 @@ static void charge_text(char *b, size_t n)
     else snprintf(b, n, "Lädt · voll in ca. %d h %02d min", m / 60, m % 60);
 }
 
+// USB angesteckt: Welle ueber den ganzen Bildschirm, die Bedienung darunter laeuft normal weiter
+static bool s_cw_on;
+static float s_cw_t;
+static int64_t s_cw_last;
+static uint32_t s_cw_frames, s_cw_max_us;                // fuer "lcd status"
+static int64_t s_cw_t0, s_cw_dur;
+
+static void wake(void);
+
+static void cwave_watch(void)                            // alle 100 ms: wurde gerade angesteckt?
+{
+    static int64_t t_bat, t_plug;                        // ohne USB seit / angesteckt seit (0 = nein)
+    if (!s_c5.online) { t_bat = 0; return; }
+    if (s_c5.chg <= 0) {
+        if (!t_bat) t_bat = s_now;
+        t_plug = 0;
+        return;
+    }
+    // kurz nach einem Neustart kennt der C5 den Lader noch nicht: vorher muss er 2 s lang "ohne USB" gemeldet haben
+    if (t_bat && s_now - t_bat >= 2000000) t_plug = s_now;
+    t_bat = 0;
+    if (!t_plug || s_bat_mv <= 2500 || s_off || intro_running() || upd_progress() != -1) return;
+    const bool ok = s_c5.chg == 1 || s_c5.chg == 2;
+    if (!ok && s_now - t_plug < 3000000) return;         // der Lader braucht nach dem Anstecken einen Moment
+    t_plug = 0;
+    wake();
+    cwave_start(!ok);
+    s_cw_on = true;
+    s_cw_t = 0;
+    s_cw_last = s_cw_t0 = s_now;
+    s_cw_frames = s_cw_max_us = 0;
+    if (!ok) { char b[64]; charge_text(b, sizeof(b)); toast(b); }
+}
+
 static void go(screen_t s)
 {
     s_scr = s;
@@ -3258,6 +3292,7 @@ static void poll(void)
     static float mic_last, out_last, peak_last;
     link_get(&s_c5);
     ota_check_new_version(s_c5.online);
+    cwave_watch();
     login_tick();
     link_channel_t ch[LINK_MAX_CH];
     memset(ch, 0, sizeof(ch));
@@ -3320,7 +3355,12 @@ static void poll(void)
     FH(h, c->online); FH(h, c->wifi); FH(h, bars); FH(h, c->com_state); FH(h, s_bat_pct); FH(h, s_locked); FH(h, c->chg);
     if (c->online && c->chg != s_chg_last) {              // Kabel an- oder abgesteckt, voll, Fehler: kurz melden
         s_ichg = 0;
-        if (c->chg && s_bat_mv > 2500) { char t[64]; charge_text(t, sizeof(t)); toast(t); }
+        if (s_bat_mv > 2500 && c->chg && !(c->chg == 3 && !s_chg_last)) {   // gleich nach dem Anstecken prueft der Lader noch
+            char t[64];
+            if (c->chg == 1 && s_bat_pct >= 0) snprintf(t, sizeof(t), "Akku lädt · %d %%", s_bat_pct);
+            else charge_text(t, sizeof(t));
+            toast(t);
+        }
         s_chg_last = c->chg;
     }
     h = fnv(h, c->com_user, strlen(c->com_user));
@@ -3601,12 +3641,15 @@ static void off_step(void)
 }
 
 
+static void draw_with_wave(void) { draw(); cwave_draw(); }
+
 void ui_step(void)
 {
     static int64_t t_link, t_bat = -10000000, t_anim, t_info, t_frame;
     s_now = plat_now_us();
     if (s_now - t_link >= 100000) { t_link = s_now; if (s_off) link_get(&s_c5); else poll(); }
     const int op = upd_progress();
+    if (s_cw_on && (s_off || op != -1 || intro_running())) { s_cw_on = false; gfx_invalidate_all(); }
     if (op != s_ota_last) { s_ota_last = op; if (op >= 0 && s_dimmed) wake(); gfx_invalidate_all(); }
     if (s_now - t_bat >= 2000000) {
         t_bat = s_now;
@@ -3698,10 +3741,21 @@ void ui_step(void)
     }
     // hoechstens ca. 33 Bilder/s: jedes Bild schreibt in den PSRAM, aus dem das Display gleichzeitig liest
     static int64_t t_render;
-    if (gfx_dirty() && s_now - t_render >= 30000) {
+    if (s_now - t_render < 30000) return;
+    if (s_cw_on) {
+        const float dt = (float)(s_now - s_cw_last) / 1e6f;
+        s_cw_last = s_now;
+        s_cw_t += dt > 0.1f ? 0.1f : dt;                 // dauert ein Bild laenger, springt die Welle nicht
+        if (s_cw_t >= CWAVE_T) { s_cw_on = false; s_cw_dur = s_now - s_cw_t0; gfx_invalidate_all(); }
+        else cwave_step(s_cw_t);
+    }
+    if (gfx_dirty()) {
         t_render = s_now;
         s_collect = true;
-        gfx_render(draw);
+        const int64_t t0 = plat_now_us();
+        gfx_render(s_cw_on ? draw_with_wave : draw);
+        const uint32_t us = (uint32_t)(plat_now_us() - t0);
+        if (s_cw_on) { s_cw_frames++; if (us > s_cw_max_us) s_cw_max_us = us; }
     }
 }
 
@@ -3791,6 +3845,8 @@ void ui_print_status(void)
         char b[120];
         intro_stats(b, sizeof(b));
         printf("Startanimation (%s): %s\n", s_set.intro ? "an" : "aus", b);
+        if (s_cw_dur) printf("Ladewelle: %lu Bilder in %.1f s, laengstes Bild %lu ms\n", (unsigned long)s_cw_frames,
+                             (double)s_cw_dur / 1e6, (unsigned long)(s_cw_max_us / 1000));
     }
     printf("RAM: intern frei %u KB, PSRAM frei %u KB\n\n", pi.ram_int_kb, pi.ram_ps_kb);
 }

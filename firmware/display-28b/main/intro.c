@@ -839,3 +839,85 @@ void logo_draw_small(int cx, int y)
     blit_half(&logo_txt1, cx - logo_txt1.w / 4, y1, C_WHITE);
     blit_half(&logo_txt2, cx - logo_txt2.w / 4, y2, C_WHITE);
 }
+
+// ---------------------------------------------------------------- Energie-Welle beim Anstecken
+// e = Abstand hinter der Wellenfront in Punkten (negativ = davor). Farbe und Deckkraft je Abstand stehen in einer Tabelle,
+// der Abstand zur Ecke wird pro Zeile schrittweise mitgefuehrt (keine Wurzel pro Punkt).
+#define CW_GLOW  56                                      // Schein vor der Front
+#define CW_BODY  400                                     // leuchtender Schweif dahinter
+#define CW_AMP   26.0f                                   // Hoehe der Wellenberge
+#define CW_N     (CW_GLOW + CW_BODY)
+#define CW_SPARK 16
+static uint8_t  s_cwa[CW_N];
+static uint16_t s_cwc[CW_N];
+static int8_t   s_cwo[DISP_W + DISP_H];                  // Verschiebung der Front entlang der Welle
+static float    s_cwf, s_cwt;
+static color_t  s_cwcol;
+
+static float bump(float e, float c, float w) { const float d = (e - c) / w; return expf(-d * d); }
+
+void cwave_start(bool warn)
+{
+    make_tables();                                       // fuer die Lichtpunkte
+    s_cwcol = warn ? RGB(255, 196, 0) : RGB(0, 235, 110);
+    const color_t deep = warn ? RGB(190, 110, 0) : RGB(0, 150, 70), hot = warn ? RGB(255, 246, 210) : RGB(214, 255, 232);
+    for (int i = 0; i < CW_N; i++) {
+        const float e = (float)(i - CW_GLOW);
+        const float tail = e < 0 ? 0.0f : 0.60f * powf(1.0f - e / CW_BODY, 1.6f);     // Koerper der Welle
+        const float glow = e < 0 ? 0.55f * powf(1.0f + e / CW_GLOW, 2.2f) : 0.55f * bump(e, 0, 34);
+        const float c1 = bump(e, 3, 5.0f), c2 = 0.60f * bump(e, 92, 5.0f), c3 = 0.35f * bump(e, 176, 5.0f);  // Kaemme
+        const float edge = clampf(((float)CW_BODY - e) / 40.0f, 0, 1);
+        const float crest = c1 > c2 ? (c1 > c3 ? c1 : c3) : (c2 > c3 ? c2 : c3);
+        const float a = 1.0f - (1.0f - tail) * (1.0f - glow) * (1.0f - crest);
+        s_cwa[i] = (uint8_t)(248.0f * clampf(a * edge, 0, 1));
+        s_cwc[i] = mix(mix(deep, s_cwcol, e < 0 ? 1.0f : 1.0f - e / CW_BODY), hot, crest);
+    }
+}
+
+void cwave_step(float t)
+{
+    s_cwt = t;
+    const float p = clampf(t / CWAVE_T, 0, 1);
+    s_cwf = -40.0f + (800.0f + CW_BODY + 2 * CW_AMP + 40.0f) * (0.75f * p + 0.25f * p * p);   // nimmt etwas Fahrt auf
+    for (int i = 0; i < DISP_W + DISP_H; i++) {          // zwei Wellen uebereinander, laufen entlang der Front
+        const float u = (float)i;
+        s_cwo[i] = (int8_t)(CW_AMP * (0.62f * sinf(u * 0.0165f + t * 5.2f) + 0.38f * sinf(u * 0.0371f - t * 7.4f)));
+    }
+    const int r = (int)(s_cwf + CW_GLOW + CW_AMP) + 24;  // so weit reicht das Licht von der Ecke aus
+    if (r > 0) gfx_invalidate(DISP_W - r, DISP_H - r, r, r);
+}
+
+void cwave_draw(void)
+{
+    static const uint8_t dither[4] = { 0, 4, 6, 2 };     // RGB565 hat wenig Stufen: Rasterung gegen sichtbare Ringe
+    const int f = (int)s_cwf, near = f - CW_BODY - (int)CW_AMP - 1, far = f + CW_GLOW + (int)CW_AMP + 1;
+    for (int y = 0; y < DISP_H; y++) {
+        int x0, x1;
+        uint16_t *row = gfx_row(y, &x0, &x1);
+        if (!row) continue;
+        const int dy = DISP_H - y;
+        if (dy > far) continue;
+        int dx = DISP_W - x0, d2 = dx * dx + dy * dy, d = (int)sqrtf((float)d2);
+        const uint8_t *di = dither + (y & 1) * 2;
+        for (int x = x0; x < x1; x++, dx--) {
+            while (d * d > d2) d--;                      // nach rechts wird der Abstand nur kleiner
+            d2 -= 2 * dx - 1;
+            if (d > far) continue;
+            if (d < near) break;
+            const int i = f + s_cwo[x - y + DISP_H] - d + CW_GLOW;
+            if ((unsigned)i >= CW_N) continue;
+            const unsigned a = s_cwa[i];
+            if (a) row[x] = bl(row[x], s_cwc[i], a + di[x & 1]);
+        }
+    }
+    for (int i = 0; i < CW_SPARK; i++) {                 // Funken, die vor und in der Front mitfliegen
+        const float h = (float)((i * 37 + 11) % 64) / 64.0f, k = (float)((i * 23 + 5) % 32) / 32.0f;
+        const float a = 1.5707963f * (((float)i + 0.2f + 0.6f * h) / CW_SPARK);
+        const float r = s_cwf + 34.0f - 150.0f * k + 14.0f * sinf(s_cwt * 6.0f + h * 6.28f);
+        if (r < 10.0f) continue;
+        const float tw = 0.55f + 0.45f * sinf(s_cwt * 17.0f + k * 12.0f);        // funkeln
+        const float x = DISP_W - r * cosf(a), y = DISP_H - r * sinf(a), z = 10.0f + 16.0f * h;
+        flare(x, y, z * 2.0f, z * 2.0f, s_cwcol, 0.8f * tw);
+        star(x, y, z, tw);
+    }
+}

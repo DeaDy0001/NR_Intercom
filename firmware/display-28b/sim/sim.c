@@ -407,6 +407,21 @@ int main(int argc, char **argv)
         printf("Licht zwischendurch aus: %d-mal (Soll 0 oder 1: Uebergang zur Oberflaeche), %.1f s\n", dark, (double)(now_us - t0) / 1e6);
         return 0;
     }
+    if (argc > 2 && !strcmp(argv[2], "usb")) {          // USB anstecken: gruene Welle; gesperrt: gelbe Welle; kein Fehlalarm
+        int err = 0;
+        ui_init();
+        st.chg = 1; run(2500); shot("w-ref0"); st.chg = 0; run(1000); st.chg = 1; run(1500); shot("w-ref1");   // zu kurz ohne USB
+        st.chg = 0; run(3000); shot("w00-vorher");
+        st.chg = 3; run(1000); st.chg = 1; run(100);
+        for (int i = 1; i <= 21; i++) { char n[16]; snprintf(n, sizeof(n), "w%02d", i); run(100); shot(n); if (i == 8) tap(240, 600); }
+        run(3000); shot("w99-danach");
+        st.chg = 0; run(3000); st.chg = 4; run(4000); shot("w-gelb"); run(4000);
+        run(40000); if (sim_bl > 10) { printf("FEHLER nicht dunkel\n"); err++; }
+        st.chg = 0; run(3000); st.chg = 1; run(300); if (sim_bl != 80) { printf("FEHLER Licht %d\n", sim_bl); err++; }
+        ui_key(KEY_PWR_LONG, 1); run(300); shot("w-aus"); ui_key(KEY_PWR_LONG, 0); run(300); shot("w-abbruch");
+        printf("USB: %d Fehler\n", err);
+        return err != 0;
+    }
     if (argc > 2 && !strcmp(argv[2], "upd")) {          // Update des C5: er startet dafuer neu, die Anzeige bleibt stehen
         ui_init();
         run(2500);
