@@ -150,6 +150,7 @@ static void parse_kv(char *tok, bool settings)
         else if (!strcmp(k, "chg")) s->chg = i < 0 ? 0 : i;
         else if (!strcmp(k, "ichg")) s->ichg_ma = i;
         else if (!strcmp(k, "pw")) s->power = i;
+        else if (!strcmp(k, "upd")) s->upd = i;
         else if (!strcmp(k, "ch")) s->channel = i;
         else if (!strcmp(k, "g5")) s->band_5g = i;
         else if (!strcmp(k, "clip")) s->clips = strtoul(v, NULL, 10);
@@ -367,6 +368,7 @@ static void handle_line(char *line)
     if ((line[0] != 'S' && line[0] != 'L') || line[1] != ' ') return;
     bool settings = line[0] == 'S';
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (!settings) s_st.upd = -1;                      // aeltere C5-Firmware kennt das Feld nicht
     char *save;
     for (char *t = strtok_r(line + 2, " \r", &save); t; t = strtok_r(NULL, " \r", &save)) parse_kv(t, settings);
     if (settings) s_st.have_settings = true;

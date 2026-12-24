@@ -226,11 +226,11 @@ static void send_live(void)
     char b[320];
     snprintf(b, sizeof(b),
              "L jack=%.1f board=%.1f peak=%.1f out=%.1f gateg=%.0f talk=%d codecok=%d wifi=%d rssi=%d ch=%d "
-             "g5=%d clip=%lu xrun=%lu cpu=%d chg=%d ichg=%d pw=%d ip=%s ssid=%s\n",
+             "g5=%d clip=%lu xrun=%lu cpu=%d chg=%d ichg=%d pw=%d upd=%d ip=%s ssid=%s\n",
              as.rms_jack_db, as.rms_board_db, as.mic_peak_db, as.out_peak_db, as.gate_gain_db, g_talk ? 1 : 0,
              codec_present() ? 1 : 0, ni.connected ? 1 : 0, ni.rssi, ni.channel, ni.band_5g ? 1 : 0,
              (unsigned long)as.clips, (unsigned long)(as.rx_overflows + as.tx_underruns), g_cpu_load,
-             hw_charge_state(), hc.ichg_ma, power_state(),
+             hw_charge_state(), hc.ichg_ma, power_state(), ota_c5_progress(),
              ni.connected ? ni.ip : "-", g_set.ssid[0] ? g_set.ssid : "-");
     // Leerzeichen in der SSID wuerden das Format stoeren
     for (char *p = strstr(b, "ssid="); p && *p && *p != '\n'; p++) if (*p == ' ') *p = '_';
@@ -390,6 +390,7 @@ static void handle_line(char *line)
         ota_s3_line(line);
         return;
     }
+    if (ota_mode()) return;                               // Update-Modus: Ton und Intercom laufen nicht
     char *cmd = strtok(line, " \r\n");
     if (!cmd) return;
     if (!strcmp(cmd, "GET")) {
@@ -571,6 +572,10 @@ static void link_task(void *arg)
             }
             idle0 = idle;
             last_cpu = now;
+        }
+        if (ota_mode()) {                              // Update-Modus: nur Live-Werte mit dem Fortschritt
+            if (now - last_live > 100000) { last_live = now; send_live(); }
+            continue;
         }
         if (s_do_disc) {
             s_do_disc = false;

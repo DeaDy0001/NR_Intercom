@@ -355,6 +355,7 @@ int main(int argc, char **argv)
     if (argc > 1) outdir = argv[1];
     memset(&st, 0, sizeof(st));
     st.online = st.have_settings = true;
+    st.upd = -1;
     st.mode = 3; st.mic = 1; st.pga = 12; st.boost = 2; st.vol = 65; st.side = 20; st.gate = -46; st.kbps = 48; st.frame = 10; st.jb = 40;
     st.rxgain = 6; st.codec_ok = true; st.wifi = true; st.rssi = -57; st.channel = 44; st.band_5g = true;
     st.jack_db = -23; st.board_db = -60; st.peak_db = -11; st.out_db = -19; st.gate_gain_db = 0; st.lines = 18234;
@@ -404,6 +405,17 @@ int main(int argc, char **argv)
             if ((ms + 100) % 500 == 0) shot(n);
         }
         printf("Licht zwischendurch aus: %d-mal (Soll 0 oder 1: Uebergang zur Oberflaeche), %.1f s\n", dark, (double)(now_us - t0) / 1e6);
+        return 0;
+    }
+    if (argc > 2 && !strcmp(argv[2], "upd")) {          // Update des C5: er startet dafuer neu, die Anzeige bleibt stehen
+        ui_init();
+        run(2500);
+        shot("u0-vorher");
+        st.upd = 0; run(300); st.online = false; run(5000); shot("u1-neustart");
+        st.online = true; st.upd = 42; run(500); ui_key(KEY_PWR_LONG, 1); run(500); shot("u2-42");
+        ui_key(KEY_PWR_LONG, 0); st.upd = 100; run(300); st.online = false; run(3000);
+        st.online = true; st.upd = -1; run(500); shot("u3-danach");
+        st.upd = 10; run(300); st.online = false; run(16000); shot("u4-c5-weg");
         return 0;
     }
     if (argc > 2 && !strcmp(argv[2], "off")) {          // Ausschalten: abbrechen, Akku, USB, volle Ladung, gesperrt, einschalten

@@ -32,6 +32,18 @@ static const char *TAG = "main";
 void console_cmds_register(void);
 i2c_master_bus_handle_t g_i2c_bus;
 
+// Start nur fuer ein Update ueber WLAN: Ton, Intercom, Tasten und Konsole bleiben aus, damit genug RAM frei ist (ota.c)
+static void update_mode(void)
+{
+    ESP_LOGW(TAG, "Update-Modus: nur WLAN und Display-Verbindung");
+    led_set(0, 0, 40);
+    if (link_init() != ESP_OK) ESP_LOGW(TAG, "Display-Verbindung (UART) nicht verfuegbar");
+    if (net_init() != ESP_OK || ota_init() != ESP_OK) {
+        ESP_LOGE(TAG, "Update-Modus nicht moeglich, starte normal");
+        esp_restart();
+    }
+}
+
 void app_main(void)
 {
     // Flash-Modus-Anforderung ('download') ueberlebt einen Reset: sofort loeschen, sonst startet der C5
@@ -44,6 +56,7 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(err);
     settings_load();
+    const bool update = ota_mode_begin();
 
     if (led_init(CONFIG_NRB_PIN_LED) == ESP_OK) led_set(10, 10, 10);
 
@@ -63,6 +76,7 @@ void app_main(void)
     g_i2c_bus = bus;
 
     hw_init(bus);                                   // erkennt Traegerplatine oder Testaufbau
+    if (update) { update_mode(); return; }
     if (hw_is_board()) {
         ESP_ERROR_CHECK(audio_init());              // zuerst der I2S-Takt: die PLL des Codecs haengt daran
         if (codec_init(bus) != ESP_OK) ESP_LOGE(TAG, "Codec U9 nicht bereit, Analogversorgung aus. 'platine' zeigt Details");

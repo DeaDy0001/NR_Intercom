@@ -30,6 +30,9 @@ gefunden = Trägerplatine, sonst Testaufbau mit WM8960-Board.
 | `c5 aus` | Gerät ausschalten (nur ohne USB) |
 | `c5 reg <seite> <register> [wert]` | Codec-Register lesen oder schreiben |
 
+- **Update über WLAN:** Der C5 startet dafür neu und läuft nur mit WLAN und Display-Verbindung. Neben Ton und Intercom reicht der RAM nicht:
+  Das WLAN bekam keinen Speicher für seine Sendepakete, die Anfrage kam erst nach 10 s oder gar nicht am Server an. 3 Versuche, danach
+  startet er immer wieder normal. Das Display zeigt den Fortschritt. Fehlermeldungen nennen freien RAM und größten Block. Code: `main/ota.c`.
 - **Ein/Aus (S1):** kurz drücken = Touch sperren. **5 s halten = ausschalten** (Rückwärts-Zähler am Display, früher loslassen bricht ab).
   - Im Akkubetrieb ist das Gerät dann ganz aus. Einschalten: etwa 2 s drücken, oder USB anstecken.
   - Mit USB oder Station gehen Ton, Funk und Tasten-LEDs aus, der Akku lädt weiter. Das Display zeigt nur Logo, Ladestand und Restzeit.

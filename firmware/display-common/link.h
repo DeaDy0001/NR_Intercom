@@ -20,6 +20,7 @@ typedef struct {
     bool  talk, codec_ok, wifi;
     int   chg;             // Lader der Traegerplatine: 0 unbekannt/kein Netz, 1 laedt, 2 voll, 3 laedt nicht, 4 Temperaturfuehler, 5 Fehler
     int   ichg_ma;         // Ladestrom
+    int   upd;             // Update des C5 ueber WLAN: Prozent, -1 = keines
     int   power;           // 1 an, 2 aus (Taste noch gedrueckt), 3 aus; 0 = aeltere C5-Firmware, kennt es nicht
     int   rssi, channel;
     bool  band_5g;

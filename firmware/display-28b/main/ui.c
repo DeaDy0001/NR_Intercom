@@ -124,6 +124,17 @@ static int64_t s_toast_until;
 static int64_t s_clip_until;
 static uint32_t s_last_clips;
 static int s_ota_last = -1;
+static int64_t s_upd_seen = -100000000;   // C5 hat zuletzt ein eigenes Update gemeldet
+
+// Update laeuft: eigenes (Display) oder das des C5. Der C5 startet dafuer neu, die Anzeige bleibt so lange stehen.
+static int upd_progress(void)
+{
+    const int own = ota_progress();
+    if (own != -1) return own;
+    if (s_c5.upd < 0) return -1;
+    if (s_c5.online) s_upd_seen = s_now;
+    return s_now - s_upd_seen < 15000000 ? s_c5.upd : -1;
+}
 static plat_info_t s_info;
 // Anmeldung am Display: 4-stellige PIN, danach evtl. Passwort
 #define PIN_MIN 4                                     // NR_Com: PIN mindestens 4 Ziffern, beim Anmelden bis 15
@@ -2436,7 +2447,7 @@ static void draw_touchtest(void)
 
 static void draw_ota(void)
 {
-    const int p = ota_progress();
+    const int p = upd_progress();
     gfx_fill_rect(0, 0, DISP_W, DISP_H, C_BG);
     gfx_text_box(&font_l, 0, 200, DISP_W, ALIGN_CENTER, p == -2 ? "Update fehlgeschlagen" : "Update läuft", p == -2 ? C_TALK : C_TEXT);
     if (p >= 0) {
@@ -2446,7 +2457,7 @@ static void draw_ota(void)
         snprintf(b, sizeof(b), "%d %%", p);
         gfx_text_box(&font_xl, 0, 330, DISP_W, ALIGN_CENTER, b, C_TEXT);
         gfx_text_box(&font_s, 0, 420, DISP_W, ALIGN_CENTER, "Nicht ausschalten.", C_DIM);
-        gfx_text_box(&font_s, 0, 450, DISP_W, ALIGN_CENTER, "Das Display startet danach neu.", C_DIM);
+        gfx_text_box(&font_s, 0, 450, DISP_W, ALIGN_CENTER, ota_progress() >= 0 ? "Das Display startet danach neu." : "Das Bodypack startet danach neu.", C_DIM);
     } else {
         gfx_text_fit(&font_s, 20, 270, DISP_W - 40, ALIGN_CENTER, ota_message(), C_WARN);
         s_area = (rect_t){ 0, 0, DISP_W, DISP_H };
@@ -2515,7 +2526,7 @@ static void draw(void)
     if (s_collect) { s_nhits = 0; s_nnav = 0; s_nanim = 0; s_nmeter = 0; }
     s_in_list = false;
     s_area = (rect_t){ 0, 0, 0, 0 };
-    if (ota_progress() != -1) {
+    if (upd_progress() != -1) {
         draw_ota();
         s_collect = false;
         return;
@@ -2908,7 +2919,7 @@ void ui_touch(const touch_ev_t *ev)
             gfx_invalidate_all();
         }
         if (was_dim) { s_tp.swallowed = true; return; }    // die erste Beruehrung weckt nur auf
-        if (ota_progress() >= 0) { s_tp.swallowed = true; return; }
+        if (upd_progress() >= 0) { s_tp.swallowed = true; return; }
         const hit_t *h = hit_find(x, y);
         if (s_locked) {                                    // gesperrt: nur das Schloss reagiert (halten)
             if (h && h->id == ID_LOCK) { s_tp.h = *h; inval_status(); }
@@ -3125,8 +3136,8 @@ void ui_key(key_type_t type, int value)
     const bool was_dim = s_dimmed;
     wake();
     if (was_dim && (type == KEY_PWR || type == KEY_ENC1_PRESS || type == KEY_ENC2_PRESS)) return;
-    if (ota_progress() >= 0) return;
-    if (ota_progress() == -2) {                     // Update-Fehler: jeder Druck bestaetigt
+    if (upd_progress() >= 0) return;
+    if (upd_progress() == -2) {                     // Update-Fehler: jeder Druck bestaetigt
         if (type == KEY_ENC1_PRESS || type == KEY_ENC2_PRESS) { ota_clear_error(); gfx_invalidate_all(); }
         return;
     }
@@ -3375,7 +3386,7 @@ static void poll(void)
 static bool boot_ready(void)
 {
     const c5_state_t *c = &s_c5;
-    if (ota_progress() != -1) return true;
+    if (upd_progress() != -1) return true;
     if (!c->online) return false;
     if (com_online()) return s_nch > 0 || !c->com_nch || (s_boot_ok && s_now - s_boot_ok > 1500000);
     if (com_login()) return true;
@@ -3489,7 +3500,7 @@ static void off_frame(void)
 static bool off_key(key_type_t type, int value)      // true = Taste ist hier erledigt
 {
     if (type == KEY_PWR_LONG && value && s_off == OFF_NO) {
-        if (ota_progress() >= 0) return true;            // Update laeuft: nicht ausschalten
+        if (upd_progress() >= 0) return true;            // Update laeuft: nicht ausschalten
         if (s_tp.down) {                                 // ein Finger liegt noch: Knopf loslassen, ohne ihn auszuloesen
             if (s_tp.h.id != ID_NONE && s_tp.h.kind == H_PRESS) press(&s_tp.h, false);
             s_tp.down = false;
@@ -3594,9 +3605,9 @@ void ui_step(void)
 {
     static int64_t t_link, t_bat = -10000000, t_anim, t_info, t_frame;
     s_now = plat_now_us();
-    const int op = ota_progress();
-    if (op != s_ota_last) { s_ota_last = op; gfx_invalidate_all(); }
     if (s_now - t_link >= 100000) { t_link = s_now; if (s_off) link_get(&s_c5); else poll(); }
+    const int op = upd_progress();
+    if (op != s_ota_last) { s_ota_last = op; if (op >= 0 && s_dimmed) wake(); gfx_invalidate_all(); }
     if (s_now - t_bat >= 2000000) {
         t_bat = s_now;
         s_bat_mv = battery_mv();
