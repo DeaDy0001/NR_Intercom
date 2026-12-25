@@ -206,11 +206,15 @@ Ein **Direkt-Knopf** (NR_Com „Direktverbindungen“) verbindet dich mit einer 
 hältst (**Halten**) bzw. bis du ihn wieder ausschaltest (**Umschalten**). Dieselben Knöpfe sind im Browser im Widget
 „Direktverbindungen“; Änderungen auf einer Seite erscheinen sofort auf der anderen.
 
-- **Tasten am Bodypack** (Trägerplatine v1: 4, v2: 8): je Taste, was darauf liegt – ein Direkt-Knopf (lila) oder die
-  Standard-Funktion (Taste 1 Sprechen in allen Kanälen, 2 Betriebsart, 3 Mikrofon, 4 Status). Ein Direkt-Knopf hat Vorrang.
+- **Tasten am Bodypack** (Trägerplatine v1: 4, v2: 8): Auf einer belegten Taste stehen der Name des Direkt-Knopfs und
+  darunter, **wer drin ist** (höchstens zwei Zeilen, der Rest als „+2“). Eine **unbelegte Taste bleibt leer**. Sie behält
+  aber ihre Grundfunktion (Taste 1 Sprechen in allen Kanälen, 2 Betriebsart, 3 Mikrofon, auf der Trägerplatine ohne
+  Wirkung, 4 Status auf der USB-Konsole); ein Direkt-Knopf hat Vorrang.
   Rechts **RUFEN** (halten) bzw. **EIN/AUS** löst den Knopf am Display aus, wie die Taste.
-- Zeile antippen → **Taste belegen**: Standard oder einer deiner Direkt-Knöpfe. Hat ein anderer Knopf die Taste, verliert er sie.
-- **Direkt-Knöpfe**: alle eigenen Knöpfe; antippen zum Ändern, **Neuer Direkt-Knopf** zum Anlegen:
+  Die Namen kommen aus der Personenliste des Servers; bis sie da ist, steht dort nur die Anzahl („3 Personen“).
+- Zeile antippen → **Taste belegen**: „Nicht belegt“ (rechts steht die Grundfunktion) oder einer deiner Direkt-Knöpfe.
+  Hat ein anderer Knopf die Taste, verliert er sie.
+- **Direkt-Knöpfe**: alle eigenen Knöpfe, ebenfalls mit den Personen; antippen zum Ändern, **Neuer Direkt-Knopf** zum Anlegen:
   Name (≤ 24 Zeichen), Personen (1–8, aus der Personenliste des Projekts), Modus (Halten/Umschalten), Taste,
   „Gerufene dürfen antworten“, „Ich höre nur die Verbindung“, Lautstärke der anderen Kanäle beim Gerufenen, Löschen (zweimal tippen).
 - **Laufende Direktverbindung** in der Kanalliste: lila Zeile „DIREKT“. Eigener Knopf: „mit Anna, Tom“. Wirst du gerufen:

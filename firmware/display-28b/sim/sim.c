@@ -227,7 +227,8 @@ void link_direct_key(int id, int key)
     dir_gen++;
     snprintf(note, sizeof(note), "Taste belegt");
 }
-void link_users_request(void) { printf("  -> USERS\n"); nusers = 7; }
+static bool users_mute;
+void link_users_request(void) { printf("  -> USERS\n"); if (!users_mute) nusers = 7; }
 int link_get_users(link_user_t *o, int max, bool *ok)
 {
     if (ok) *ok = true;
@@ -309,9 +310,9 @@ static void pin_tap(int k)                       // Ziffernblock der Anmeldung (
 
 #define PORT_Y 470
 #define KEY2_Y (52 + 6 + 38 + 12 + 84 + 42)
-#define KEY4_Y (52 + 6 + 38 + 12 + 3 * 84 + 42)
+#define KEY4_Y (52 + 6 + 38 + 12 + 3 * 84 + 22 + 42)      // Taste 3: Gruppe mit zwei Zeilen Namen
 #define KSEL_LAST_Y (52 + 64 + 6 + 38 + 12 + 3 * 76 + 38)
-#define DIR1_Y (52 + 6 + 38 + 12 + 4 * 84 + 12 + 10 + 38 + 12 + 38)
+#define DIR1_Y (52 + 6 + 38 + 12 + 4 * 84 + 22 + 12 + 10 + 38 + 12 + 14)   // oberer Rand, darunter liegt die Leiste
 #define DE_USERS_Y (52 + 64 + 6 + 12 + 76 + 38)
 #define USER3_Y (52 + 64 + 6 + 38 + 12 + 2 * 76 + 38)
 static void drag(int x0, int y0, int x1, int y1)
@@ -614,6 +615,19 @@ int main(int argc, char **argv)
       add_dir(12, "Anna direkt", 2, false, 1, t1); add_dir(13, "Bühne", 3, true, 3, t2); add_dir(14, "Daniela", 0, false, 1, t3); }
     dir_gen++; run(300);
     tap(300, 600); run(300); shot("57-buttons");
+    {   // ohne Personenliste, volle Gruppe, nichts belegt
+        link_direct_t sv[3];
+        memcpy(sv, dirs, sizeof(sv));
+        const int un = nusers;
+        nusers = -1; users_mute = true; dir_gen++; run(300); shot("57b-buttons-ohne-namen");
+        nusers = un; users_mute = false;
+        dirs[1].nt = 6; for (int i = 0; i < 6; i++) dirs[1].targets[i] = users[i].id;
+        dirs[1].active = true; dirs[0].nt = 0; dirs[2].key = 1; dir_gen++; run(300); shot("57c-buttons-gruppe");
+        drag(240, 480, 240, 140); shot("57d-buttons-unten"); drag(240, 140, 240, 500);
+        for (int i = 0; i < 3; i++) dirs[i].key = 0;
+        dir_gen++; run(300); shot("57e-buttons-leer");
+        memcpy(dirs, sv, sizeof(sv)); dir_gen++; run(300);
+    }
     tp(TP_DOWN, 420, KEY2_Y); run(300); shot("58-buttons-rufen"); tp(TP_UP, 420, KEY2_Y); run(300);
     tap(150, KEY4_Y); run(300); shot("59-taste-belegen");
     tap(240, KSEL_LAST_Y); run(500); shot("60-taste-belegt");

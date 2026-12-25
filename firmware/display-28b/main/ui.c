@@ -157,6 +157,7 @@ static int s_ksel_key;                                // Taste, fuer die gerade 
 static int64_t s_de_del_arm;
 static link_user_t s_users[LINK_MAX_USERS];
 static int s_nusers = -1;
+static int64_t s_users_t;                             // wann fuer die Seite "Buttons" zuletzt angefordert
 static bool s_users_ok;
 static uint32_t s_dir_calls[4];                       // gerufen: schon gemeldete Direkt-Kanaele (Pruefsumme des Namens)
 static int s_ndir_calls;
@@ -1980,6 +1981,50 @@ static void de_targets_text(const link_direct_t *d, char *out, size_t max)
     }
 }
 
+// Wer ist in einem Direkt-Knopf: Namen in hoechstens zwei Zeilen zu w Pixel, was nicht passt als "+2". Liefert die Zeilen.
+typedef struct { char l[2][128]; } people_t;
+static int dir_people(const link_direct_t *d, const font_t *f, int w, people_t *p)
+{
+    p->l[0][0] = p->l[1][0] = 0;
+    if (d->nt <= 0) { de_targets_text(d, p->l[0], sizeof(p->l[0])); return 1; }
+    for (int i = 0; i < d->nt; i++) {
+        if (user_name(d->targets[i])) continue;           // Personenliste noch nicht da: nur die Anzahl
+        snprintf(p->l[0], sizeof(p->l[0]), d->nt == 1 ? "1 Person" : "%d Personen", d->nt);
+        return 1;
+    }
+    int n = 0;
+    for (int i = 0; i < d->nt; i++) {
+        char t[160], more[8] = "";
+        const int rest = d->nt - 1 - i;
+        if (rest && n) snprintf(more, sizeof(more), " +%d", rest);
+        else if (rest) snprintf(more, sizeof(more), ",");
+        snprintf(t, sizeof(t), "%.110s%s%.31s", p->l[n], p->l[n][0] ? ", " : "", user_name(d->targets[i]));
+        const size_t tl = strlen(t);
+        strlcat(t, more, sizeof(t));
+        if (p->l[n][0] && gfx_text_width(f, t) > w) {     // passt nicht mehr
+            if (n) { snprintf(more, sizeof(more), " +%d", rest + 1); strlcat(p->l[1], more, sizeof(p->l[1])); break; }
+            strlcat(p->l[0], ",", sizeof(p->l[0]));
+            n = 1;
+            i--;
+            continue;
+        }
+        t[tl] = 0;
+        snprintf(p->l[n], sizeof(p->l[n]), "%.127s", t);
+    }
+    return n + 1;
+}
+
+// Die Namen dazu kommen aus der Personenliste des Servers: holen, solange die Seite "Buttons" offen ist und welche fehlen
+static void keys_need_users(void)
+{
+    if (s_scr != SCR_KEYS || !com_online() || !s_dir_ok) return;
+    bool miss = false;
+    for (int i = 0; i < s_ndir; i++) for (int j = 0; j < s_dir[i].nt; j++) if (!user_name(s_dir[i].targets[j])) miss = true;
+    if (!miss || (s_users_t && s_now - s_users_t < 30000000)) return;
+    s_users_t = s_now;
+    link_users_request();
+}
+
 static void row_check(int id, const char *label, const char *val, bool on)   // Auswahl mit Haken
 {
     const int h = 76;
@@ -1999,7 +2044,9 @@ static void row_check(int id, const char *label, const char *val, bool on)   // 
 
 static void row_key(int k)                            // eine Taste am Bodypack: was liegt darauf
 {
-    const int h = 84, i = dir_by_key(k), id = ID_KEY_ROW + k;
+    const int i = dir_by_key(k), id = ID_KEY_ROW + k, tw = RW - 90 - 120;
+    people_t p;
+    const int h = i >= 0 && dir_people(&s_dir[i], &font_xs, tw, &p) > 1 ? 106 : 84;
     const bool act = i >= 0 && s_dir[i].active;
     row_base(h, pressed(id));
     if (gfx_visible(RX, s_ly, RW, h)) {
@@ -2008,16 +2055,13 @@ static void row_key(int k)                            // eine Taste am Bodypack:
         char n[4];
         snprintf(n, sizeof(n), "%d", k);
         gfx_text_box(&font_m, cx - 23, cy - font_m.line_h / 2, 46, ALIGN_CENTER, n, C_TEXT);
-        const int tw = RW - 90 - (i >= 0 ? 120 : 40);
-        gfx_text_fit(&font_s, RX + 76, s_ly + 12, tw, ALIGN_LEFT, i >= 0 ? s_dir[i].name : KEY_DEFAULT[k - 1],
-                     i >= 0 ? C_TEXT : C_DIM);
-        gfx_text_fit(&font_xs, RX + 76, s_ly + 46, tw, ALIGN_LEFT,
-                     i < 0 ? "Standard" : s_dir[i].toggle ? "Direkt · umschalten" : "Direkt · halten",
-                     i >= 0 ? C_DIRECT : C_FAINT);
-        if (i >= 0) {                                     // auf dem Display ausloesen (wie die Taste)
-            const int bx = RX + RW - 16 - 100, by = s_ly + 14;
-            gfx_rrect(bx, by, 100, h - 28, 14, act ? C_DIRECT : pressed(ID_KEY_CALL + k) ? C_SURF3 : C_SURF2);
-            gfx_text_box(&font_xs, bx, by + (h - 28 - font_xs.line_h) / 2, 100, ALIGN_CENTER,
+        if (i >= 0) {                                     // Name und wer drin ist; eine unbelegte Taste bleibt leer
+            gfx_text_fit(&font_s, RX + 76, s_ly + 12, tw, ALIGN_LEFT, s_dir[i].name, C_TEXT);
+            for (int z = 0; z < 2; z++) gfx_text_fit(&font_xs, RX + 76, s_ly + 46 + z * 22, tw, ALIGN_LEFT, p.l[z], C_DIRECT);
+            // rechts: auf dem Display ausloesen (wie die Taste)
+            const int bx = RX + RW - 16 - 100, by = cy - 28;
+            gfx_rrect(bx, by, 100, 56, 14, act ? C_DIRECT : pressed(ID_KEY_CALL + k) ? C_SURF3 : C_SURF2);
+            gfx_text_box(&font_xs, bx, by + (56 - font_xs.line_h) / 2, 100, ALIGN_CENTER,
                          s_dir[i].toggle ? (act ? "AUS" : "EIN") : "RUFEN", C_TEXT);
         } else {
             icon_chevron(RX + RW - 26, cy, C_FAINT, 1);
@@ -2028,9 +2072,29 @@ static void row_key(int k)                            // eine Taste am Bodypack:
     row_next(h);
 }
 
+static void row_dir(int i)                            // ein Direkt-Knopf: Name, wer drin ist, Taste
+{
+    const link_direct_t *d = &s_dir[i];
+    const int id = ID_DIR_ROW + i, tw = RW - 18 - 44 - 160;
+    people_t p;
+    const int h = dir_people(d, &font_xs, tw, &p) > 1 ? 106 : 84;
+    row_base(h, pressed(id));
+    if (gfx_visible(RX, s_ly, RW, h)) {
+        char b[32];
+        if (d->key > 0) snprintf(b, sizeof(b), "%sTaste %d", d->active ? "aktiv · " : "", d->key);
+        else snprintf(b, sizeof(b), "%skeine Taste", d->active ? "aktiv · " : "");
+        const int bw = gfx_text_width(&font_xs, b);
+        gfx_text_fit(&font_s, RX + 18, s_ly + 12, tw, ALIGN_LEFT, d->name, C_TEXT);
+        for (int z = 0; z < 2; z++) gfx_text_fit(&font_xs, RX + 18, s_ly + 46 + z * 22, tw, ALIGN_LEFT, p.l[z], C_DIRECT);
+        gfx_text(&font_xs, RX + RW - 44 - bw, s_ly + (h - font_xs.line_h) / 2, b, d->active ? C_DIRECT : C_DIM);
+        icon_chevron(RX + RW - 26, s_ly + h / 2, C_FAINT, 1);
+    }
+    hit(id, RX, s_ly, RW, h, H_BTN);
+    row_next(h);
+}
+
 static void draw_keys(void)
 {
-    char b[32];
     list_begin(CY, CH);
     if (!com_online()) {
         sec("Buttons");
@@ -2049,11 +2113,7 @@ static void draw_keys(void)
     if (!s_dir_ok) {
         row_info("Server", "kann das noch nicht", C_WARN);
     } else {
-        for (int i = 0; i < s_ndir; i++) {
-            if (s_dir[i].key > 0) snprintf(b, sizeof(b), "%sTaste %d", s_dir[i].active ? "aktiv · " : "", s_dir[i].key);
-            else snprintf(b, sizeof(b), "%skeine Taste", s_dir[i].active ? "aktiv · " : "");
-            row_value(ID_DIR_ROW + i, s_dir[i].name, b, s_dir[i].active ? C_DIRECT : C_DIM, true);
-        }
+        for (int i = 0; i < s_ndir; i++) row_dir(i);
         if (s_ndir < LINK_MAX_DIRECT) row_value(ID_DIR_NEW, "Neuer Direkt-Knopf", "+", C_ACCENT, true);
     }
     grp_end();
@@ -2069,7 +2129,7 @@ static void draw_ksel(void)
     const int cur = dir_by_key(s_ksel_key);
     sec("Was soll die Taste tun?");
     grp_begin();
-    row_check(ID_KSEL, "Standard", KEY_DEFAULT[clampi(s_ksel_key, 1, NR_KEYS) - 1], cur < 0);
+    row_check(ID_KSEL, "Nicht belegt", KEY_DEFAULT[clampi(s_ksel_key, 1, NR_KEYS) - 1], cur < 0);
     for (int i = 0; i < s_ndir; i++) {
         if (s_dir[i].key > 0 && s_dir[i].key != s_ksel_key) snprintf(b, sizeof(b), "jetzt auf Taste %d", s_dir[i].key);
         else snprintf(b, sizeof(b), "%s", s_dir[i].toggle ? "umschalten" : "halten");
@@ -3334,6 +3394,7 @@ static void poll(void)
         s_dir_ok = link_get_direct(s_dir, &s_ndir, &g) && com_online();
         if (g != dir_gen) dir_gen = g;
         s_nusers = link_get_users(s_users, LINK_MAX_USERS, &s_users_ok);
+        keys_need_users();
         // werde ich direkt gerufen? einmal kurz einblenden
         uint32_t calls[4];
         int nc = 0;
