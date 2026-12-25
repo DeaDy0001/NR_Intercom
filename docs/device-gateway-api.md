@@ -364,8 +364,8 @@ Am Display „Abmelden“: das Gerät meldet sich ab, vergisst PIN und Passwort 
 **Gerät → Server**
 - Ziel `<server-ip>:<rtp.port>`, Quelle `<geräte-ip>:<rtpPort>`.
 - Opus, 48 kHz, mono, Payload-Typ **111**, SSRC aus dem Login, Paketlänge 10 ms (5 und 20 ms ebenfalls möglich).
-- Das Gerät sendet nur, solange in mindestens einem Kanal `talk` an ist. Der Server schaltet zusätzlich pro Kanal
-  über `setUserMicMuted` frei, wie beim Browser.
+- Das Gerät sendet durchgehend, solange es angemeldet ist (ab C5 `be17d66`), ohne `talk` nur Stille-Pakete. Der Server
+  schaltet pro Kanal über `setUserMicMuted` frei, wie beim Browser.
 
 **Server → Gerät**
 - Der Mix-Minus des Benutzers (`mixedProducerId`) als RTP an `<geräte-ip>:<rtpPort>`.
