@@ -844,9 +844,9 @@ void logo_draw_small(int cx, int y)
 // Gerade Lichtstrahlen schiessen aus der Ecke unten rechts (dort steckt das Kabel) faecherfoermig ueber den Bildschirm.
 // Je Strahl laufen zwei Werte linear mit x mit: q = Abstand hinter der Spitze, p = Abstand quer zur Mitte. Deckkraft und
 // Farbe kommen aus Tabellen, gezeichnet wird je Zeile nur das Stueck, das der Strahl wirklich belegt.
-#define CB_N     36                                      // Strahlen (CB_N - CB_WIDE und CB_WIDE prim: jeder bekommt einen eigenen Winkel)
-#define CB_WIDE  7                                       // davon breite, zarte Lichtbahnen (zuerst gezeichnet)
-#define CB_FLY   0.80f                                   // Flugzeit der Spitze ueber die Diagonale (Sekunden)
+#define CB_N     14                                      // Strahlen (CB_N - CB_WIDE und CB_WIDE prim: jeder bekommt einen eigenen Winkel)
+#define CB_WIDE  3                                       // davon breite, zarte Lichtbahnen (zuerst gezeichnet)
+#define CB_FLY   0.68f                                   // Flugzeit der Spitze ueber die Diagonale (Sekunden)
 #define CB_REACH 830.0f
 #define CB_Q     256                                     // Stufen laengs
 #define CB_P     64                                      // Stufen quer (halbe Breite)
@@ -879,15 +879,15 @@ void cbeam_start(bool warn)
         const bool wide = i < CB_WIDE;
         const int n = wide ? CB_WIDE : CB_N - CB_WIDE, k = wide ? i : i - CB_WIDE;
         const float h1 = (float)((i * 37 + 11) % 64) / 64.0f, h2 = (float)((i * 23 + 5) % 32) / 32.0f;
-        const int slot = (k * (wide ? 3 : 11)) % n;       // Reihenfolge springt im Faecher hin und her, Abstaende bleiben gleichmaessig
+        const int slot = (k * (wide ? 2 : 4)) % n;       // Reihenfolge springt im Faecher hin und her, Abstaende bleiben gleichmaessig
         const float ang = 1.5707963f * ((float)slot + 0.25f + 0.5f * h1) / (float)n;
         s_cb[i] = (beam_t){
             .c = cosf(ang), .s = sinf(ang), .ic = 1.0f / cosf(ang), .is = 1.0f / sinf(ang),   // nie genau 0 oder 90 Grad
-            .t0 = (CBEAM_T - 0.90f) * (float)k / (float)n + 0.05f * h2,
+            .t0 = (CBEAM_T - 0.85f) * (float)k / (float)n + 0.05f * h2,
             .fly = CB_FLY * (0.85f + 0.35f * h2),
             .len = wide ? 640.0f : 240.0f + 260.0f * h1,
-            .w = wide ? 44.0f + 22.0f * h2 : 11.0f + 13.0f * h2 * h2,
-            .a = wide ? 1.0f : 0.72f + 0.28f * h1,
+            .w = wide ? 44.0f + 22.0f * h2 : 9.0f + 7.0f * h2,
+            .a = wide ? 0.60f : 0.42f + 0.16f * h1,
         };
         s_cb[i].kq = (CB_Q - 1) * 65536.0f / s_cb[i].len;
         s_cb[i].kp = CB_P * 65536.0f / s_cb[i].w;
@@ -951,14 +951,11 @@ void cbeam_draw(void)
     for (int i = CB_WIDE; i < CB_N; i++) {               // Lichtpunkt an der Spitze der duennen Strahlen
         const beam_t *b = &s_cb[i];
         if (b->head < 30.0f || b->head > CB_REACH) continue;
-        const float r = b->head - 6.0f, x = DISP_W - r * b->c, y = DISP_H - r * b->s, z = b->w * 2.0f;
-        flare(x, y, z * 1.6f, z * 1.6f, s_cbcol, 0.8f * b->a);
-        if (i % 3 == 0) star(x, y, z, b->a);
+        const float r = b->head - 6.0f, x = DISP_W - r * b->c, y = DISP_H - r * b->s, z = b->w * 2.2f;
+        flare(x, y, z, z, s_cbcol, b->a);
     }
     const float on = ease_out(phase(s_cbt, 0.0f, 0.18f)) * (1.0f - ease_io(phase(s_cbt, CBEAM_T - 0.75f, CBEAM_T - 0.15f)));
-    if (on > 0.02f) {                                    // Quelle in der Ecke: flackert leicht, solange Strahlen kommen
-        const float z = (105.0f + 14.0f * sinf(s_cbt * 31.0f)) * on;
-        flare(DISP_W, DISP_H, z, z, s_cbcol, on);
-        flare(DISP_W, DISP_H, z * 0.45f, z * 0.45f, C_WHITE, on);
+    if (on > 0.02f) {                                    // Quelle in der Ecke: sanfter Schein, solange Strahlen kommen
+        flare(DISP_W, DISP_H, 110.0f * on, 110.0f * on, s_cbcol, 0.55f * on);
     }
 }

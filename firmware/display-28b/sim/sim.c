@@ -413,7 +413,7 @@ int main(int argc, char **argv)
         st.chg = 1; run(2500); shot("w-ref0"); st.chg = 0; run(1000); st.chg = 1; run(1500); shot("w-ref1");   // zu kurz ohne USB
         st.chg = 0; run(3000); shot("w00-vorher");
         st.chg = 3; run(1000); st.chg = 1; run(100);
-        for (int i = 1; i <= 23; i++) { char n[16]; snprintf(n, sizeof(n), "w%02d", i); run(100); shot(n); if (i == 8) tap(240, 600); }
+        for (int i = 1; i <= 13; i++) { char n[16]; snprintf(n, sizeof(n), "w%02d", i); run(100); shot(n); if (i == 8) tap(240, 600); }
         run(3000); shot("w99-danach");
         st.chg = 0; run(3000); st.chg = 4; run(4000); shot("w-gelb"); run(4000);
         run(40000); if (sim_bl > 10) { printf("FEHLER nicht dunkel\n"); err++; }

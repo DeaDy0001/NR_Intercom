@@ -22,7 +22,7 @@ void  outro_draw_count(float left, float total); // noch left von total Sekunden
 void  outro_draw(float t);                       // t = 0..OUTRO_T
 float outro_light(float t);
 // USB angesteckt: Lichtstrahlen schiessen von rechts unten ueber den ganzen Bildschirm. Wird ueber die fertige Oberflaeche gezeichnet
-#define CBEAM_T    2.3f                          // Dauer in Sekunden
+#define CBEAM_T    1.2f                          // Dauer in Sekunden
 void  cbeam_start(bool warn);                    // gruen = laedt, gelb = angesteckt, laedt aber nicht
 void  cbeam_step(float t);                       // vor jedem Bild: Lage berechnen und den bewegten Bereich anmelden
 void  cbeam_draw(void);
