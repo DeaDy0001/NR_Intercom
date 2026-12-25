@@ -206,20 +206,24 @@ Ein **Direkt-Knopf** (NR_Com „Direktverbindungen“) verbindet dich mit einer 
 hältst (**Halten**) bzw. bis du ihn wieder ausschaltest (**Umschalten**). Dieselben Knöpfe sind im Browser im Widget
 „Direktverbindungen“; Änderungen auf einer Seite erscheinen sofort auf der anderen.
 
-- **Tasten am Bodypack** (Trägerplatine v1: 4, v2: 8): Auf einer belegten Taste stehen der Name des Direkt-Knopfs und
-  darunter, **wer drin ist** (höchstens zwei Zeilen, der Rest als „+2“). Eine **unbelegte Taste bleibt leer**. Sie behält
-  aber ihre Grundfunktion (Taste 1 Sprechen in allen Kanälen, 2 Betriebsart, 3 Mikrofon, auf der Trägerplatine ohne
-  Wirkung, 4 Status auf der USB-Konsole); ein Direkt-Knopf hat Vorrang.
-  Rechts **RUFEN** (halten) bzw. **EIN/AUS** löst den Knopf am Display aus, wie die Taste.
-  Die Namen kommen aus der Personenliste des Servers; bis sie da ist, steht dort nur die Anzahl („3 Personen“).
-- Zeile antippen → **Taste belegen**: „Nicht belegt“ (rechts steht die Grundfunktion) oder einer deiner Direkt-Knöpfe.
-  Hat ein anderer Knopf die Taste, verliert er sie.
+- **Tasten am Bodypack** (Trägerplatine v1: 4, v2: 8): Eine Taste macht **nur, was du darauf legst**. Unbelegt bleibt sie
+  leer und ohne Wirkung, auch Taste 1. Darauf passt entweder
+  - **ein oder mehrere Kanäle** (blau, höchstens 8): drücken = in alle diese Kanäle gleichzeitig sprechen, oder
+  - **ein Direkt-Knopf** (lila): drücken = die Personen darin direkt rufen.
+
+  Unter dem Namen steht, **was drin ist** (höchstens zwei Zeilen, der Rest als „+2“). Rechts **TALK** bzw. **RUFEN** (halten)
+  oder **EIN/AUS** (umschalten): wirkt wie die Taste. Die Personen kommen vom Server; bis sie da sind, steht nur die Anzahl dort.
+- Zeile antippen → **Taste belegen**: Kanäle an- und abhaken (zur Wahl stehen die, in denen du bist; gilt sofort),
+  darunter Halten/Umschalten, oder einen Direkt-Knopf wählen. Das eine ersetzt das andere, **Taste leeren** nimmt alles weg.
+- Kanaltasten: Verlässt du einen Kanal, bleibt er auf der Taste („aus“), dort wird aber nicht gesprochen, bis du ihn wieder
+  betrittst. Ein Kanal, der schon auf DAUER steht, bleibt nach dem Loslassen an. Die Belegung speichert das Bodypack selbst,
+  je angemeldetem Benutzer; am Server und im Browser ist sie nicht zu sehen.
 - **Direkt-Knöpfe**: alle eigenen Knöpfe, ebenfalls mit den Personen; antippen zum Ändern, **Neuer Direkt-Knopf** zum Anlegen:
   Name (≤ 24 Zeichen), Personen (1–8, aus der Personenliste des Projekts), Modus (Halten/Umschalten), Taste,
   „Gerufene dürfen antworten“, „Ich höre nur die Verbindung“, Lautstärke der anderen Kanäle beim Gerufenen, Löschen (zweimal tippen).
 - **Laufende Direktverbindung** in der Kanalliste: lila Zeile „DIREKT“. Eigener Knopf: „mit Anna, Tom“. Wirst du gerufen:
-  kurze Einblendung „Michael ruft dich“, Zeile „Direkt: Michael“; mit **TALK** antwortest du (wenn erlaubt). Auch **Taste 1**
-  antwortet während des Rufs nur in die Direktverbindung. Hören/Regler gibt es dort nicht (macht der Server).
+  kurze Einblendung „Michael ruft dich“, Zeile „Direkt: Michael“; mit **TALK** antwortest du (wenn erlaubt). 
+  Hören/Regler gibt es dort nicht (macht der Server).
 - Braucht NR_Com ab `f4857522` (Knopfdaten in `/state`, Ändern einzelner Felder). Mit älteren Servern lassen sich
   bestehende Knöpfe am Bodypack nicht ändern (Hinweis „Ändern nur am PC“).
 
@@ -269,7 +273,7 @@ Gibt es welche, erscheint in der Leiste unten ein fünfter Bereich **I/O**:
 - Mit dem Drehgeber: AN/AUS, Regler und DAUER sind erreichbar; TALK (halten) geht nur per Touch.
 
 **Audio:** Kopfhörer-Lautstärke und Hörverstärkung, Mikrofonpegel (mit Spitzenwert, Gate-Schwelle und CLIP-Anzeige), Verstärkung, Boost,
-Mikrofon-Auswahl, Rausch-Gate, Mithörton, Talk-Taste halten/umschalten.
+Mikrofon-Auswahl, Rausch-Gate, Mithörton.
 
 **Buttons:** siehe [Tasten und Direkt-Knöpfe](#tasten-und-direkt-knöpfe-bereich-buttons).
 

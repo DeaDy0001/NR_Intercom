@@ -2,7 +2,7 @@
 #include "audio.h"
 #include "settings.h"
 #include "com.h"
-#include "codec.h"
+#include "keymap.h"
 #include "hw.h"
 #include "power.h"
 #include "net.h"
@@ -19,49 +19,26 @@ static const int s_pins[4] = {
     CONFIG_NRB_PIN_BTN1, CONFIG_NRB_PIN_BTN2, CONFIG_NRB_PIN_BTN3, CONFIG_NRB_PIN_BTN4,
 };
 
-void console_print_status(void);   // console_cmds.c
 void link_send_key(bool down);     // link.c: Drehgeber-Taster an das Display melden
 #if CONFIG_NRB_PIN_ENC_SW >= 0 && CONFIG_NRB_PIN_ENC_SW == CONFIG_NRB_PIN_LED
 #error "Drehgeber-Taster und LED auf demselben Pin"
 #endif
 
+// Eine Taste macht nur, was am Display (Bereich "Buttons") darauf gelegt wurde: ein Direkt-Knopf (hat Vorrang) oder
+// Kanaele, in die sie spricht. Eine unbelegte Taste macht nichts.
 static void on_press(int idx)
 {
     if (power_is_off()) return;
-    if (com_key(idx + 1, true)) return;                    // ein Direkt-Knopf liegt auf dieser Taste (hat Vorrang)
-    switch (idx) {
-    case 0:
-        if (com_online()) com_talk_all(g_set.ptt_latch ? !com_channels_talking() : true);   // alle betretenen Kanaele
-        else if (g_set.ptt_latch) g_talk = !g_talk;
-        else g_talk = true;
-        break;
-    case 1:
-        g_set.mode = (g_set.mode + 1) % MODE_COUNT;
-        audio_set_mode(g_set.mode);
-        ESP_LOGI(TAG, "Modus: %s", mode_name(g_set.mode));
-        break;
-    case 2:
-        if (hw_is_board()) break;                          // nur ein Mikrofoneingang
-        g_set.mic = (g_set.mic + 1) % 3;
-        codec_set_mic(g_set.mic, g_set.pga_db, g_set.boost);
-        ESP_LOGI(TAG, "Mikrofon: %s", g_set.mic == MIC_ONBOARD ? "links" : g_set.mic == MIC_JACK ? "rechts" : "beide");
-        break;
-    case 3:
-        console_print_status();
-        break;
-    }
+    if (!com_key(idx + 1, true)) keymap_press(idx + 1, true);
 }
 
 static void on_release(int idx)
 {
-    if (com_key(idx + 1, false)) return;
-    if (idx == 0 && !g_set.ptt_latch) {
-        if (com_online()) com_talk_all(false);
-        else g_talk = false;
-    }
+    com_key(idx + 1, false);
+    keymap_press(idx + 1, false);                          // tut nichts, wenn die Taste gerade keine Kanaele offen hat
 }
 
-// Traegerplatine: LED je Taste. Ruhe = gedimmte Statusfarbe, gedrueckt = weiss, Taste 1 rot beim Sprechen
+// Traegerplatine: LED je Taste. Ruhe = gedimmte Statusfarbe, gedrueckt = weiss, rot = diese Taste spricht
 static void update_chain(uint32_t tick, int keys)
 {
     static const uint8_t WARN[3] = { 10, 6, 0 }, IDLE[3] = { 0, 5, 6 }, RED[3] = { 60, 0, 0 }, WHITE[3] = { 40, 40, 40 };
@@ -71,7 +48,7 @@ static void update_chain(uint32_t tick, int keys)
     for (int i = 0; i < 4; i++) {
         const uint8_t *s = nowifi ? WARN : IDLE;
         if (nowifi && (tick / 100) % 2) s = (const uint8_t[3]){ 0, 0, 0 };
-        if (i == 0 && g_talk && g_set.mode == MODE_RTP) s = RED;
+        if (keymap_active(i + 1) || com_key_active(i + 1)) s = RED;
         else if (keys >> i & 1) s = WHITE;
         for (int k = 0; k < 3; k++) c[i][k] = s[k];
     }

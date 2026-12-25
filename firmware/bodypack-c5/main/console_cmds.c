@@ -269,7 +269,7 @@ static int cmd_rtp(int argc, char **argv)
         printf("rtp codec opus|l16         Codec\n");
         printf("rtp frame 5|10|20          Paketlaenge in ms (Opus; L16 immer 5)\n");
         printf("rtp jb <ms>                Ziel-Jitterbuffer\n");
-        printf("rtp latch 0|1              Taste 1: halten (0) oder umschalten (1)\n");
+        printf("rtp latch 0|1              TALK am Display ohne Server: halten (0) oder umschalten (1)\n");
         printf("rtp reset                  Statistik zuruecksetzen\n");
         return 1;
     }

@@ -43,7 +43,7 @@ gefunden = Trägerplatine, sonst Testaufbau mit WM8960-Board.
 - **Einschaltfolge:** alles aus → Lader einstellen → I2S-Takt → ±5 V → Codec → 0,6 s später Kopfhörerverstärker.
   Antwortet der Codec nicht, wird die Analogversorgung wieder abgeschaltet.
 - **Akku:** unter 3,4 V geht die Phantomspeisung aus, unter 3,2 V schaltet das Gerät ab.
-- **Tasten 1 bis 4** haben dieselbe Funktion wie im Testaufbau, außer Taste 3 (nur ein Mikrofoneingang).
+- **Tasten 1 bis 4** machen nur, was am Display darauf gelegt wurde (Bereich „Buttons“).
 - Noch nicht enthalten: Dock (LAN), höherer Eingangsstrom am Dock, Vibration bei Ruf.
 
 # Testaufbau
@@ -83,16 +83,16 @@ Damit lässt sich testen:
 | GPIO10 (RX) | **GP2** (TX) | Status und Pegel zum Display |
 | GND | **GND** | gemeinsame Masse |
 
-| Taste (schaltet nach GND) | ESP32-C5-Zero | Testfunktion |
-|---|---|---|
-| Taste 1 | **GP0** | Talk (halten) |
-| Taste 2 | **GP1** | Modus wechseln: off → loop → tone → rtp |
-| Taste 3 | **GP12** | Mikrofon wechseln: Board ↔ Buchse |
-| Taste 4 | **GP11** | Status ausgeben |
+| Taste (schaltet nach GND) | ESP32-C5-Zero |
+|---|---|
+| Taste 1 | **GP0** |
+| Taste 2 | **GP1** |
+| Taste 3 | **GP12** |
+| Taste 4 | **GP11** |
 
-- Liegt in NR_Com ein **Direkt-Knopf** auf einer Taste (Bereich „Buttons“ am Display oder Widget im Browser), hat er
-  Vorrang vor der Testfunktion: halten = verbinden (bzw. umschalten). Wirst du direkt gerufen, spricht Taste 1 nur in die
-  Direktverbindung (antworten).
+- Eine Taste macht **nur, was am Display im Bereich „Buttons“ darauf liegt**: in einen oder mehrere Kanäle sprechen (gespeichert
+  im C5, je Benutzer, `main/keymap.c`) oder ein **Direkt-Knopf** aus NR_Com (hat Vorrang). Unbelegt ist sie ohne Wirkung.
+  Modus, Mikrofon und Status gibt es am Display bzw. auf der Konsole (`mode`, `mic`, `status`).
 - Die RGB-LED auf dem Board zeigt den Modus: grün = loop, blau = tone, türkis = rtp, rot = Talk, gelb blinkend = kein WLAN.
 - Externe Antenne am IPEX-Anschluss: Die Firmware schaltet per Standard auf **extern** (`ant ext`).
   Welcher Pegel an GP26 die externe Antenne wählt, ist noch nicht bestätigt. Siehe Test 3.
@@ -206,7 +206,7 @@ mode rtp
 side 0
 opus 48 5 lowdelay         48 kbit/s, Komplexitaet 5, geringste Latenz
 ```
-Taste 1 halten und sprechen: Man hört sich über den Opus-Codec. Danach `status`:
+`talk on` eingeben und sprechen (danach `talk off`): Man hört sich über den Opus-Codec. Danach `status`:
 - **CPU: Opus-Encoder / Decoder in µs pro Paket.** Bei 10-ms-Paketen sollte der Encoder deutlich unter 10.000 µs liegen.
 - **Stack: Codec-Task frei.** Sollte über 2.000 Byte bleiben.
 - **RAM: frei / minimal.** Sollte über 20.000 Byte bleiben.
@@ -220,7 +220,7 @@ rtp 192.168.1.10 5006      Ziel = PC, Echo-Port
 mode rtp
 side 0                     Mithörton aus (sonst hört man sich doppelt)
 ```
-**Taste 1 halten und sprechen.** Man hört die eigene Stimme zurück, mit der Verzögerung Funk hin + zurück + Jitterbuffer.
+**`talk on` eingeben und sprechen** (danach `talk off`). Man hört die eigene Stimme zurück, mit der Verzögerung Funk hin + zurück + Jitterbuffer.
 Mit `rtp jb 20` / `rtp jb 60` lässt sich der Jitterbuffer verändern. `status` zeigt Verluste und Jitter.
 
 ### Test 5: Audio zum PC und vom PC (GStreamer)

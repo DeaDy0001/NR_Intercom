@@ -22,6 +22,7 @@
 #include "net.h"
 #include "rtp.h"
 #include "buttons.h"
+#include "keymap.h"
 #include "led.h"
 #include "link.h"
 #include "com.h"
@@ -89,9 +90,10 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(net_init());
     ESP_ERROR_CHECK(rtp_init());
-    ESP_ERROR_CHECK(buttons_init());
     if (ota_init() != ESP_OK) ESP_LOGW(TAG, "Update ueber WLAN nicht verfuegbar");
+    keymap_init();
     if (com_init() != ESP_OK) ESP_LOGW(TAG, "Intercom-Client nicht gestartet");
+    ESP_ERROR_CHECK(buttons_init());                      // nach com_init: die Tasten fragen dort ihre Belegung ab
     if (link_init() != ESP_OK) ESP_LOGW(TAG, "Display-Verbindung (UART) nicht verfuegbar");
 
     esp_console_repl_t *repl = NULL;

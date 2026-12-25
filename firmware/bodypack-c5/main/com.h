@@ -133,8 +133,9 @@ bool      com_online(void);
 void      com_join(int idx, bool join);
 void      com_talk(int idx, bool on);
 void      com_volume(int idx, int value);
-void      com_talk_all(bool on);                    // Talk in allen betretenen Kanaelen (Taste 1, S3 Talk)
-bool      com_channels_talking(void);               // Talk in mindestens einem Kanal an (ohne Ausgaenge)
+void      com_talk_all(bool on);                    // Talk in allen betretenen Kanaelen (S3 Talk)
+bool      com_channel_state(int id, bool *joined, bool *talk);   // Kanal nach Server-ID, false = gibt es nicht
+void      com_talk_id(int id, bool on);             // wie com_talk, aber nach Server-ID
 // Externe Ein-/Ausgaenge. idx = Position in der jeweiligen Liste.
 bool      com_get_in(int idx, com_in_t *out);
 bool      com_get_out(int idx, com_out_t *out);
@@ -142,6 +143,8 @@ void      com_io(const char *cmd, int idx, int value);   // "in" 0|1, "invol" 0.
 // Direkt-Knoepfe
 bool      com_get_direct(int idx, com_direct_t *out);
 bool      com_key(int key, bool down);              // Bodypack-Taste 1..9: true = ein Direkt-Knopf liegt darauf
+bool      com_key_direct(int key);                  // liegt ein Direkt-Knopf auf dieser Taste?
+bool      com_key_active(int key);                  // ... und laeuft seine Verbindung gerade?
 void      com_direct_press(int id, bool down);      // Knopf direkt ausloesen (Display), wie eine Taste
 void      com_direct_save(const com_direct_t *d);   // anlegen (id 0) oder aendern, Ergebnis als Meldung
 void      com_direct_delete(int id);

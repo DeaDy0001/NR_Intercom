@@ -77,7 +77,8 @@ enum {
     ID_PIN_KEY = 560,                      // Ziffernblock der Anmeldung: + 0..9, + 10 = loeschen, + 11 = OK
     ID_KEY_ROW = 600, ID_KEY_CALL = 620,   // Bereich Buttons: Taste 1..9 (Zeile, Knopf auf dem Display ausloesen)
     ID_DIR_ROW = 640,                      // + Index des Direkt-Knopfs
-    ID_KSEL = 680,                         // Auswahl fuer eine Taste: + 0 = Standard, + 1 + Index des Knopfs
+    ID_KSEL = 680,                         // Auswahl fuer eine Taste: + 0 = leeren, + 1 + Index des Direkt-Knopfs
+    ID_KSEL_CH = 800, ID_KSEL_MODE = 840,  // Auswahl fuer eine Taste: Kanal (+ Index in s_kch), halten / umschalten
     ID_USER = 720,                         // + Index in der Personenliste (bis 50)
     ID_DE_MODE = 780, ID_DE_KEY = 790,     // Segmente: Modus (2), Taste (keine + 1..NR_KEYS)
 };
@@ -161,7 +162,11 @@ static int64_t s_users_t;                             // wann fuer die Seite "Bu
 static bool s_users_ok;
 static uint32_t s_dir_calls[4];                       // gerufen: schon gemeldete Direkt-Kanaele (Pruefsumme des Namens)
 static int s_ndir_calls;
-static const char *const KEY_DEFAULT[NR_KEYS] = { "Sprechen (alle Kanäle)", "Betriebsart", "Mikrofon wählen", "Status" };
+static link_key_t s_key[LINK_MAX_KEYS];               // Kanaele auf den Tasten, [0] = Taste 1
+static bool s_key_ok;                                 // der C5 kann das
+static int64_t s_key_hold;                            // eben selbst geaendert: so lange keine (aeltere) Liste vom C5 uebernehmen
+static int s_free_id, s_free_key;                     // Direkt-Knopf gibt diese Taste ab, der Server hat es noch nicht bestaetigt
+static int64_t s_free_until;
 
 static const int DIM_S[] = { 0, 15, 30, 60, 300 };
 static const char *const DIM_N[] = { "nie", "15 s", "30 s", "1 min", "5 min" };
@@ -1737,7 +1742,6 @@ static void draw_audio(void)
     grp_end();
     sec("Sprechen");
     row_bp_slider(BI_SIDE, C_ACCENT);
-    row_bp_seg(BI_LATCH);
     list_end();
 }
 
@@ -1983,22 +1987,16 @@ static void de_targets_text(const link_direct_t *d, char *out, size_t max)
 
 // Wer ist in einem Direkt-Knopf: Namen in hoechstens zwei Zeilen zu w Pixel, was nicht passt als "+2". Liefert die Zeilen.
 typedef struct { char l[2][128]; } people_t;
-static int dir_people(const link_direct_t *d, const font_t *f, int w, people_t *p)
+static int wrap_names(const char *const *nm, int cnt, const font_t *f, int w, people_t *p)
 {
     p->l[0][0] = p->l[1][0] = 0;
-    if (d->nt <= 0) { de_targets_text(d, p->l[0], sizeof(p->l[0])); return 1; }
-    for (int i = 0; i < d->nt; i++) {
-        if (user_name(d->targets[i])) continue;           // Personenliste noch nicht da: nur die Anzahl
-        snprintf(p->l[0], sizeof(p->l[0]), d->nt == 1 ? "1 Person" : "%d Personen", d->nt);
-        return 1;
-    }
     int n = 0;
-    for (int i = 0; i < d->nt; i++) {
+    for (int i = 0; i < cnt; i++) {
         char t[160], more[16] = "";
-        const int rest = d->nt - 1 - i;
+        const int rest = cnt - 1 - i;
         if (rest && n) snprintf(more, sizeof(more), " +%d", rest);
         else if (rest) snprintf(more, sizeof(more), ",");
-        snprintf(t, sizeof(t), "%.110s%s%.31s", p->l[n], p->l[n][0] ? ", " : "", user_name(d->targets[i]));
+        snprintf(t, sizeof(t), "%.110s%s%.31s", p->l[n], p->l[n][0] ? ", " : "", nm[i]);
         const size_t tl = strlen(t);
         strlcat(t, more, sizeof(t));
         if (p->l[n][0] && gfx_text_width(f, t) > w) {     // passt nicht mehr
@@ -2012,6 +2010,39 @@ static int dir_people(const link_direct_t *d, const font_t *f, int w, people_t *
         snprintf(p->l[n], sizeof(p->l[n]), "%.127s", t);
     }
     return n + 1;
+}
+
+static int dir_people(const link_direct_t *d, const font_t *f, int w, people_t *p)
+{
+    const char *nm[LINK_DIRECT_TGT];
+    p->l[0][0] = p->l[1][0] = 0;
+    if (d->nt <= 0) { de_targets_text(d, p->l[0], sizeof(p->l[0])); return 1; }
+    for (int i = 0; i < d->nt; i++) {
+        nm[i] = user_name(d->targets[i]);
+        if (nm[i]) continue;                              // Personenliste noch nicht da: nur die Anzahl
+        snprintf(p->l[0], sizeof(p->l[0]), d->nt == 1 ? "1 Person" : "%d Personen", d->nt);
+        return 1;
+    }
+    return wrap_names(nm, d->nt, f, w, p);
+}
+
+// Kanaele auf Taste k (1..9). NULL: keine, oder es liegt ein Direkt-Knopf darauf (der hat Vorrang)
+static link_key_t *key_chans(int k)
+{
+    link_key_t *q = &s_key[k - 1];
+    return s_key_ok && q->n > 0 && dir_by_key(k) < 0 ? q : NULL;
+}
+
+static const link_channel_t *ch_by_id(int id)
+{
+    for (int i = 0; i < s_nch; i++) if (s_ch[i].id == id && !s_ch[i].direct) return &s_ch[i];
+    return NULL;
+}
+
+static bool key_has(const link_key_t *q, int id)
+{
+    for (int i = 0; q && i < q->n; i++) if (q->id[i] == id) return true;
+    return false;
 }
 
 // Die Namen dazu kommen aus der Personenliste des Servers: holen, solange die Seite "Buttons" offen ist und welche fehlen
@@ -2045,30 +2076,52 @@ static void row_check(int id, const char *label, const char *val, bool on)   // 
 static void row_key(int k)                            // eine Taste am Bodypack: was liegt darauf
 {
     const int i = dir_by_key(k), id = ID_KEY_ROW + k, tw = RW - 90 - 120;
+    const link_key_t *q = key_chans(k);
+    const bool used = i >= 0 || q, toggle = i >= 0 ? s_dir[i].toggle : q && q->toggle;
+    const bool act = i >= 0 ? s_dir[i].active : q && q->active;
+    const char *title = "", *nm[LINK_KEY_CH];
+    char tb[32];
     people_t p;
-    const int h = i >= 0 && dir_people(&s_dir[i], &font_xs, tw, &p) > 1 ? 106 : 84;
-    const bool act = i >= 0 && s_dir[i].active;
+    int lines = 1;
+    if (i >= 0) {
+        title = s_dir[i].name;
+        lines = dir_people(&s_dir[i], &font_xs, tw, &p);
+    } else if (q) {                                       // Kanaele: Name bzw. "3 Kanäle", darunter welche
+        char away[LINK_KEY_CH][40];
+        for (int j = 0; j < q->n; j++) {
+            const link_channel_t *c = ch_by_id(q->id[j]);
+            snprintf(away[j], sizeof(away[j]), c && c->joined ? "%.23s" : "%.23s (aus)", c ? c->name : "?");
+            nm[j] = away[j];
+        }
+        if (q->n == 1) snprintf(tb, sizeof(tb), "Kanal");
+        else snprintf(tb, sizeof(tb), "%d Kanäle", q->n);
+        title = tb;
+        lines = wrap_names(nm, q->n, &font_xs, tw, &p);
+    }
+    const int h = lines > 1 ? 106 : 84;
     row_base(h, pressed(id));
     if (gfx_visible(RX, s_ly, RW, h)) {
         const int cx = RX + 40, cy = s_ly + h / 2;
-        gfx_circle(cx, cy, 23, act ? C_DIRECT : i >= 0 ? C_DIRECT_BG : C_SURF3);
+        const color_t on = i >= 0 ? C_DIRECT : C_TALK;
+        gfx_circle(cx, cy, 23, act ? on : i >= 0 ? C_DIRECT_BG : q ? C_ACCENT : C_SURF3);
         char n[4];
         snprintf(n, sizeof(n), "%d", k);
-        gfx_text_box(&font_m, cx - 23, cy - font_m.line_h / 2, 46, ALIGN_CENTER, n, C_TEXT);
-        if (i >= 0) {                                     // Name und wer drin ist; eine unbelegte Taste bleibt leer
-            gfx_text_fit(&font_s, RX + 76, s_ly + 12, tw, ALIGN_LEFT, s_dir[i].name, C_TEXT);
-            for (int z = 0; z < 2; z++) gfx_text_fit(&font_xs, RX + 76, s_ly + 46 + z * 22, tw, ALIGN_LEFT, p.l[z], C_DIRECT);
+        gfx_text_box(&font_m, cx - 23, cy - font_m.line_h / 2, 46, ALIGN_CENTER, n, q && !act ? C_BLACK : C_TEXT);
+        if (used) {                                       // Name und Inhalt; eine unbelegte Taste bleibt leer
+            gfx_text_fit(&font_s, RX + 76, s_ly + 12, tw, ALIGN_LEFT, title, C_TEXT);
+            for (int z = 0; z < 2; z++)
+                gfx_text_fit(&font_xs, RX + 76, s_ly + 46 + z * 22, tw, ALIGN_LEFT, p.l[z], i >= 0 ? C_DIRECT : C_ACCENT);
             // rechts: auf dem Display ausloesen (wie die Taste)
             const int bx = RX + RW - 16 - 100, by = cy - 28;
-            gfx_rrect(bx, by, 100, 56, 14, act ? C_DIRECT : pressed(ID_KEY_CALL + k) ? C_SURF3 : C_SURF2);
+            gfx_rrect(bx, by, 100, 56, 14, act ? on : pressed(ID_KEY_CALL + k) ? C_SURF3 : C_SURF2);
             gfx_text_box(&font_xs, bx, by + (56 - font_xs.line_h) / 2, 100, ALIGN_CENTER,
-                         s_dir[i].toggle ? (act ? "AUS" : "EIN") : "RUFEN", C_TEXT);
+                         toggle ? (act ? "AUS" : "EIN") : i >= 0 ? "RUFEN" : "TALK", C_TEXT);
         } else {
             icon_chevron(RX + RW - 26, cy, C_FAINT, 1);
         }
     }
-    hit(id, RX, s_ly, i >= 0 ? RW - 132 : RW, h, H_BTN);
-    if (i >= 0) hit(ID_KEY_CALL + k, RX + RW - 132, s_ly, 132, h, s_dir[i].toggle ? H_BTN : H_PRESS);
+    hit(id, RX, s_ly, used ? RW - 132 : RW, h, H_BTN);
+    if (used) hit(ID_KEY_CALL + k, RX + RW - 132, s_ly, 132, h, toggle ? H_BTN : H_PRESS);
     row_next(h);
 }
 
@@ -2120,6 +2173,17 @@ static void draw_keys(void)
     list_end();
 }
 
+// Kanaele zur Auswahl fuer die Taste: alle, in denen ich bin, dazu schon gewaehlte, die ich inzwischen verlassen habe
+static int s_kch[LINK_MAX_CH + LINK_KEY_CH], s_nkch;
+static void ksel_channels(void)
+{
+    const link_key_t *q = key_chans(s_ksel_key);
+    s_nkch = 0;
+    for (int i = 0; i < s_nch; i++)
+        if (!s_ch[i].direct && s_ch[i].id >= 0 && (s_ch[i].joined || key_has(q, s_ch[i].id))) s_kch[s_nkch++] = s_ch[i].id;
+    for (int i = 0; q && i < q->n; i++) if (!ch_by_id(q->id[i])) s_kch[s_nkch++] = q->id[i];
+}
+
 static void draw_ksel(void)
 {
     char b[40];
@@ -2127,20 +2191,32 @@ static void draw_ksel(void)
     draw_bar(b);
     list_begin(CY + BAR_H, DISP_H - CY - BAR_H);
     const int cur = dir_by_key(s_ksel_key);
-    sec("Was soll die Taste tun?");
+    const link_key_t *q = key_chans(s_ksel_key);
+    sec("In Kanäle sprechen (mehrere möglich)");
+    ksel_channels();
     grp_begin();
-    row_check(ID_KSEL, "Nicht belegt", KEY_DEFAULT[clampi(s_ksel_key, 1, NR_KEYS) - 1], cur < 0);
+    if (!s_key_ok) row_info("Funk-Modul (C5)", "Update nötig", C_WARN);
+    else if (!s_nkch) row_info("Kanäle", "du bist in keinem", C_DIM);
+    else for (int i = 0; i < s_nkch; i++) {
+        const link_channel_t *c = ch_by_id(s_kch[i]);
+        row_check(ID_KSEL_CH + i, c ? c->name : "?", !c ? "gibt es nicht mehr" : c->joined ? "" : "nicht betreten", key_has(q, s_kch[i]));
+    }
+    grp_end();
+    if (q) {
+        static const char *const MODES[2] = { "Halten", "Umschalten" };
+        row_seg(ID_KSEL_MODE, "Beim Drücken", MODES, 2, q->toggle);
+    }
+    sec("Oder direkt rufen");
+    grp_begin();
     for (int i = 0; i < s_ndir; i++) {
         if (s_dir[i].key > 0 && s_dir[i].key != s_ksel_key) snprintf(b, sizeof(b), "jetzt auf Taste %d", s_dir[i].key);
         else snprintf(b, sizeof(b), "%s", s_dir[i].toggle ? "umschalten" : "halten");
         row_check(ID_KSEL + 1 + i, s_dir[i].name, b, cur == i);
     }
+    if (!s_dir_ok) row_info("Server", "kann das noch nicht", C_WARN);
+    else if (s_ndir < LINK_MAX_DIRECT) row_value(ID_DIR_NEW, "Neuer Direkt-Knopf", "+", C_ACCENT, true);
     grp_end();
-    if (s_dir_ok && s_ndir < LINK_MAX_DIRECT) {
-        grp_begin();
-        row_value(ID_DIR_NEW, "Neuer Direkt-Knopf", "+", C_ACCENT, true);
-        grp_end();
-    }
+    if (cur >= 0 || q) row_button(ID_KSEL, "Taste leeren", C_SURF2, C_TEXT);
     list_end();
 }
 
@@ -2232,17 +2308,54 @@ static void de_open(const link_direct_t *d, int key)  // Knopf bearbeiten (d = N
     go(SCR_DEDIT);
 }
 
-static void ksel_pick(int j)                         // Taste s_ksel_key belegen: 0 = Standard, sonst Knopf j - 1
+static void key_clear_chans(int k)                   // Kanaele von der Taste nehmen (sie bekommt einen Direkt-Knopf bzw. nichts)
+{
+    if (k < 1 || k > LINK_MAX_KEYS || !s_key[k - 1].n) return;
+    memset(&s_key[k - 1], 0, sizeof(s_key[0]));
+    link_key_set(k, &s_key[k - 1]);
+}
+
+static void ksel_pick(int j)                         // Taste s_ksel_key: 0 = leeren, sonst Direkt-Knopf j - 1 darauf legen
 {
     const int k = s_ksel_key, cur = dir_by_key(k);
-    if (j == 0) {                                     // Standard: dem Knopf auf dieser Taste die Taste wegnehmen
+    if (j - 1 >= s_ndir) return;
+    s_free_until = 0;
+    key_clear_chans(k);
+    if (j == 0) {
         if (cur >= 0) link_direct_key(s_dir[cur].id, 0);
-    } else {
-        if (j - 1 >= s_ndir) return;
-        if (s_dir[j - 1].key != k) link_direct_key(s_dir[j - 1].id, k);   // der alte Knopf verliert sie am Server
+    } else if (s_dir[j - 1].key != k) {
+        link_direct_key(s_dir[j - 1].id, k);          // der alte Knopf verliert sie am Server
     }
     go(SCR_KEYS);
     if (j ? s_dir[j - 1].key != k : cur >= 0) toast("Wird gespeichert ...");
+}
+
+static void ksel_channel(int id)                     // Kanal auf der Taste an- bzw. abwaehlen, gilt sofort
+{
+    const int k = s_ksel_key, cur = dir_by_key(k);
+    link_key_t *q = &s_key[k - 1];
+    if (cur >= 0) {                                   // bisher ein Direkt-Knopf: der gibt die Taste ab
+        link_direct_key(s_dir[cur].id, 0);
+        s_free_id = s_dir[cur].id;
+        s_free_key = k;
+        s_free_until = s_now + 4000000;
+        s_dir[cur].key = 0;
+        memset(q, 0, sizeof(*q));
+    }
+    if (key_has(q, id)) {
+        int n = 0;
+        for (int i = 0; i < q->n; i++) if (q->id[i] != id) q->id[n++] = q->id[i];
+        q->n = n;
+    } else if (q->n < LINK_KEY_CH) {
+        q->id[q->n++] = id;
+    } else {
+        toast("Höchstens 8 Kanäle je Taste");
+        return;
+    }
+    q->active = false;
+    link_key_set(k, q);
+    s_key_hold = s_now + 1000000;
+    inval_content();
 }
 
 static void de_save(void)
@@ -2250,6 +2363,7 @@ static void de_save(void)
     if (s_de.id && !dir_complete(&s_de)) { toast("Ändern nur am PC (Server-Update nötig)"); return; }
     if (!s_de.name[0]) { toast("Bitte einen Namen eingeben"); return; }
     if (s_de.nt <= 0) { toast("Bitte mindestens eine Person wählen"); return; }
+    if (s_de.key > 0) key_clear_chans(s_de.key);
     link_direct_save(&s_de);
     go(SCR_KEYS);
     toast("Wird gespeichert ...");
@@ -2812,7 +2926,10 @@ static void click(const hit_t *h)
     }
     if (id > ID_KEY_CALL && id <= ID_KEY_CALL + NR_KEYS) {      // Umschalt-Knopf am Display ausloesen
         const int i = dir_by_key(id - ID_KEY_CALL);
-        if (i >= 0) { link_direct_press(s_dir[i].id, true); s_dir[i].active = !s_dir[i].active; inval_rect(&h->area); }
+        link_key_t *q = key_chans(id - ID_KEY_CALL);
+        if (i >= 0) { link_direct_press(s_dir[i].id, true); s_dir[i].active = !s_dir[i].active; }
+        else if (q) { link_key_press(id - ID_KEY_CALL, true); link_key_press(id - ID_KEY_CALL, false); }
+        inval_rect(&h->area);
         return;
     }
     if (id >= ID_DIR_ROW && id < ID_DIR_ROW + LINK_MAX_DIRECT) {
@@ -2820,6 +2937,12 @@ static void click(const hit_t *h)
         return;
     }
     if (id >= ID_KSEL && id <= ID_KSEL + LINK_MAX_DIRECT) { ksel_pick(id - ID_KSEL); return; }
+    if (id >= ID_KSEL_CH && id < ID_KSEL_CH + s_nkch) { ksel_channel(s_kch[id - ID_KSEL_CH]); return; }
+    if (id == ID_KSEL_MODE || id == ID_KSEL_MODE + 1) {
+        link_key_t *q = key_chans(s_ksel_key);
+        if (q) { q->toggle = id - ID_KSEL_MODE; q->active = false; link_key_set(s_ksel_key, q); s_key_hold = s_now + 1000000; inval_content(); }
+        return;
+    }
     if (id >= ID_USER && id < ID_USER + LINK_MAX_USERS) {
         const int i = id - ID_USER;
         if (i >= s_nusers) return;
@@ -2978,6 +3101,7 @@ static void press(const hit_t *h, bool down)
     } else if (id > ID_KEY_CALL && id <= ID_KEY_CALL + NR_KEYS) {    // Halte-Knopf am Display: wie die Taste
         const int i = dir_by_key(id - ID_KEY_CALL);
         if (i >= 0) { link_direct_press(s_dir[i].id, down); s_dir[i].active = down; }
+        else if (key_chans(id - ID_KEY_CALL) || !down) link_key_press(id - ID_KEY_CALL, down);   // rot wird sie, wenn der C5 spricht
     }
     inval_rect(&h->area);
 }
@@ -3393,8 +3517,14 @@ static void poll(void)
         uint32_t g;
         s_dir_ok = link_get_direct(s_dir, &s_ndir, &g) && com_online();
         if (g != dir_gen) dir_gen = g;
+        for (int i = 0; s_now < s_free_until && i < s_ndir; i++)
+            if (s_dir[i].id == s_free_id && s_dir[i].key == s_free_key) s_dir[i].key = 0;
         s_nusers = link_get_users(s_users, LINK_MAX_USERS, &s_users_ok);
         keys_need_users();
+        static uint32_t key_gen;                      // nur neue Listen uebernehmen: eine eigene Aenderung gilt sofort
+        link_key_t kn[LINK_MAX_KEYS];
+        const bool kok = link_get_keys(kn, &g);
+        if (s_now >= s_key_hold && (g != key_gen || kok != s_key_ok)) { key_gen = g; s_key_ok = kok; memcpy(s_key, kn, sizeof(s_key)); }
         // werde ich direkt gerufen? einmal kurz einblenden
         uint32_t calls[4];
         int nc = 0;
@@ -3464,7 +3594,9 @@ static void poll(void)
         for (int i = 0; i < s_nmem; i++) { h = fnv(h, s_mem[i].name, strlen(s_mem[i].name)); FH(h, s_mem[i].flags); }
     }
     if (s_scr == SCR_KEYS || s_scr == SCR_KSEL || s_scr == SCR_DEDIT || s_scr == SCR_DUSERS) {
-        FH(h, s_ndir); FH(h, s_dir_ok); FH(h, s_nusers); FH(h, s_users_ok);
+        FH(h, s_ndir); FH(h, s_dir_ok); FH(h, s_nusers); FH(h, s_users_ok); FH(h, s_key_ok);
+        h = fnv(h, s_key, sizeof(s_key));
+        for (int i = 0; i < s_nch; i++) FH(h, s_ch[i].id);
         h = fnv(h, s_dir, sizeof(link_direct_t) * (size_t)s_ndir);
         const bool arm = s_now < s_de_del_arm;
         FH(h, arm);

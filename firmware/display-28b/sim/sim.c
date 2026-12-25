@@ -219,13 +219,36 @@ void link_direct_delete(int id)
     for (int i = 0; i < ndir; i++) if (dirs[i].id != id) dirs[n++] = dirs[i];
     ndir = n; dir_gen++;
 }
+static int err;                                     // Fehler der Bedientests
+#define EXPECT(c) do { if (!(c)) { printf("FEHLER Zeile %d: %s\n", __LINE__, #c); err++; } } while (0)
+static bool dkey_lag;
 void link_direct_key(int id, int key)
 {
     printf("  -> DKEY %d %d\n", id, key);
+    if (dkey_lag) return;
     for (int i = 0; i < ndir; i++) if (key && dirs[i].key == key) dirs[i].key = 0;
     for (int i = 0; i < ndir; i++) if (dirs[i].id == id) dirs[i].key = key;
     dir_gen++;
     snprintf(note, sizeof(note), "Taste belegt");
+}
+// Kanaele auf den Tasten wie im C5
+static link_key_t keys[LINK_MAX_KEYS];
+static uint32_t key_gen;
+static bool key_ok = true;
+bool link_get_keys(link_key_t o[LINK_MAX_KEYS], uint32_t *g) { memcpy(o, keys, sizeof(keys)); if (g) *g = key_gen; return key_ok; }
+void link_key_set(int key, const link_key_t *k)
+{
+    printf("  -> KEYCH %d %d", key, k->toggle);
+    for (int i = 0; i < k->n; i++) printf(" %d", k->id[i]);
+    printf("\n");
+    keys[key - 1] = *k; key_gen++;
+}
+void link_key_press(int key, bool down)
+{
+    printf("  -> KEYP %d %d\n", key, down);
+    link_key_t *k = &keys[key - 1];
+    if (!k->toggle) k->active = down; else if (down) k->active = !k->active;
+    key_gen++;
 }
 static bool users_mute;
 void link_users_request(void) { printf("  -> USERS\n"); if (!users_mute) nusers = 7; }
@@ -311,7 +334,7 @@ static void pin_tap(int k)                       // Ziffernblock der Anmeldung (
 #define PORT_Y 470
 #define KEY2_Y (52 + 6 + 38 + 12 + 84 + 42)
 #define KEY4_Y (52 + 6 + 38 + 12 + 3 * 84 + 22 + 42)      // Taste 3: Gruppe mit zwei Zeilen Namen
-#define KSEL_LAST_Y (52 + 64 + 6 + 38 + 12 + 3 * 76 + 38)
+#define KDIR3_Y 416                                       // Taste belegen, nach unten gerollt: dritter Direkt-Knopf
 #define DIR1_Y (52 + 6 + 38 + 12 + 4 * 84 + 22 + 12 + 10 + 38 + 12 + 14)   // oberer Rand, darunter liegt die Leiste
 #define DE_USERS_Y (52 + 64 + 6 + 12 + 76 + 38)
 #define USER3_Y (52 + 64 + 6 + 38 + 12 + 2 * 76 + 38)
@@ -327,7 +350,7 @@ static void add_ch(const char *name, bool joined, bool talk, int vol, int talker
 {
     link_channel_t *c = &chs[nch++];
     snprintf(c->name, sizeof(c->name), "%s", name);
-    c->joined = joined; c->talk = talk; c->volume = vol; c->talkers = talkers;
+    c->id = nch + 2; c->joined = joined; c->talk = talk; c->volume = vol; c->talkers = talkers;
     c->count = nch * 5 % 13;                      // 5, 10, 2, 7 ... Teilnehmer
     gen++;
 }
@@ -440,7 +463,6 @@ int main(int argc, char **argv)
         ui_init();
         run(2500);
         sim_intro = true;                               // ab hier mit Hintergrundbeleuchtung
-#define EXPECT(c) do { if (!(c)) { printf("FEHLER Zeile %d: %s\n", __LINE__, #c); err++; } } while (0)
         int err = 0;
         ui_key(KEY_PWR, 1); run(100); ui_key(KEY_PWR, 1); run(100);     // kurz druecken sperrt weiter nur den Touch
         ui_key(KEY_PWR_LONG, 1); run(1200); shot("o1-zaehler4");
@@ -630,7 +652,24 @@ int main(int argc, char **argv)
     }
     tp(TP_DOWN, 420, KEY2_Y); run(300); shot("58-buttons-rufen"); tp(TP_UP, 420, KEY2_Y); run(300);
     tap(150, KEY4_Y); run(300); shot("59-taste-belegen");
-    tap(240, KSEL_LAST_Y); run(500); shot("60-taste-belegt");
+#define KCH_Y(i) (52 + 64 + 6 + 38 + 12 + (i) * 76 + 38)      // Taste belegen: Kanal i
+    tap(240, KCH_Y(0)); run(150); tap(240, KCH_Y(2)); run(150); tap(240, KCH_Y(1)); run(150); tap(240, KCH_Y(1)); run(200);
+    EXPECT(keys[3].n == 2 && keys[3].id[0] == chs[0].id && keys[3].id[1] == chs[2].id);
+    tap(240, KCH_Y(1)); run(200); EXPECT(keys[3].n == 3); shot("59b-taste-kanaele");
+    tap(40, 84); run(200); shot("59c-buttons-kanaele");
+    tp(TP_DOWN, 420, KEY4_Y); run(300); EXPECT(keys[3].active); shot("59d-buttons-spricht"); tp(TP_UP, 420, KEY4_Y); run(300);
+    EXPECT(!keys[3].active);
+    dkey_lag = true;                                   // Taste 2 (Direkt-Knopf) auf Kanaele umstellen, der Server ist langsam
+    tap(150, KEY2_Y); run(300); tap(240, KCH_Y(0)); run(200); tap(240, KCH_Y(1)); run(200);
+    EXPECT(keys[1].n == 2); shot("59e-direkt-zu-kanal");
+    dkey_lag = false; dirs[0].key = 0; dir_gen++; run(4200); EXPECT(keys[1].n == 2);
+    chs[1].joined = false; gen++; run(200); shot("59f-verlassen");
+    tap(40, 84); run(300); shot("59g-buttons-verlassen"); chs[1].joined = true; gen++;
+    link_direct_key(12, 2); run(3000); EXPECT(keys[1].n == 2);   // vom PC belegt: Direkt-Knopf hat Vorrang
+    shot("59h-direkt-vorrang");
+    memset(&keys[1], 0, sizeof(keys[1])); key_gen++; run(100);
+    tap(150, KEY4_Y); run(300); drag(240, 560, 240, 160); shot("59i-taste-unten");
+    tap(240, KDIR3_Y); run(500); EXPECT(!keys[3].n && dirs[2].key == 4); shot("60-taste-belegt");
     tap(240, DIR1_Y); run(300); shot("61-knopf-bearbeiten");
     tap(240, DE_USERS_Y); run(300); shot("62-personen");
     tap(240, USER3_Y); run(200); shot("63-personen-gewaehlt");
@@ -651,5 +690,6 @@ int main(int argc, char **argv)
     st.com_state = COM_ST_ONLINE; st.com_msg[0] = 0; run(400);
     ota_pct = 42; run(200); shot("21-update");
     ota_pct = -1; run(200);
-    return 0;
+    printf("Seiten: %d Fehler\n", err);
+    return err != 0;
 }

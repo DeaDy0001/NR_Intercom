@@ -574,7 +574,7 @@ static int reply_channel_locked(void)
     return -1;
 }
 
-// Taste 1 / Talk am Display: in allen betretenen Kanaelen sprechen. Werde ich gerade direkt gerufen (und darf
+// TALK vom Display (Befehl TALK): in allen betretenen Kanaelen sprechen. Werde ich gerade direkt gerufen (und darf
 // antworten), spricht sie nur in dieser Verbindung (= antworten). Eigene Direktverbindungen schaltet der Server.
 void com_talk_all(bool on)
 {
@@ -590,15 +590,28 @@ void com_talk_all(bool on)
     }
 }
 
-bool com_channels_talking(void)
+static int find_channel_locked(int id)
 {
-    bool any = false;
+    for (int i = 0; i < s_st.nch; i++) if (s_ch[i].id == id && !s_ch[i].direct) return i;
+    return -1;
+}
+
+bool com_channel_state(int id, bool *joined, bool *talk)
+{
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    const int rc = reply_channel_locked();
-    for (int i = 0; i < s_st.nch; i++)
-        if (rc >= 0 ? i == rc : !s_ch[i].direct) any |= s_ch[i].joined && s_ch[i].talk;
+    const int i = find_channel_locked(id);
+    if (joined) *joined = i >= 0 && s_ch[i].joined;
+    if (talk) *talk = i >= 0 && s_ch[i].joined && s_ch[i].talk;
     xSemaphoreGive(s_lock);
-    return any;
+    return i >= 0;
+}
+
+void com_talk_id(int id, bool on)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const int i = find_channel_locked(id);
+    xSemaphoreGive(s_lock);
+    if (i >= 0) com_talk(i, on);
 }
 
 // ---------------------------------------------------------------- Direkt-Knoepfe
@@ -649,6 +662,23 @@ bool com_key(int key, bool down)
     xSemaphoreGive(s_lock);
     if (mine) direct_send(find_key_locked, key, down);
     return mine;
+}
+
+bool com_key_direct(int key)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool y = find_key_locked(key) >= 0;
+    xSemaphoreGive(s_lock);
+    return y;
+}
+
+bool com_key_active(int key)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const int i = find_key_locked(key);
+    const bool y = i >= 0 && s_dir[i].active;
+    xSemaphoreGive(s_lock);
+    return y;
 }
 
 void com_direct_press(int id, bool down) { direct_send(find_id_locked, id, down); }
@@ -1297,7 +1327,7 @@ bool com_online(void)
 esp_err_t com_init(void)
 {
     s_lock = xSemaphoreCreateMutex();
-    s_q = xQueueCreate(16, sizeof(cmd_t));
+    s_q = xQueueCreate(32, sizeof(cmd_t))   /* eine Taste: bis zu 8 Kanaele ein und gleich wieder aus */;
     s_st.user_id = -1;
     s_st.has_pw = -1;
     if (!s_lock || !s_q) return ESP_ERR_NO_MEM;

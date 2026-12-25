@@ -9,6 +9,7 @@
 #include "net.h"
 #include "rtp.h"
 #include "com.h"
+#include "keymap.h"
 #include "ota.h"
 #include "power.h"
 #include "driver/uart.h"
@@ -153,7 +154,7 @@ static void send_channels(void)
         // m = Teilnehmer im Kanal (-1 = Server liefert es nicht)
         // s = wer gerade spricht (ein anderer), nur mit neuerem Server, sonst "-"
         // d = Direktverbindung (0 nein, 1 eigener Knopf, 2 ich werde gerufen), r = antworten erlaubt, w = mit wem
-        snprintf(b, sizeof(b), "C i=%d j=%d t=%d v=%d a=%d m=%d d=%d r=%d n=%s s=%s w=%s\n", n, ch.joined, ch.talk, ch.volume,
+        snprintf(b, sizeof(b), "C i=%d id=%d j=%d t=%d v=%d a=%d m=%d d=%d r=%d n=%s s=%s w=%s\n", n, ch.id, ch.joined, ch.talk, ch.volume,
                  ch.talkers, ch.count, ch.direct, ch.reply, name, spk, with);
         send_line(b);
     }
@@ -337,6 +338,24 @@ static void send_direct(void)
     send_line(b);
 }
 
+// Kanaele auf den Tasten: "Q k=<Taste> m=<1 umschalten> a=<spricht> t=<Kanal-IDs mit Komma>", nur belegte Tasten, dann "QE"
+static void send_keymap(void)
+{
+    keymap_key_t q;
+    char b[160], t[14];
+    for (int k = 1; k <= KEYMAP_KEYS; k++) {
+        if (!keymap_get(k, &q)) continue;
+        snprintf(b, sizeof(b), "Q k=%d m=%d a=%d t=", k, q.toggle, q.active);
+        for (int i = 0; i < q.n; i++) {
+            snprintf(t, sizeof(t), "%s%d", i ? "," : "", q.id[i]);
+            strlcat(b, t, sizeof(b));
+        }
+        strlcat(b, "\n", sizeof(b));
+        send_line(b);
+    }
+    send_line("QE\n");
+}
+
 // Personenliste (kommt aus dem Befehls-Task von com.c): "U i=<Nr> id=<ID> n=<Name hex>", dann "UE n=<Anzahl> ok=<0|1>"
 void link_send_user(int i, int id, const char *name)
 {
@@ -456,6 +475,16 @@ static void handle_line(char *line)
     } else if (!strcmp(cmd, "DKEY")) {                   // DKEY <id> <taste|0>: nur die Taste umhaengen
         char *i = strtok(NULL, " \r\n"), *k = strtok(NULL, " \r\n");
         if (i && k && atoi(i) > 0) com_direct_key(atoi(i), atoi(k));
+    } else if (!strcmp(cmd, "KEYCH")) {                  // KEYCH <taste> <umschalten> <Kanal-IDs mit Komma|->: Taste belegen
+        char *k = strtok(NULL, " \r\n"), *m = strtok(NULL, " \r\n"), *l = strtok(NULL, " \r\n");
+        if (k && m && l) {
+            int id[KEYMAP_CH], n = 0;
+            for (char *t = strtok(strcmp(l, "-") ? l : NULL, ","); t && n < KEYMAP_CH; t = strtok(NULL, ",")) id[n++] = atoi(t);
+            keymap_set(atoi(k), atoi(m) != 0, id, n);
+        }
+    } else if (!strcmp(cmd, "KEYP")) {                   // KEYP <taste> <1|0>: Kanaltaste am Display gedrueckt / losgelassen
+        char *k = strtok(NULL, " \r\n"), *v = strtok(NULL, " \r\n");
+        if (k && v) keymap_press(atoi(k), atoi(v) != 0);
     } else if (!strcmp(cmd, "DDEL")) {                   // DDEL <id>
         char *i = strtok(NULL, " \r\n");
         if (i && atoi(i) > 0) com_direct_delete(atoi(i));
@@ -617,6 +646,15 @@ static void link_task(void *arg)
             s_send_direct = false;
             last_dir = now;
             send_direct();
+        }
+        if (cs.state == COM_ONLINE) keymap_user(cs.user_id);
+        static uint32_t sent_km;
+        static int64_t last_km;
+        const uint32_t km = keymap_tick();
+        if (km != sent_km || now - last_km > 10000000) {
+            sent_km = km;
+            last_km = now;
+            send_keymap();
         }
         if (s_send_settings || now - last_set > 5000000) {
             s_send_settings = false;

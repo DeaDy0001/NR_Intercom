@@ -27,6 +27,9 @@ static bool s_dir_ok;
 static uint32_t s_dir_gen;
 static link_user_t s_users[LINK_MAX_USERS], s_users_new[LINK_MAX_USERS];
 static int s_nusers = -1;
+static link_key_t s_keys[LINK_MAX_KEYS], s_keys_new[LINK_MAX_KEYS];
+static bool s_keys_ok;
+static uint32_t s_keys_gen;
 static bool s_users_ok;
 static link_ap_t s_ap[LINK_MAX_AP];
 static int s_nap, s_nap_new;
@@ -240,6 +243,7 @@ static void handle_line(char *line)
         int i = kvi(line, "i", -1);
         if (i < 0 || i >= LINK_MAX_CH) return;
         link_channel_t *c = &s_ch_new[i];
+        c->id = kvi(line, "id", -1);
         c->joined = kvi(line, "j", 0);
         c->talk = kvi(line, "t", 0);
         c->volume = kvi(line, "v", 100);
@@ -320,6 +324,33 @@ static void handle_line(char *line)
         s_dir_ok = kvi(line, "ok", 0);
         s_dir_gen++;
         xSemaphoreGive(s_lock);
+        return;
+    }
+    if (line[0] == 'Q' && line[1] == ' ') {             // Kanaele auf einer Taste
+        const int i = kvi(line, "k", 0) - 1;
+        if (i < 0 || i >= LINK_MAX_KEYS) return;
+        link_key_t *q = &s_keys_new[i];
+        memset(q, 0, sizeof(*q));
+        q->toggle = kvi(line, "m", 0);
+        q->active = kvi(line, "a", 0);
+        char t[LINK_KEY_CH * 12 + 2];
+        if (kv(line, "t", t, sizeof(t))) {
+            for (char *p = t; *p && q->n < LINK_KEY_CH;) {
+                q->id[q->n++] = atoi(p);
+                p = strchr(p, ',');
+                if (!p) break;
+                p++;
+            }
+        }
+        return;
+    }
+    if (line[0] == 'Q' && line[1] == 'E') {             // alle belegten Tasten geschickt -> uebernehmen
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        memcpy(s_keys, s_keys_new, sizeof(s_keys));
+        s_keys_ok = true;
+        s_keys_gen++;
+        xSemaphoreGive(s_lock);
+        memset(s_keys_new, 0, sizeof(s_keys_new));
         return;
     }
     if (line[0] == 'U' && line[1] == ' ') {             // eine Person (fuer Direkt-Knoepfe)
@@ -691,6 +722,32 @@ void link_direct_delete(int id)
 {
     char b[24];
     snprintf(b, sizeof(b), "DDEL %d\n", id);
+    send(b);
+}
+
+bool link_get_keys(link_key_t out[LINK_MAX_KEYS], uint32_t *gen)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    memcpy(out, s_keys, sizeof(s_keys));
+    if (gen) *gen = s_keys_gen;
+    const bool ok = s_keys_ok;
+    xSemaphoreGive(s_lock);
+    return ok;
+}
+
+void link_key_set(int key, const link_key_t *k)
+{
+    char b[LINK_KEY_CH * 12 + 24];
+    int n = snprintf(b, sizeof(b), "KEYCH %d %d ", key, k->toggle);
+    for (int i = 0; i < k->n && i < LINK_KEY_CH; i++) n += snprintf(b + n, sizeof(b) - (size_t)n, "%s%d", i ? "," : "", k->id[i]);
+    snprintf(b + n, sizeof(b) - (size_t)n, k->n ? "\n" : "-\n");
+    send(b);
+}
+
+void link_key_press(int key, bool down)
+{
+    char b[24];
+    snprintf(b, sizeof(b), "KEYP %d %d\n", key, down);
     send(b);
 }
 
