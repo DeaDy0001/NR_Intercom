@@ -13,8 +13,9 @@ SCREEN = os.path.join(HERE, "../../docs/img/display-28b-oberflaeche.png")
 DARK, KEY, METAL = (0.075, 0.085, 0.10), (0.86, 0.95, 0.97), (0.36, 0.38, 0.41)
 COL = {"rueckschale": DARK, "frontschale": DARK, "clip": (0.05, 0.055, 0.065), "tasten": KEY, "s1_kappe": (0.8, 0.82, 0.85), "logo_einlage": (0.95, 0.95, 0.95),
        "drehknopf_links": METAL, "drehknopf_rechts": METAL, "platine_pcb": (0.02, 0.2, 0.1), "platine_glas": (0.003, 0.003, 0.005),
-       "platine_akku": (0.05, 0.2, 0.5), "platine_pogo": (0.6, 0.42, 0.08), "platine_usb": (0.5, 0.5, 0.5)}
-CASE = ["rueckschale", "frontschale", "clip", "tasten", "s1_kappe", "logo_einlage", "drehknopf_links", "drehknopf_rechts"]
+       "platine_akku": (0.05, 0.2, 0.5), "platine_pogo": (0.6, 0.42, 0.08), "platine_usb": (0.5, 0.5, 0.5),
+       "antennenklemme": (0.85, 0.30, 0.03), "platine_antenne": (0.02, 0.02, 0.022), "platine_sma": (0.75, 0.50, 0.10), "platine_kabel": (0.01, 0.01, 0.01)}
+CASE = ["rueckschale", "frontschale", "clip", "tasten", "s1_kappe", "logo_einlage", "drehknopf_links", "drehknopf_rechts", "antennenklemme"]
 BOARD = [f[1:-4] for f in sorted(os.listdir(OUT)) if f.startswith("_platine_")]
 HELL = {"rueckschale": (0.45, 0.48, 0.52), "frontschale": (0.45, 0.48, 0.52)}
 GLASS = (2.95, 55.85, 48.48, 119.78, 13.72)
@@ -79,10 +80,17 @@ if __name__ == "__main__":
     scene("gerade", A, (0, 0, 1), focus=(29.5, 61.5, 0), dist=300, size=(1000, 1300))
     scene("rueck", A, (-0.8, 0.55, -1.2), focus=(29.5, 60, -16), dist=340)
     scene("unten", A, (0.35, -1.0, 0.35), focus=(29.5, 20, -10), up=(0, 0, 1), dist=230)
-    scene("seite", A, (1, 0, 0.0), focus=(29.5, 61.5, -14), up=(0, 0, 1), dist=320, size=(1500, 700), angle=26)
+    scene("seite", A, (1, 0, 0.0), focus=(29.5, 61.5, -14), up=(0, 0, 1), dist=320, size=(1500, 700), angle=28)
     scene("innen_rueck", ["rueckschale"], (-0.5, -0.7, 1.3), focus=(29.5, 60, -10), up=(0, 0.5, 1), dist=330, cols=HELL)
     scene("innen_front", ["frontschale", "tasten"], (0.5, -0.7, -1.3), focus=(29.5, 60, 5), up=(0, 0.6, -1), dist=330, cols=HELL)
+    ant = ["platine_antenne", "platine_sma", "platine_kabel"]
+    scene("antenne", ["rueckschale", "antennenklemme"] + ant[:2], (-0.35, -0.5, 1.2), focus=(33, 68, -14), up=(0, 0.5, 1), dist=330, cols=HELL)
+    scene("antenne_klemme", ["rueckschale", "antennenklemme"] + ant, (-0.55, -0.75, 1.0), focus=(53, 112, -14), up=(0, 0.5, 1), dist=125, cols=HELL,
+          offs={"antennenklemme": (0, 0, 14)})
+    scene("antenne_akku", ["rueckschale", "antennenklemme", "platine_akku", "platine_klinke", "platine_xlr", "platine_drehgeber"] + ant, (0, 0, 1),
+          focus=(29.5, 66, 0), dist=300, size=(1000, 1300), cols=HELL)
     ex = {p: (0, 0, 30) for p in BOARD}
+    ex.update({p: (0, 0, 6) for p in ant}, antennenklemme=(0, 0, 16))
     ex.update(frontschale=(0, 0, 78), logo_einlage=(0, 0, 90), tasten=(0, 0, 58), drehknopf_links=(-28, 0, 30), drehknopf_rechts=(28, 0, 30),
               s1_kappe=(14, 0, 0), clip=(0, 0, -30))
     for p in ("platine_glas", "platine_s3"):

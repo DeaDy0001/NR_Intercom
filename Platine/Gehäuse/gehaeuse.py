@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""NR Bodypack: parametrisches Gehäuse V2 (CadQuery).
+"""NR Bodypack: parametrisches Gehäuse V3 (CadQuery).
 
 Aufruf:  python gehaeuse.py [Ausgabeordner]
-         python gehaeuse.py --flach [Ausgabeordner]   nur die Rückschale ohne Stufe (druckbar ohne Stützen)
 Braucht: pip install cadquery
 
 Koordinaten (wie die Platine von der Display-Seite gesehen):
@@ -10,7 +9,8 @@ Koordinaten (wie die Platine von der Display-Seite gesehen):
   y = 0 … 116,7   0 = Kante mit XLR/Klinke/Tasten, 116,7 = Kante am Display
   z = 0           Oberseite der Trägerplatine, +z zeigt zur Front (Display)
 
-Alle Maße in mm. Werte mit "ANNAHME" stammen nicht aus einem Datenblatt und müssen am Bauteil nachgemessen werden.
+Alle Maße in mm. Werte mit "FOTO" sind aus den Fotos der bestückten Platine vom 25.12.2026 ausgemessen (ca. ±0,5 mm).
+Werte mit "ANNAHME" stammen nicht aus einem Datenblatt und müssen am Bauteil nachgemessen werden.
 """
 import math
 import os
@@ -34,17 +34,18 @@ GLASS_GAP = 0.35        # Luft um das Glas im Fenster
 LIP_T, LIP_W = 1.0, 1.2 # Rahmen 1 mm über dem Glas (Schutz beim Ablegen auf die Front), überlappt es 1,2 mm und hält es fest
 
 # ---- Bauteile Unterseite
-BAT_H = 21.0            # ANNAHME: Halter + 18650-Zelle über der Platine
+BAT_GAP = 4.0           # FOTO: Akkuhalter sitzen mit 3 bis 4 mm Abstand auf der Platine
+BAT_H = 21.0 + BAT_GAP  # ANNAHME: Halter + 18650-Zelle 21 mm, dazu der Abstand
 BAT = [(8.3, 29.2, 37.7, 114.4), (29.5, 50.4, 37.7, 114.4)]
 XLR_X, XLR_W = 14.35, 25.1          # Achse und Breite der Kombibuchse J5 (Footprint)
-XLR_H = 26.0            # ANNAHME: Höhe der XLR-Buchse über der Platine
-XLR_AXIS = 13.0         # ANNAHME: Achse der XLR-Buchse über der Platine
-XLR_OPEN = (23.6, 24.0, 6.0)        # Öffnung Breite, Höhe, Eckenradius
+XLR_H = 26.0            # FOTO: Höhe der XLR-Buchse über der Platine
+XLR_AXIS = 12.8         # FOTO: Achse der XLR-Buchse über der Platine
+XLR_D = 24.0            # runde Öffnung (Ring der Buchse außen Ø 21,8)
 JACK_X = 44.77          # Achse der 6,35-mm-Klinkenbuchse J6 (Mitte der beiden Pin-Reihen)
-JACK_AXIS = 8.5         # ANNAHME: Achse der Klinkenbuchse über der Platine  ← nach dem Einlöten nachmessen
-JACK_D = 12.0           # ANNAHME: Durchmesser der Öffnung
+JACK_AXIS = XLR_AXIS    # FOTO: Klinke sitzt auf derselben Höhe wie die XLR
+JACK_D = 12.4           # Öffnung (Gewinde der Buchse Ø 10,7, FOTO)
 JACK_RECESS = (17.0, 1.2)           # Senke für die Steckerhülse: Durchmesser, Restwandstärke
-JACK_H = 16.0           # ANNAHME: Höhe des Buchsenkörpers (nur für die Kollisionsprüfung)
+JACK_NOSE = -1.4        # FOTO: so weit steht das Gewinde über die Platinenkante (y)
 ENC = [(97.14, -1), (97.01, +1)]    # y der Drehgeber-Achsen, Richtung (−1 = nach links, +1 = nach rechts)
 ENC_AXIS = 5.5          # Achse unter der Platine (Datenblatt ED089050)
 ENC_SLOT = 7.0          # Schlitzbreite für die Buchse Ø 6
@@ -52,8 +53,8 @@ USB_Y, USB_Z = 61.58, -1.58         # Mitte der USB-C-Buchse J1 (versenkt, 1,6-m
 USB_OPEN = (9.8, 4.0)               # Öffnung
 USB_RECESS = (13.0, 7.2, 0.9)       # Senke außen: Breite, Höhe, Restwandstärke
 S1_Y = 78.05            # Mitte Ein/Aus-Taster S1
-S1_AXIS = 3.0           # ANNAHME: Stößelmitte unter der Platine
-DOCK = True             # Öffnung für den 9-poligen Pogo-Kontakt J7 in der rechten Wand
+S1_AXIS = 3.6           # FOTO: Stößelmitte unter der Platine
+DOCK = False            # Öffnung für den 9-poligen Pogo-Kontakt J7 in der rechten Wand
 DOCK_Y, DOCK_Z = (31.0, 55.5), (0.2, 5.4)           # ANNAHME: Lage und Höhe
 
 # ---- Bauteile Oberseite
@@ -64,25 +65,27 @@ KEY_W, KEY_H, KEY_R = 8.6, 9.2, 1.8                 # Öffnung in der Front
 KEY_CY = 5.3
 KEY_PROUD = 0.2         # Überstand der Tastenkappe (fast bündig: kein versehentliches Drücken)
 KEY_FUNNEL = 0.9        # Fase um jede Taste
-C5 = (29.5, 52.5, 20.7, 48.7)
-C5_TOP = 7.0            # ANNAHME: C5-Modul direkt eingelötet. Mit 8,5-mm-Buchsenleisten wären es ca. 15 mm (passt dann nicht)
+C5 = (32.3, 50.5, 22.7, 48.9)       # FOTO
+C5_TOP = 7.3            # FOTO: Oberseite der C5-Platine (auf Stiftleisten)
+C5_USB = (37.0, 46.6, 18.7, 27.0, 10.2)             # FOTO: USB-Buchse des C5 (x0, x1, y0, y1, Oberkante)
+C5_IPEX = (44.3, 49.2, 43.4, 48.2, 9.4)             # FOTO: Antennenstecker auf dem C5
+C5_POCKET = (31.0, 54.0, 17.5, 49.0, 11.0)          # hier haben Rippen und Blende der Front eine Aussparung
 
 # ---- Gehäuse
 WALL = 3.0              # Seitenwände
 WALL_B = 3.0            # Rückwand
-WALL_BOT = 5.0          # untere Wand: schützt XLR und Klinke
+WALL_BOT = 3.8          # untere Wand: schützt XLR und Klinke
 WALL_TOP = 9.4          # obere Wand: massiv, darin sitzen die zwei oberen Gehäuseschrauben und die Öse
-TOP_SCREWS_X = (9.0, 50.0)
+TOP_SCREWS_X = (9.0, 44.0)          # rechts nach innen gerückt, daneben geht die Antenne durch die Wand
 T_FRONT = 3.0           # Frontplatte
 CLR = 0.5               # Luft Platine → Wand
-Y_BOTTOM, Y_TOP = -1.0, 120.3       # Innenkante unten / oben (oben 3,5 mm Platz für eine Folien-Antenne)
+Y_BOTTOM, Y_TOP = -2.2, 120.3       # Innenkante unten / oben (oben 3,5 mm Platz für eine Folien-Antenne)
 R_IN_B, R_IN_T = 1.5, 5.0           # Eckenradius innen unten / oben
 CH_F, CH_B = 3.0, 2.2   # breite 45°-Kante vorne / Fase hinten
 SHOULDER = 5.0          # Schultern neben den Drehknöpfen: so weit stehen sie seitlich vor (0 = keine)
 KNOB_GAP = 9.3          # halbe Breite der Nische für den Drehknopf
 Z_SPLIT, LAP, LAP_GAP = 2.0, 2.5, 0.15              # Trennfuge, Überlappung, Spiel
-FLACH = "--flach" in sys.argv
-STEP_ON = not FLACH     # Rückseite im Akku-Bereich schlanker als unten an der XLR-Buchse (braucht Stützen beim Druck)
+STEP_ON = False         # Rückseite im Akku-Bereich schlanker (braucht Stützen beim Druck, bringt mit BAT_GAP = 3 nur noch 2 mm)
 LOGO = True             # NetRock-Logo 0,6 mm tief in der Front (weißes Einlegeteil für Mehrfarbdruck wird mit erzeugt)
 LOGO_W, LOGO_Y, LOGO_T = 50.0, 29.0, 0.6
 GRIP = True             # Griffrillen an den Seiten
@@ -97,6 +100,18 @@ CLIP_W, CLIP_T, CLIP_GAP, CLIP_ARM = 30.0, 6.0, 5.5, 4.0    # Breite, Dicke der 
 CLIP_Y = (43.0, 110.0)
 CLIP_SCREWS = [(19.5, 56.0), (39.5, 56.0), (19.5, 98.0), (39.5, 98.0)]
 
+# ---- Antenne: WLAN-Stabantenne, liegt rechts neben dem Akku auf dem Boden, hinter dem Drehgeber vorbei, ragt oben heraus
+ANT_D, ANT_DT, ANT_L = 10.2, 8.0, 109.0             # FOTO: Durchmesser unten / oben an der Klemme, Länge ohne Buchse
+ANT_OUT = 15.0          # so weit steht sie über die Oberkante (in der Klemme verschiebbar)
+ANT_X = 55.75           # Achse
+ANT_CLR = 0.25          # Luft rundherum (Radius)
+ANT_HOLE = 8.8          # Loch in der oberen Wand (die Antenne wird von innen durchgeschoben)
+ANT_POCKET_Y0 = 17.0    # ab hier Mulde in der rechten Wand (auch für die Buchse am unteren Ende)
+ANT_SMA = (9.2, 9.7, 5.0)           # FOTO: Buchse mit Mutter am Kabel (Durchmesser, Länge, Knickschutz)
+CABLE_Y, CABLE_W, CABLE_DEPTH = 23.0, 8.0, 1.6      # Nut in der Wand für das Kabel Ø 1,13 am Platinenrand
+CLAMP_S = ((48.0, 118.3), (61.0, 111.5))            # die zwei Schrauben M3 × 8 der Gegenplatte
+CLAMP_R, CLAMP_T, CLAMP_GAP = 3.3, 4.0, 1.0         # Radius der Enden, Dicke, Spannweg
+
 EPS = 0.01
 Z_GLASS = S3_GAP + S3_STACK                         # Vorderseite Displayglas
 Z_F = Z_GLASS + LIP_T                               # Front (bündig mit dem Glas, wenn LIP_T = 0)
@@ -107,6 +122,9 @@ TOP_SCREW_Y = Y_TOP + 4.0
 XI0, XI1 = -CLR, PCB_W + CLR
 Z_CEIL = Z_F - T_FRONT
 Z_FLOOR = Z_B + WALL_B
+ANT_R = ANT_D / 2
+ANT_Z = Z_FLOOR + 0.4 + ANT_R                       # Achse der Antenne: liegt knapp über dem Boden
+CLAMP_Z = ANT_Z + 9.6                       # Oberkante der Schraubdome für die Gegenplatte
 # Stufe in der Rückseite: unten (XLR, Klinke) volle Tiefe, darüber (Akkus) schlanker
 STEP = max(0.0, XLR_H - BAT_H) if STEP_ON else 0.0
 Y_STEP_I = 31.8                                     # innen: Beginn der Schräge (hinter XLR- und Klinkenkörper)
@@ -285,13 +303,64 @@ def shells():
     return back, front
 
 
+# ============================================================== Antennenhalterung
+def clamp_seat():
+    """Mulde unter der Antenne und zwei Schraubdome (links an der oberen Wand, rechts an der Seitenwand)."""
+    (xl, yl), (xr, yr) = CLAMP_S
+    z0 = Z_FLOOR - EPS
+    return [box(50.7, XI1 + EPS, 110.0, Y_TOP + EPS, z0, ANT_Z),                         # Mulde, neben dem Akku
+            box(xl - 3.4, ANT_X - 3.9, BAT[1][3] + 0.5, Y_TOP + EPS, z0, CLAMP_Z),
+            box(ANT_X + 1.9, XI1 + EPS, yr - 3.5, yr + 3.5, z0, CLAMP_Z)]
+
+
+def antenna_cuts():
+    c = [cyl_y(ANT_X, ANT_Z, ANT_R + ANT_CLR, ANT_POCKET_Y0, 107.0),                     # Mulde in der Wand für den dicken Teil
+         cyl_y(ANT_X, ANT_Z, ANT_HOLE / 2, 106.0, YO1 + 1),                              # Mulde der Klemme und Bohrung durch die obere Wand
+         box(ANT_X - 3.9, ANT_X + 3.8, yr_top() + 0.1, 120.2, ANT_Z, Z_SPLIT)]           # Platz für den Sattel
+    for (x, y) in CLAMP_S:
+        c.append(cyl_z(x, y, INSERT_D / 2, CLAMP_Z - INSERT_L - 1.0, CLAMP_Z + 1))
+    c.append(clamp_hull(CLAMP_R + 0.25, CLAMP_Z, Z_SPLIT + LAP + 1))                     # Platz für die Platte und den Schraubendreher
+    c.append(box(XI1 - 0.5, XI1 + CABLE_DEPTH, CABLE_Y - CABLE_W / 2, CABLE_Y + CABLE_W / 2, -14.0, Z_SPLIT + EPS))   # Kabelnut
+    return c
+
+
+def clamp_hull(r, z0, z1):
+    """Langloch-Form über die beiden Schrauben."""
+    (xl, yl), (xr, yr) = CLAMP_S
+    L, a = math.hypot(xr - xl, yr - yl), math.degrees(math.atan2(yr - yl, xr - xl))
+    return cq.Workplane("XY").slot2D(L + 2 * r, 2 * r, a).extrude(z1 - z0).translate(((xl + xr) / 2, (yl + yr) / 2, z0))
+
+
+def clamp_plate():
+    """Gegenplatte: Sattel drückt die Antenne in die Mulde. 2 × M3 × 10 Senkkopf von vorne."""
+    z0 = CLAMP_Z + CLAMP_GAP
+    plate = clamp_hull(CLAMP_R, z0, z0 + CLAMP_T)
+    zs, rt = ANT_Z + 2.0, ANT_DT / 2
+    t = math.tan(math.radians(22)); top = ANT_Z + rt / math.cos(math.radians(22))         # flache V-Kerbe, passt für Ø 7 bis 9
+    pad = box(ANT_X - 3.6, ANT_X + 1.6, 111.5, 119.9, zs, z0 + CLAMP_T).union(
+        box(ANT_X, ANT_X + 3.5, yr_top() + 0.3, 119.9, zs, z0 + CLAMP_T))
+    p = plate.union(pad)
+    vee = cq.Workplane("XZ").polyline([(ANT_X - 9, top - 9 * t), (ANT_X, top), (ANT_X + 9, top - 9 * t), (ANT_X + 9, top - 20), (ANT_X - 9, top - 20)])
+    p = p.cut(vee.close().extrude(-40).translate((0, 100, 0)))
+    p = p.cut(box(0, BAT[1][1] + 0.4, 0, BAT[1][3] + 0.4, -50, 0))                       # Platz für den Akkuhalter
+    for (x, y) in CLAMP_S:
+        p = p.cut(cyl_z(x, y, SCREW_D / 2, z0 - 1, z0 + CLAMP_T + 1))
+        p = p.cut(cq.Workplane("XY").circle(SCREW_D / 2).workplane(offset=(SCREW_HEAD - 0.2 - SCREW_D) / 2).circle(SCREW_HEAD / 2 - 0.1)
+                  .loft().translate((x, y, z0 + CLAMP_T - (SCREW_HEAD - 0.2 - SCREW_D) / 2 + EPS)))
+    return p
+
+
+def yr_top():
+    return CLAMP_S[1][1] + 3.5                       # Oberkante des rechten Schraubdoms
+
+
 # ============================================================== Rückschale
 def back_shell(back):
     zp = -PCB_T                                      # Auflage = Unterseite der Platine
     add = []
     # Schraubdome: Ecken oben kräftig und an der Wand, unten in der Mitte schlank zwischen XLR und Klinke
     fl = lambda y: (Z_FLOOR_T if y > Y_STEP_I + STEP else Z_FLOOR) - EPS      # Boden an der Stelle y
-    for (x, y) in SCREWS[:2]:
+    for (x, y) in SCREWS[:1]:                        # rechts oben liegt die Antenne, dort tragen Rippe und Niederhalter die Platine
         t = cyl_z(x, y, 3.5, fl(y), zp)
         wall_x0, wall_x1 = (XI0 - EPS, x) if x < PCB_W / 2 else (x, XI1 + EPS)
         t = t.union(box(wall_x0, wall_x1, y - 3.5, y + 3.5, fl(y), zp))
@@ -304,19 +373,21 @@ def back_shell(back):
     # Auflagerippen an den Seitenwänden und oben
     for y in (20.0, 45.0, 70.0, 106.0):
         add.append(box(XI0 - EPS, XI0 + 1.3, y - 0.6, y + 0.6, fl(y), zp))
-    for y in (20.0, 45.0, 70.5, 88.5, 106.0):
+    for y in (13.0, 45.0, 70.5, 88.5, 106.0):
         add.append(box(XI1 - 1.3, XI1 + EPS, y - 0.6, y + 0.6, fl(y), zp))
-    for x in (12.0, 47.0):
+    for x in (12.0, 40.0):
         add.append(box(x - 0.75, x + 0.75, PCB_L - 0.7, Y_TOP + EPS, fl(PCB_L), zp))
         add.append(box(x - 0.75, x + 0.75, PCB_L + 0.4, Y_TOP + EPS, zp - EPS, Z_SPLIT))    # Anschlag Platinenkante
     # Ring als Klebeplatz für den Vibrationsmotor (Ø 10) an der linken Innenwand
     ring = cyl_x(58.0, -12.0, 6.0, XI0 - EPS, XI0 + 0.8).cut(cyl_x(58.0, -12.0, 5.3, XI0 - 1, XI0 + 2))
     add.append(ring)
+    add += clamp_seat()
     for a in add:
         back = back.union(a)
 
     cut = []
-    for (x, y) in SCREWS[:2]:                        # Auflage oben: Kernloch für eine optionale Schraube M3 × 8 von oben
+    cut += antenna_cuts()
+    for (x, y) in SCREWS[:1]:                        # Auflage oben: Kernloch für eine optionale Schraube M3 × 8 von oben
         cut.append(cyl_z(x, y, PILOT / 2, zp - 10, 1))
     for (x, y) in SCREWS[2:] + [(tx, TOP_SCREW_Y) for tx in TOP_SCREWS_X]:      # die vier Gehäuseschrauben von hinten
         zb = Z_B_T if y > Y_STEP_O + STEP else Z_B + SINK_BOTTOM
@@ -333,14 +404,12 @@ def back_shell(back):
                        .loft().translate((x, y, Z_FLOOR_T - (SCREW_HEAD - SCREW_D) / 2 - 0.2)))
             cut.append(cyl_z(x, y, SCREW_HEAD / 2, Z_FLOOR_T - 0.21, Z_FLOOR_T + 1))
     cut.append(eye())
-    if GRIP:                                         # schräge Griffrillen (V-förmig, ohne Stützen druckbar)
+    if GRIP:                                         # schräge Griffrillen (V-förmig), nur links: rechts ist die Wand für die Antenne ausgenommen
         for i in range(15):
             cut.append(groove(XO0, -1, 16.0 + 4.0 * i))
-        for i in range(4):
-            cut.append(groove(XO1, 1, 16.0 + 4.0 * i))
     # XLR-Kombibuchse und Klinke in der unteren Stirnwand
-    cut.append(slot_y(XLR_X, -PCB_T - XLR_AXIS, XLR_OPEN[0], XLR_OPEN[1], XLR_OPEN[2], YO0 - 1, Y_BOTTOM + 0.5))
-    cut.append(funnel_y(XLR_X, -PCB_T - XLR_AXIS, XLR_OPEN[0], XLR_OPEN[1], XLR_OPEN[2], 1.0))
+    cut.append(cyl_y(XLR_X, -PCB_T - XLR_AXIS, XLR_D / 2, YO0 - 1, Y_BOTTOM + 0.5))
+    cut.append(funnel_y(XLR_X, -PCB_T - XLR_AXIS, XLR_D, XLR_D, XLR_D / 2 - 0.01, 1.0))
     cut.append(cyl_y(JACK_X, -PCB_T - JACK_AXIS, JACK_D / 2, YO0 - 1, Y_BOTTOM + 0.5))
     cut.append(cyl_y(JACK_X, -PCB_T - JACK_AXIS, JACK_RECESS[0] / 2, YO0 - 1, Y_BOTTOM - JACK_RECESS[1]))    # Steckerhülse
     cut.append(funnel_y(JACK_X, -PCB_T - JACK_AXIS, JACK_RECESS[0], JACK_RECESS[0], JACK_RECESS[0] / 2 - 0.01, 1.0))
@@ -376,7 +445,7 @@ def front_shell(front):
     # Schraubdome unten (durch die Platinenlöcher zwischen den Tasten)
     for (x, y) in SCREWS[2:]:
         b = cyl_z(x, y, 4.0, 0, Z_CEIL + EPS)
-        add.append(b.intersect(box(x - 5, x + 3.2, y - 5, min(y + 5, C5[2] - 0.2), -1, 50)))       # abgeflacht zu T3 und zum C5 hin
+        add.append(b.intersect(box(x - 5, x + 3.2, y - 5, min(y + 5, 20.5), -1, 50)))       # abgeflacht zu T3 und zum C5 hin
     xm = SCREWS[2][0]                                # Rippe zwischen den Domen (Aussparung für den Steg der Tastenleiste)
     add.append(box(xm - 1.2, xm + 1.2, SCREWS[2][1], SCREWS[3][1], 3.5, Z_CEIL - 2.0))
     add.append(box(xm - 1.2, xm + 1.2, 12.0, SCREWS[3][1], 3.5, Z_CEIL + EPS))
@@ -409,6 +478,7 @@ def front_shell(front):
     for tx in TOP_SCREWS_X:
         cut.append(cyl_z(tx, TOP_SCREW_Y, INSERT_D / 2, Z_SPLIT - 1, Z_SPLIT + LAP + INSERT_L))
         cut.append(cyl_z(tx, TOP_SCREW_Y, 1.7, Z_SPLIT, Z_SPLIT + LAP + INSERT_L + 1.0))
+    cut.append(box(*C5_POCKET[:4], 0, C5_POCKET[4]))      # Platz für USB-Buchse und Antennenstecker des C5
     cut.append(eye())
     if DOCK:
         cut.append(box(XI1 - 0.5, XO1 + 1, DOCK_Y[0], DOCK_Y[1], Z_SPLIT - 1, DOCK_Z[1]))
@@ -507,11 +577,17 @@ def dummy():
                .union(box(24.61, 34.19, 49.39, 56.92, g - 3.25, g)))                    # USB-C des S3-Boards
     for i, (sx, sy) in enumerate([(8.94, 113.47), (49.86, 113.47), (8.94, 53.79), (49.86, 53.79)]):
         d["s3"] = d["s3"].union(box(sx - 2.75, sx + 2.75, sy - 2.75, sy + 2.75, g - 4.0, g))
-    d["c5"] = box(C5[0], C5[1], C5[2], C5[3], 0, C5_TOP)
+    u, i = C5_USB, C5_IPEX
+    d["c5"] = (box(C5[0], C5[1], C5[2], C5[3], C5_TOP - 1.6, C5_TOP).union(box(C5[0], C5[0] + 2.5, C5[2], C5[3], 0, C5_TOP))
+               .union(box(C5[1] - 2.5, C5[1], C5[2], C5[3], 0, C5_TOP)).union(box(34.5, 48.5, 28.5, 42.0, C5_TOP, C5_TOP + 1.6))
+               .union(box(u[0], u[1], u[2], u[3], C5_TOP - 0.5, u[4])).union(box(i[0], i[1], i[2], i[3], C5_TOP, i[4])))
     d["akku"] = box(*BAT[0], zb - BAT_H, zb).union(box(*BAT[1], zb - BAT_H, zb))
-    d["xlr"] = box(XLR_X - XLR_W / 2, XLR_X + XLR_W / 2, -0.4, 29.5, zb - XLR_H, zb)
-    d["klinke"] = box(32.7, 56.8, 7.4, 31.3, zb - JACK_H, zb).union(
-        cyl_y(JACK_X, zb - JACK_AXIS, 5.0, -0.6, 8.3))
+    zx, zj = zb - XLR_AXIS, zb - JACK_AXIS
+    ring = cyl_y(XLR_X, zx, 10.9, 1.8, 13.0).cut(cyl_y(XLR_X, zx, 9.5, 0, 9.0)).union(cyl_y(XLR_X, zx, 8.8, 0, 12.0))
+    ears = box(1.8, 26.9, 5.4, 12.0, zb - XLR_H, zb).intersect(cyl_y(XLR_X, zx, 15.6, 5, 13))
+    d["xlr"] = ring.union(ears).union(box(5.0, 23.5, 12.0, 28.5, zb - 21.5, zb))
+    d["klinke"] = box(35.0, 54.7, 7.4, 31.3, zj, zb - 4.6).union(cyl_y(45.0, zj, 7.7, 7.4, 31.3)).union(
+        cyl_y(JACK_X, zj, 5.35, JACK_NOSE, 8.3))
     enc = None
     for (y, s) in ENC:
         za = zb - ENC_AXIS
@@ -521,7 +597,7 @@ def dummy():
             e = box(51.2, 56.0, y - 3.85, y + 3.85, zb - 9.4, zb).union(cyl_x(y, za, 3.0, 56.0, 61.0)).union(cyl_x(y, za, 2.4, 61.0, 74.0))
         enc = e if enc is None else enc.union(e)
     d["drehgeber"] = enc
-    d["s1"] = box(51.2, 56.5, 74.2, 81.7, zb - 5.0, zb).union(box(56.5, 59.0, 76.3, 79.8, zb - S1_AXIS - 1.5, zb - S1_AXIS + 1.5))
+    d["s1"] = box(51.2, 56.5, 74.2, 81.7, zb - 6.8, zb).union(box(56.5, 59.0, 76.3, 79.8, zb - S1_AXIS - 1.5, zb - S1_AXIS + 1.5))
     d["usb"] = box(52.6, 59.0, USB_Y - 4.47, USB_Y + 4.47, USB_Z - 1.58, USB_Z + 1.58)
     d["elko"] = cyl_z(6.48, 33.64, 3.3, zb - 7.7, zb).union(cyl_z(15.88, 33.64, 3.3, zb - 7.7, zb)).union(cyl_z(54.23, 106.54, 3.3, zb - 7.7, zb))
     sw = None
@@ -530,22 +606,51 @@ def dummy():
             box(xc - 1.1, xc + 1.1, KEY_LED_Y - 1.0, KEY_LED_Y + 1.0, 0, 0.85))
         sw = s if sw is None else sw.union(s)
     d["taster"] = sw
-    d["pogo"] = box(53.7, 59.0, 31.5, 55.0, 0, 5.0)
+    if DOCK:
+        d["pogo"] = box(53.7, 59.0, 31.5, 55.0, 0, 5.0)
+    y1 = YO1 + ANT_OUT; y0 = y1 - ANT_L
+    d["antenne"] = (cyl_y(ANT_X, ANT_Z, ANT_R, y0, y1 - 64).union(cq.Workplane("XY").circle(ANT_R).workplane(offset=24).circle(ANT_DT / 2).loft()
+                    .rotate((0, 0, 0), (1, 0, 0), -90).translate((ANT_X, y1 - 64, ANT_Z)))
+                    .union(cyl_y(ANT_X, ANT_Z, ANT_DT / 2, y1 - 40, y1).faces(">Y").edges().fillet(3.5)))
+    ym = y0 - ANT_SMA[1]; ys = ym - ANT_SMA[2]
+    d["sma"] = cyl_y(ANT_X, ANT_Z, 3.18, ym, y0).union(cyl_y(ANT_X, ANT_Z, ANT_SMA[0] / 2, ym, ym + 2.5)).union(cyl_y(ANT_X, ANT_Z, 1.4, ys, ym))
+    xw = XI1 + 0.85                                  # Kabel: Buchse → Nut am Platinenrand → C5
+    pts = [(ANT_X, ys + 0.5, ANT_Z), (ANT_X + 0.3, ys - 5, ANT_Z + 0.5), (57.0, ys - 8.5, ANT_Z + 5), (58.0, 16.5, -12), (xw - 0.5, 20.5, -6),
+           (xw, 23.0, -1.5), (xw - 0.6, 24.5, 1.0), (57.0, 28.0, 4.5), (52.5, 36.0, 8.3), (48.5, 43.0, 9.0)]
+    path = cq.Workplane("XY").spline([cq.Vector(*q) for q in pts])
+    t = cq.Vector(*pts[1]) - cq.Vector(*pts[0])
+    d["kabel"] = cq.Workplane(cq.Plane(pts[0], normal=t.toTuple())).circle(0.565).sweep(path)
     return d
+
+
+def overlap(a, b):
+    A, B = a.val().BoundingBox(), b.val().BoundingBox()
+    if A.xmin > B.xmax or B.xmin > A.xmax or A.ymin > B.ymax or B.ymin > A.ymax or A.zmin > B.zmax or B.zmin > A.zmax:
+        return None
+    q = a.intersect(b)
+    return q if q.vals() else None
 
 
 def check(parts, dm):
     ok = True
+    names = list(parts)
+    for i, a in enumerate(names):                    # Gehäuseteile untereinander
+        for b in names[i + 1:]:
+            q = overlap(parts[a], parts[b])
+            if q is not None and q.val().Volume() > 0.05:
+                ok = False
+                print(f"  KOLLISION {a} ↔ {b}: {q.val().Volume():.2f} mm³")
     for pn, p in parts.items():
         for dn, s in dm.items():
             if pn == "tasten" and dn == "taster":
                 tol = 0.2
             else:
                 tol = 0.05
-            v = p.intersect(s).val().Volume() if p.intersect(s).vals() else 0.0
+            q = overlap(p, s)
+            v = q.val().Volume() if q is not None else 0.0
             if v > tol:
                 ok = False
-                bb = p.intersect(s).val().BoundingBox()
+                bb = q.val().BoundingBox()
                 print(f"  KOLLISION {pn} ↔ {dn}: {v:.1f} mm³ bei x {bb.xmin:.1f}..{bb.xmax:.1f} y {bb.ymin:.1f}..{bb.ymax:.1f} z {bb.zmin:.1f}..{bb.zmax:.1f}")
     return ok
 
@@ -556,25 +661,14 @@ def main():
     out = args[0] if args else os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
     os.makedirs(out, exist_ok=True)
     back0, front0 = shells()
-    if FLACH:
-        b = back_shell(back0)
-        print(f"Rückschale flach: {Z_F - Z_B:.1f} mm tief, gültig {b.val().isValid()},",
-              "keine Kollision" if check({"rueckschale-flach": b}, dummy()) else "KOLLISION")
-        print(f"  Schrauben M3 Senkkopf: unten 2 × 35 (Eingriff {Z_B + SINK_BOTTOM + 35:.1f} mm), "
-              f"oben 2 × 40 (Eingriff {Z_B_T + 40 - Z_SPLIT - LAP:.1f} mm)")
-        cq.exporters.export(b, os.path.join(out, "nr-bodypack-rueckschale-flach.step"))        # Einbaulage
-        b = b.translate((0, 0, -b.val().BoundingBox().zmin))
-        for ext in ("stl", "3mf"):
-            cq.exporters.export(b, os.path.join(out, f"nr-bodypack-rueckschale-flach.{ext}"), tolerance=0.02, angularTolerance=0.15)
-        return
-    parts = {"rueckschale": back_shell(back0), "frontschale": front_shell(front0), "tasten": key_strip(), "s1_kappe": s1_cap()}
+    parts = {"rueckschale": back_shell(back0), "frontschale": front_shell(front0), "tasten": key_strip(), "s1_kappe": s1_cap(),
+             "antennenklemme": clamp_plate()}
     if CLIP:
         parts["clip"] = clip()
     dm = dummy()
     print(f"Außenmaße: {XO1 - XO0:.1f} × {YO1 - YO0:.1f} × {Z_F - Z_B:.1f} mm (B × L × T), Front z = {Z_F:.1f}, Rückwand z = {Z_B:.1f}")
-    L = 35.0
-    print(f"4 × M3 × {L:.0f} Senkkopf von hinten, Eingriff in die Einschmelzmutter: unten {Z_B + SINK_BOTTOM + L:.1f} mm, "
-          f"oben {Z_B_T + L - Z_SPLIT - LAP:.1f} mm")
+    print(f"Schrauben M3 Senkkopf: unten 2 × 35 (Eingriff {Z_B + SINK_BOTTOM + 35:.1f} mm), "
+          f"oben 2 × 40 (Eingriff {Z_B_T + 40 - Z_SPLIT - LAP:.1f} mm)")
     for n, p in parts.items():
         v = p.val()
         print(f"  {n}: Volumen {v.Volume() / 1000:.1f} cm³, gültig {v.isValid()}, Körper {len(p.solids().vals())}")
@@ -589,6 +683,7 @@ def main():
         "tasten": flip(parts["tasten"]),
         "s1_kappe": parts["s1_kappe"].rotate((0, 0, 0), (0, 1, 0), -90),
         "drehknopf": knob(),
+        "antennenklemme": flip(parts["antennenklemme"]),
     }
     if CLIP:
         pr["clip"] = parts["clip"].rotate((0, 0, 0), (0, 1, 0), 90)
@@ -610,7 +705,7 @@ def main():
     cq.exporters.export(board, os.path.join(out, "nr-bodypack-platine-klotzmodell.step"))
     col = {"rueckschale": (0.14, 0.15, 0.17), "frontschale": (0.14, 0.15, 0.17), "tasten": (0.92, 0.96, 0.96),
            "s1_kappe": (0.85, 0.85, 0.87), "drehknopf_links": (0.75, 0.76, 0.78), "drehknopf_rechts": (0.75, 0.76, 0.78),
-           "clip": (0.14, 0.15, 0.17), "logo_einlage": (1, 1, 1)}
+           "clip": (0.14, 0.15, 0.17), "logo_einlage": (1, 1, 1), "antennenklemme": (0.95, 0.45, 0.1)}
     dcol = {"pcb": (0.05, 0.36, 0.2), "glas": (0.02, 0.02, 0.03), "akku": (0.17, 0.43, 0.7), "pogo": (0.78, 0.64, 0.23)}
     asm = cq.Assembly(name="NR_Bodypack")
     for n, p in cad.items():
@@ -621,8 +716,6 @@ def main():
     for n, p in list(cad.items()) + [("platine_" + k, v) for k, v in dm.items()]:
         cq.exporters.export(p, os.path.join(out, "_" + n + ".stl"), tolerance=0.05, angularTolerance=0.2)   # für die Bilder
     print("geschrieben nach", out)
-    import subprocess
-    subprocess.run([sys.executable, os.path.abspath(__file__), "--flach", out], check=False)
 
 
 if __name__ == "__main__":
