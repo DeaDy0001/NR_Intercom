@@ -190,12 +190,37 @@ static OpusEncoder *create_encoder(void)
 // Ein Codec-Task fuer Encoder UND Decoder: spart einen zweiten grossen Stack (kein PSRAM).
 static OpusEncoder *s_enc;
 
+// Stille (kein Talk) ohne Encoder verschicken: fertiges Opus-Paket (nur CELT, mono), spart Rechenzeit und Strom.
+// Die ersten Pakete gehen noch durch den Encoder, damit die Sprache sauber ausklingt.
+#define SILENCE_ENC 3
+static int s_silent;                               // Stille-Pakete in Folge
+
+static int silence_packet(uint8_t *out, int frame)
+{
+    out[0] = frame >= 960 ? 0xF8 : frame >= 480 ? 0xF0 : 0xE8;    // 20 / 10 / 5 ms
+    out[1] = 0xFF;
+    out[2] = 0xFE;
+    return 3;
+}
+
+static bool all_zero(const int16_t *p, int n)
+{
+    for (int i = 0; i < n; i++) if (p[i]) return false;
+    return true;
+}
+
 static void encode_and_send(int16_t *pcm, int frame)
 {
     static uint8_t pkt[12 + MAX_TX_SAMP * 2];
     int plen;
     uint8_t pt;
-    if (g_set.codec == CODEC_OPUS && s_enc) {
+    const bool zero = all_zero(pcm, frame);
+    if (g_set.codec == CODEC_OPUS && s_enc && zero && s_silent >= SILENCE_ENC) {
+        plen = silence_packet(pkt + 12, frame);
+        pt = RTP_PT_OPUS;
+    } else if (g_set.codec == CODEC_OPUS && s_enc) {
+        if (s_silent >= SILENCE_ENC) opus_encoder_ctl(s_enc, OPUS_RESET_STATE);   // nach fertigen Paketen neu beginnen
+        s_silent = zero ? s_silent + 1 : 0;
         int64_t t0 = esp_timer_get_time();
         plen = opus_encode(s_enc, pcm, frame, pkt + 12, sizeof(pkt) - 12);
         uint32_t dt = (uint32_t)(esp_timer_get_time() - t0);

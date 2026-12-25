@@ -4,6 +4,7 @@
 #include "settings.h"
 #include "hw.h"
 #include "codec.h"
+#include "com.h"
 #include "sdkconfig.h"
 #include "driver/i2s_std.h"
 #include "esp_log.h"
@@ -86,6 +87,7 @@ static void audio_task(void *arg)
     static int16_t in[AUDIO_BLOCK * 2];
     static int16_t out[AUDIO_BLOCK * 2];
     static int16_t mic[AUDIO_BLOCK];
+    static const int16_t silence[AUDIO_BLOCK];     // kein Talk: der Strom laeuft mit Stille weiter
     static int16_t play[AUDIO_BLOCK];
     float phase = 0.0f;
     const float tone_step = 2.0f * (float)M_PI * 1000.0f / AUDIO_RATE;
@@ -195,8 +197,12 @@ static void audio_task(void *arg)
             break;
 
         case MODE_RTP: {
-            if (g_talk) {
-                if (xStreamBufferSend(g_tx_stream, mic, sizeof(mic), 0) != sizeof(mic)) {
+            // Am Server angemeldet laeuft der Sendestrom ununterbrochen, ohne Talk mit Stille (das Mikrofon bleibt zu).
+            // Mit Luecken wartet der Mixer am Server auf das Bodypack, und bei jedem Tastendruck waechst die
+            // Verzoegerung beim Zuhoerer (gemessen: 75 -> 275 ms, bei unruhigem WLAN bis 470 ms).
+            const bool talk = g_talk;
+            if (talk || (com_online() && g_set.codec == CODEC_OPUS)) {
+                if (xStreamBufferSend(g_tx_stream, talk ? mic : silence, sizeof(mic), 0) != sizeof(mic)) {
                     s_st.tx_overflows++;
                 }
             }
