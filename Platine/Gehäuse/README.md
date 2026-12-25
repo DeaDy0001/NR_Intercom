@@ -1,11 +1,11 @@
-# Gehäuse NR Bodypack (Entwurf V3)
+# Gehäuse NR Bodypack (V4)
 
-Stand 25.12.2026. Passend zur Platine aus `Platine/Gerber/Gerber_PCB1_2026-12-01.zip` und zu den Fotos der bestückten Platine. Noch nicht gedruckt.
-V2 liegt in der Git-Historie (Commit vor dieser Version), V1 in `b973dd8`.
+Stand 25.12.2026. Passend zur Platine aus `Platine/Gerber/Gerber_PCB1_2026-12-01.zip` und zu den Fotos der bestückten Platine. V3 wurde gedruckt und anprobiert, V4 enthält die Korrekturen daraus und ist noch nicht gedruckt.
+V3 und V2 liegen in der Git-Historie (Commits vor dieser Version), V1 in `b973dd8`.
 
 ![Front](bilder/front.png)
 
-Außenmaße **66,0 × 135,7 × 45,8 mm** (B × L × T), an den Schultern 76 mm breit, dazu der Gürtelclip und oben rechts 15 mm Antenne.
+Außenmaße **66,0 × 134,9 × 45,8 mm** (B × L × T), an den Schultern 76 mm breit, dazu unten der Steg zwischen XLR und Klinke (3 mm), der Gürtelclip und oben rechts 15 mm Antenne.
 
 | | |
 |---|---|
@@ -15,7 +15,20 @@ Außenmaße **66,0 × 135,7 × 45,8 mm** (B × L × T), an den Schultern 76 mm b
 
 ![Explosion](bilder/explo.png)
 
-## Was V3 gegenüber V2 ändert (Außenmaße gleich)
+## Was V4 gegenüber V3 ändert
+
+| | V3 (gedruckt) | V4 |
+|---|---|---|
+| Tasten | eine lose Leiste, nirgends befestigt | **vier einzelne Kappen**, dahinter ein **Tastenhalter**, der mit 4 Schrauben (3 mm) innen am Deckel sitzt. Die Kappen stehen **1,5 mm** heraus. |
+| Drehknopf | Bohrung Ø 4,9, Fläche 4,1, ging nicht auf die Achse | Bohrung **Ø 5,05, Fläche 4,20**, Hülse geschlitzt und federnd. Am Eingang rund, weil die Achse nur vorne abgeflacht ist: der Knopf geht ganz drauf. Dazu eine lockere Variante (Ø 5,25 / 4,40). |
+| Schrauben | M3 mit Einschmelzmuttern | nur **3 mm und 4 mm Senkkopf**, direkt im Kunststoff, keine Muttern |
+| Deckel | 4 × M3 (35 und 40 mm) | **3 Schrauben 4 × 30**, Kopf 11,5 mm tief versenkt (Senkung Ø 8,6) |
+| Untere Deckelschraube | zwei, durch die Platinenlöcher | eine, vor der Platinenkante. Die Platinenlöcher haben nur Ø 3,5, da passt keine 4-mm-Schraube durch. Dafür der Steg außen. |
+| Clip | Löcher im Gehäuse Ø 3,4 | **Ø 4,6** mit Senkung Ø 8,4, die Schraube geht frei durch. Der Clip selbst ist gleich geblieben. |
+| Antennenklemme | Löcher im Gehäuse Ø 4,0 | **Ø 2,7**, 3-mm-Schrauben halten. Die Klemme selbst ist gleich geblieben. |
+| XLR, Klinke | Öffnung Ø 24 / 12,4, untere Wand 3,8 mm | **Ø 22,8 / 11,6**, Wand 3,0 mm: weniger Spalt, die Buchsen sitzen 0,8 mm weniger tief. Ein Kragen in der Rückschale und eine Schürze am Deckel schließen den Blick ins Innere. |
+
+## Was V3 gegenüber V2 geändert hat
 
 | | V2 | V3 |
 |---|---|---|
@@ -34,13 +47,13 @@ Außenmaße **66,0 × 135,7 × 45,8 mm** (B × L × T), an den Schultern 76 mm b
 | ![Antenne in der Rückschale](bilder/antenne_akku.png) | ![Gegenplatte](bilder/antenne_klemme.png) |
 
 - Gedacht für die übliche Stabantenne mit SMA-Anschluss: 109 mm lang, unten Ø 10, oben Ø 8 mm (aus dem Foto gemessen).
-- Sie liegt in einer Mulde der rechten Wand, hinter dem Drehgeber. Die Gegenplatte (`antennenklemme`) drückt sie mit **2 × M3 × 10** in die Mulde.
+- Sie liegt in einer Mulde der rechten Wand, hinter dem Drehgeber. Die Gegenplatte (`antennenklemme`) drückt sie mit **2 Schrauben 3 × 10** in die Mulde.
 - Schrauben lösen, Antenne verschieben, wieder festziehen: 15 mm Überstand sind vorgesehen, bis ca. 25 mm gehen.
   Mehr Überstand bringt voraussichtlich mehr Reichweite, weil der Teil neben den Akkus abgeschirmt ist (nicht gemessen).
 - Rutscht sie, einen Streifen Schrumpfschlauch über die Stelle in der Klemme ziehen.
 - Das Kabel läuft vom C5 rechts um den Platinenrand. Dort hat die Wand bei y 19 bis 27 eine 1,6 mm tiefe Nut.
 
-## Was V2 gegenüber V1 ändert
+## Was V2 gegenüber V1 geändert hat
 
 | | V1 | V2 |
 |---|---|---|
@@ -79,7 +92,7 @@ z. B. SolidWorks, Solid Edge, Fusion 360, FreeCAD, Onshape.
 | Datei in `step/` | Inhalt |
 |---|---|
 | `nr-bodypack-zusammenbau.step` | alles zusammen, jedes Teil mit Namen und Farbe, mit der Platine als Klotzmodell |
-| `nr-bodypack-frontschale.step`, `-rueckschale.step`, `-antennenklemme.step`, `-tasten.step`, `-s1_kappe.step`, `-clip.step`, `-logo_einlage.step`, `-drehknopf_links/rechts.step` | jedes Teil einzeln |
+| `nr-bodypack-frontschale.step`, `-rueckschale.step`, `-antennenklemme.step`, `-tasten.step`, `-tastenhalter.step`, `-s1_kappe.step`, `-clip.step`, `-logo_einlage.step`, `-drehknopf_links/rechts.step` | jedes Teil einzeln |
 | `nr-bodypack-platine-klotzmodell.step` | Platine mit Display, Akkus, Buchsen als Klötze, zum Prüfen von Abständen |
 
 - Alle Dateien liegen in **Einbaulage** mit demselben Nullpunkt (linke untere Ecke der Platine, Oberseite der Platine = z 0).
@@ -100,33 +113,39 @@ z. B. SolidWorks, Solid Edge, Fusion 360, FreeCAD, Onshape.
 | `antennenklemme` | 1 | wie Front | Gegenplatte für die Antenne, flache Seite auf dem Druckbett |
 | `clip` | 1 | PETG, ASA oder PA | liegt auf der Seite, damit die Schichten längs im Bügel laufen. Nicht aufrecht drucken, sonst bricht er. |
 | `logo_einlage` | 0–1 | weiß | Logo 0,6 mm tief für Mehrfarbdruck, liegt genau passend zur `frontschale` (beide zusammen in den Slicer laden). Ohne Mehrfarbdruck weglassen, dann ist das Logo vertieft. |
-| `tasten` | 1 | **transparent oder weiß** (PETG) | Tastenkappen mit Lichtleitern für die LEDs, Tastenflächen liegen auf dem Druckbett |
+| `tasten` | 1 | **transparent oder weiß** (PETG) | vier einzelne Kappen in einer Datei, mit Lichtleitern für die LEDs, Tastenflächen liegen auf dem Druckbett |
+| `tastenhalter` | 1 | wie Front | Platte hinter den Tasten |
 | `s1_kappe` | 1 | beliebig | Kappe für den Ein/Aus-Taster |
-| `drehknopf` | 2 | beliebig | für die Drehgeber. Laut Datenblatt hat die Achse Ø 4,75 mm mit Abflachung, gekaufte Knöpfe für 6-mm-Achsen passen also nicht. Passung noch nicht getestet. |
+| `drehknopf` | 2 | beliebig | für die Drehgeber (Achse Ø 4,7, an der Fläche 3,93). Zuerst einen drucken und probieren. |
+| `drehknopf_locker` | 0–2 | beliebig | nur falls `drehknopf` zu streng geht, 0,2 mm mehr Luft |
 
-Schichthöhe 0,2 mm, **4 Wände, 30 % Füllung** (Gyroid).
+Schichthöhe 0,2 mm, **4 Wände, 30 % Füllung** (Gyroid). Wenn die Oberkante der runden Öffnungen für XLR und Klinke ausfranst: dort im Slicer Stützen setzen, sonst nirgends.
 
 ## Schrauben
 
-- **Gehäuse, von hinten, Senkkopf: 2 × M3 × 35 unten und 2 × M3 × 40 oben.** Sie greifen in **4 Einschmelzmuttern M3** in der Frontschale
-  (außen Ø 4,2, Länge 4 mm, Loch Ø 4,0). Zwei gehen unten durch die Platinenlöcher zwischen den Tasten, zwei oben durch die Gehäusewand.
-- **Clip: 4 × M3 × 8 Senkkopf** von innen durch die Rückwand in **4 Einschmelzmuttern M3** in der Clip-Platte.
-- **Antenne: 2 × M3 × 10 Senkkopf** in **2 Einschmelzmuttern M3** in der Rückschale.
-- Optional 1 × M3 × 8 von oben in das linke obere Eckloch der Platine (hält die Platine in der Rückschale, bevor die Front drauf ist).
+Alles Senkkopf, direkt in den Kunststoff gedreht. Beim ersten Eindrehen langsam und gerade, nicht überdrehen.
+
+| Wo | Schraube | Loch frei / Loch zum Halten |
+|---|---|---|
+| Deckel, von hinten (2 oben, 1 unten) | **3 × 4 × 30** | Ø 4,6 / Ø 4,0 |
+| Clip, von innen durch die Rückwand | **4 × 4 × 8** (nicht länger) | Ø 4,6 / Ø 4,0 |
+| Tastenhalter, von innen in den Deckel | **4 × 3 × 8** oder 3 × 10 (nicht länger) | Ø 3,4 / Ø 2,7 |
+| Antennenklemme | **2 × 3 × 10** (8 geht auch) | Ø 3,4 / Ø 2,7 |
+| Platine in die Rückschale, von oben: Löcher zwischen den Tasten und links oben | **3 × 3 × 8** bis 3 × 12, Kopf höchstens 3 mm hoch | Loch der Platine / Ø 2,7 |
 
 ## Zusammenbau
 
-0. Die 10 Messingmuttern mit dem Lötkolben (ca. 220–240 °C) bündig einschmelzen. Clip anschrauben, die Schraubenköpfe innen mit
-   Klebeband abdecken (darüber liegen die Akkuhalter).
-1. Tastenleiste von innen in die Frontschale legen.
+0. Clip mit 4 Schrauben 4 × 8 von innen anschrauben. Die Köpfe müssen bündig im Boden liegen, darüber sitzen die Akkus. Mit Klebeband abdecken.
+1. Deckel mit der Front nach unten legen, die vier Tastenkappen von innen in ihre Öffnungen legen (Stößel zur Mitte des Geräts, Lichtleiter
+   zur Kante mit XLR und Klinke), Tastenhalter darauf und mit 4 Schrauben 3 × 8 festschrauben. Jede Taste muss sich leicht bewegen.
 2. Kappe für S1 von innen in ihr Loch in der rechten Wand stecken.
 3. **Mutter und Scheibe von beiden Drehgebern abschrauben**, sonst passt die Platine nicht zwischen die Wände.
 4. Antenne einsetzen, bevor die Platine drin ist: schräg von innen durch das Loch oben rechts schieben, in die Mulde legen, Gegenplatte
    anschrauben. Danach das Kabel an die SMA-Buchse schrauben.
 5. Antennenkabel am C5 einstecken und am rechten Rand nach unten führen (in die Nut der Wand).
-   Platine von oben in die Rückschale legen. Die Achsen der Drehgeber gleiten in die offenen Schlitze.
+   Platine von oben in die Rückschale legen und mit 3 Schrauben (3 mm) festschrauben. Die Achsen der Drehgeber gleiten in die offenen Schlitze.
 6. Frontschale gerade von oben aufsetzen. Das Display geht durch das Fenster, die Zungen der Front schließen die Schlitze der Drehgeber.
-7. Vier Schrauben von hinten eindrehen, Drehknöpfe aufstecken.
+7. Drei Schrauben 4 × 30 von hinten eindrehen. Drehknöpfe aufstecken: flache Seite der Achse zur flachen Seite der Bohrung.
 
 ## Maße, die du am echten Bauteil prüfen musst
 
@@ -139,6 +158,7 @@ Diese Werte stammen **nicht** aus einem Datenblatt. „Foto“ heißt: aus den F
 | `XLR_AXIS`, `JACK_AXIS` | 12,8 mm | Achse von XLR und Klinke unter der Platine | Foto |
 | `XLR_H` | 26 mm | Höhe der XLR-Buchse mit Lasche | Foto |
 | `BAT_H` | 25 mm | Akkuhalter mit Zelle und Abstand zur Platine | Foto, bis zur Rückwand bleiben ca. 1,5 mm |
+| `XLR_RING`, `XLR_D` | 21,8 / 22,8 mm | Ring der XLR-Buchse, runde Öffnung | Foto; Datenblatt der baugleichen Kombibuchse: Öffnung mindestens 22 |
 | `ANT_D`, `ANT_DT`, `ANT_L` | 10,2 / 8,0 / 109 mm | Antenne unten, oben, Länge | Foto, **bitte mit dem Messschieber prüfen** |
 | `S1_AXIS` | 3,6 mm | Stößelmitte des Ein/Aus-Tasters unter der Platine | Foto |
 | `DOCK_Y`, `DOCK_Z` | 31–55,5 / 0,2–5,4 mm | Öffnung für den Pogo-Kontakt J7, derzeit zu (`DOCK = False`) | Schätzung |
