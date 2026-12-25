@@ -1994,7 +1994,7 @@ static int dir_people(const link_direct_t *d, const font_t *f, int w, people_t *
     }
     int n = 0;
     for (int i = 0; i < d->nt; i++) {
-        char t[160], more[8] = "";
+        char t[160], more[16] = "";
         const int rest = d->nt - 1 - i;
         if (rest && n) snprintf(more, sizeof(more), " +%d", rest);
         else if (rest) snprintf(more, sizeof(more), ",");
