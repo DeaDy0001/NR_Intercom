@@ -5,7 +5,7 @@ V3 und V2 liegen in der Git-Historie (Commits vor dieser Version), V1 in `b973dd
 
 ![Front](bilder/front.png)
 
-Außenmaße **66,0 × 134,9 × 45,8 mm** (B × L × T), an den Schultern 76 mm breit, dazu unten der Steg zwischen XLR und Klinke (3 mm), der Gürtelclip und oben rechts 15 mm Antenne.
+Außenmaße **66,0 × 134,9 × 45,8 mm** (B × L × T), an den Schultern 76 mm breit, dazu der Gürtelclip und oben rechts 15 mm Antenne.
 
 | | |
 |---|---|
@@ -19,11 +19,11 @@ Außenmaße **66,0 × 134,9 × 45,8 mm** (B × L × T), an den Schultern 76 mm b
 
 | | V3 (gedruckt) | V4 |
 |---|---|---|
-| Tasten | eine lose Leiste, nirgends befestigt | **vier einzelne Kappen**, dahinter ein **Tastenhalter**, der mit 4 Schrauben (3 mm) innen am Deckel sitzt. Die Kappen stehen **1,5 mm** heraus. |
+| Tasten | eine lose Leiste, nirgends befestigt | **vier einzelne Kappen**, dahinter ein **Tastenhalter**, der mit 3 Schrauben (3 mm) innen am Deckel sitzt. Die Kappen stehen **1,5 mm** heraus. |
 | Drehknopf | Bohrung Ø 4,9, Fläche 4,1, ging nicht auf die Achse | Bohrung **Ø 5,05, Fläche 4,20**, Hülse geschlitzt und federnd. Am Eingang rund, weil die Achse nur vorne abgeflacht ist: der Knopf geht ganz drauf. Dazu eine lockere Variante (Ø 5,25 / 4,40). |
 | Schrauben | M3 mit Einschmelzmuttern | nur **3 mm und 4 mm Senkkopf**, direkt im Kunststoff, keine Muttern |
-| Deckel | 4 × M3 (35 und 40 mm) | **3 Schrauben 4 × 30**, Kopf 11,5 mm tief versenkt (Senkung Ø 8,6) |
-| Untere Deckelschraube | zwei, durch die Platinenlöcher | eine, vor der Platinenkante. Die Platinenlöcher haben nur Ø 3,5, da passt keine 4-mm-Schraube durch. Dafür der Steg außen. |
+| Deckel | 4 × M3 (35 und 40 mm) | oben **2 Schrauben 4 × 30**, Kopf 11,5 mm tief versenkt (Senkung Ø 8,6), unten **1 Schraube 3 × 30**, Kopf 14 mm tief versenkt (Senkung Ø 6,8) |
+| Untere Deckelschraube | zwei, durch beide Platinenlöcher zwischen den Tasten | eine, durch das hintere der beiden Löcher. Die Löcher haben nur Ø 3,5, deshalb hier 3 statt 4 mm. |
 | Clip | Löcher im Gehäuse Ø 3,4 | **Ø 4,6** mit Senkung Ø 8,4, die Schraube geht frei durch. Der Clip selbst ist gleich geblieben. |
 | Antennenklemme | Löcher im Gehäuse Ø 4,0 | **Ø 2,7**, 3-mm-Schrauben halten. Die Klemme selbst ist gleich geblieben. |
 | XLR, Klinke | Öffnung Ø 24 / 12,4, untere Wand 3,8 mm | **Ø 22,8 / 11,6**, Wand 3,0 mm: weniger Spalt, die Buchsen sitzen 0,8 mm weniger tief. Ein Kragen in der Rückschale und eine Schürze am Deckel schließen den Blick ins Innere. |
@@ -127,25 +127,26 @@ Alles Senkkopf, direkt in den Kunststoff gedreht. Beim ersten Eindrehen langsam 
 
 | Wo | Schraube | Loch frei / Loch zum Halten |
 |---|---|---|
-| Deckel, von hinten (2 oben, 1 unten) | **3 × 4 × 30** | Ø 4,6 / Ø 4,0 |
-| Clip, von innen durch die Rückwand | **4 × 4 × 8** (nicht länger) | Ø 4,6 / Ø 4,0 |
-| Tastenhalter, von innen in den Deckel | **4 × 3 × 8** oder 3 × 10 (nicht länger) | Ø 3,4 / Ø 2,7 |
-| Antennenklemme | **2 × 3 × 10** (8 geht auch) | Ø 3,4 / Ø 2,7 |
-| Platine in die Rückschale, von oben: Löcher zwischen den Tasten und links oben | **3 × 3 × 8** bis 3 × 12, Kopf höchstens 3 mm hoch | Loch der Platine / Ø 2,7 |
+| Deckel oben, von hinten | **2 Stück 4 × 30** | Ø 4,6 / Ø 4,0 |
+| Deckel unten, von hinten durch die Platine | **1 Stück 3 × 30** (3 × 25 geht auch) | Ø 3,4 / Ø 2,7 |
+| Clip, von innen durch die Rückwand | **4 Stück 4 × 8** (nicht länger) | Ø 4,6 / Ø 4,0 |
+| Tastenhalter, von innen in den Deckel | **3 Stück 3 × 8** oder 3 × 10 (nicht länger) | Ø 3,4 / Ø 2,7 |
+| Antennenklemme | **2 Stück 3 × 10** (8 geht auch) | Ø 3,4 / Ø 2,7 |
+| Platine in die Rückschale, von oben: Loch vorne zwischen den Tasten und Loch links oben | **2 Stück 3 × 8** bis 3 × 12, Kopf höchstens 3 mm hoch | Loch der Platine / Ø 2,7 |
 
 ## Zusammenbau
 
 0. Clip mit 4 Schrauben 4 × 8 von innen anschrauben. Die Köpfe müssen bündig im Boden liegen, darüber sitzen die Akkus. Mit Klebeband abdecken.
 1. Deckel mit der Front nach unten legen, die vier Tastenkappen von innen in ihre Öffnungen legen (Stößel zur Mitte des Geräts, Lichtleiter
-   zur Kante mit XLR und Klinke), Tastenhalter darauf und mit 4 Schrauben 3 × 8 festschrauben. Jede Taste muss sich leicht bewegen.
+   zur Kante mit XLR und Klinke), Tastenhalter darauf und mit 3 Schrauben 3 × 8 festschrauben. Jede Taste muss sich leicht bewegen.
 2. Kappe für S1 von innen in ihr Loch in der rechten Wand stecken.
 3. **Mutter und Scheibe von beiden Drehgebern abschrauben**, sonst passt die Platine nicht zwischen die Wände.
 4. Antenne einsetzen, bevor die Platine drin ist: schräg von innen durch das Loch oben rechts schieben, in die Mulde legen, Gegenplatte
    anschrauben. Danach das Kabel an die SMA-Buchse schrauben.
 5. Antennenkabel am C5 einstecken und am rechten Rand nach unten führen (in die Nut der Wand).
-   Platine von oben in die Rückschale legen und mit 3 Schrauben (3 mm) festschrauben. Die Achsen der Drehgeber gleiten in die offenen Schlitze.
+   Platine von oben in die Rückschale legen und mit 2 Schrauben (3 mm) festschrauben, das hintere Loch zwischen den Tasten bleibt frei. Die Achsen der Drehgeber gleiten in die offenen Schlitze.
 6. Frontschale gerade von oben aufsetzen. Das Display geht durch das Fenster, die Zungen der Front schließen die Schlitze der Drehgeber.
-7. Drei Schrauben 4 × 30 von hinten eindrehen. Drehknöpfe aufstecken: flache Seite der Achse zur flachen Seite der Bohrung.
+7. Von hinten zwei Schrauben 4 × 30 oben und eine 3 × 30 unten eindrehen. Drehknöpfe aufstecken: flache Seite der Achse zur flachen Seite der Bohrung.
 
 ## Maße, die du am echten Bauteil prüfen musst
 

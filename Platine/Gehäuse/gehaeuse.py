@@ -21,7 +21,7 @@ import cadquery as cq
 # ---- Platine (aus dem Gerber vom 01.12.2026)
 PCB_W, PCB_L, PCB_T = 59.0, 116.7, 1.6
 USB_NOTCH = (52.59, 59.0, 57.08, 66.08)            # x0, x1, y0, y1 Kerbe für J1
-SCREWS = [(3.05, 113.65), (55.82, 113.65), (29.72, 4.81), (29.72, 17.64)]   # 3,5-mm-Löcher für das Gehäuse
+SCREWS = [(3.05, 113.65), (55.82, 113.65), (29.72, 4.81), (29.72, 17.64)]   # 3,5-mm-Löcher der Platine; durch das letzte geht die untere Deckelschraube
 
 # ---- Display-Board Waveshare ESP32-S3-Touch-LCD-2.8B (aus STEP + Zeichnung)
 S3_GAP = 6.6            # ANNAHME: Abstand Trägerplatine → Unterseite S3-Platine (Stiftleiste 2,5 + Buchse 4,1)
@@ -71,9 +71,9 @@ KEY_CLR = 0.3           # Luft der Kappe in der Öffnung, je Seite
 KEY_GAP = 0.3           # Luft Stößel → Taster: die Kappe drückt nie dauernd auf den Taster
 KEY_TRAVEL = 1.5        # so weit lässt sich die Kappe drücken, bevor sie am Halter ansteht
 Z_COL = 8.5             # Unterkante der Führungen um die Öffnungen
-# Tastenhalter: Platte, die die vier losen Kappen von innen im Deckel hält, 4 Schrauben 3 × 8 bis 3 × 10
+# Tastenhalter: Platte, die die vier losen Kappen von innen im Deckel hält, 3 Schrauben 3 × 8 bis 3 × 10
 HOLD_Z, HOLD_T = 5.8, 2.5           # Oberseite (Auflage auf den Domen), Dicke
-HOLD_SCREWS = [(8.0, 15.7, 3.6), (29.2, 15.7, 3.6), (51.0, 15.7, 3.6), (29.15, 5.4, 3.1)]    # x, y, Radius des Doms
+HOLD_SCREWS = [(8.0, 15.7, 3.6), (51.0, 15.7, 3.6), (29.15, 5.4, 3.1)]    # x, y, Radius des Doms
 C5 = (32.3, 50.5, 22.7, 48.9)       # FOTO
 C5_TOP = 7.3            # FOTO: Oberseite der C5-Platine (auf Stiftleisten)
 C5_USB = (37.0, 46.6, 18.7, 27.0, 10.2)             # FOTO: USB-Buchse des C5 (x0, x1, y0, y1, Oberkante)
@@ -105,8 +105,11 @@ S4_HOLE, S4_PILOT, S4_HEAD = 4.6, 4.0, 8.4          # 4 mm: Durchgang, Kernloch 
 LID_L, LID_TIP = 30.0, 10.4         # Deckelschrauben 4 × 30: Länge, Lage der Spitze (z)
 Z_HEAD = LID_TIP - LID_L            # Oberkante des Schraubenkopfs, liegt tief versenkt
 SINK_D = 8.6                        # Senkung für Kopf und Schraubendreher
-LID_BOTTOM = (31.4, -2.7)           # untere Deckelschraube: zwischen XLR und Klinke, vor der Platinenkante
-FOOT = (4.6, 3.5, -8.3)             # Verstärkung außen um diese Schraube: halbe Breite an der Wand / außen, y außen
+# untere Deckelschraube: 3 mm, geht durch das Platinenloch (Ø 3,5, für 4 mm zu klein), 3 × 30 (3 × 25 geht auch)
+LID3 = SCREWS[3]
+LID3_L, LID3_TIP, LID3_SINK = 30.0, 12.9, 6.8       # Länge, Lage der Spitze (z), Senkung
+Z_HEAD3 = LID3_TIP - LID3_L
+
 # ---- Gürtelclip (eigenes Teil, 4 Schrauben 4 × 8 Senkkopf von innen durch die Rückwand)
 CLIP = True
 CLIP_W, CLIP_T, CLIP_GAP, CLIP_ARM = 30.0, 6.0, 5.5, 4.0    # Breite, Dicke der Platte, Spalt für den Gürtel, Dicke des Bügels
@@ -132,7 +135,7 @@ Z_B = -(PCB_T + max(BAT_H, XLR_H) + 0.5 + WALL_B)   # Außenseite Rückwand
 XO0, XO1 = -CLR - WALL, PCB_W + CLR + WALL
 YO0, YO1 = Y_BOTTOM - WALL_BOT, Y_TOP + WALL_TOP
 TOP_SCREW_Y = Y_TOP + 3.3
-LID_SCREWS = [LID_BOTTOM] + [(x, TOP_SCREW_Y) for x in TOP_SCREWS_X]
+LID_SCREWS = [(x, TOP_SCREW_Y) for x in TOP_SCREWS_X]
 XI0, XI1 = -CLR, PCB_W + CLR
 Z_CEIL = Z_F - T_FRONT
 Z_FLOOR = Z_B + WALL_B
@@ -382,17 +385,6 @@ def yr_top():
 
 
 # ============================================================== Anschlüsse unten
-def foot(z0, z1):
-    """Steg außen zwischen XLR und Klinke, von der Rückwand bis zur Front: Material um die untere Deckelschraube."""
-    a, b, y1 = FOOT
-    x, y0 = LID_BOTTOM[0], YO0 + 0.3
-    f = cq.Workplane("XY").polyline([(x - a, y0), (x - b, y1), (x + b, y1), (x + a, y0)]).close().extrude(Z_F - Z_B).translate((0, 0, Z_B))
-    f = f.edges("|Z and <Y").fillet(1.2)
-    d = Z_F - CH_F - YO0                             # Fase der Front: z = y + d, der Steg läuft in dieselbe Fläche aus
-    f = f.intersect(cq.Workplane("YZ").polyline([(y0, Z_B), (y1 + 0.6, Z_B), (y1, Z_B + 0.6), (y1, y1 + d), (y0, y0 + d)]).close().extrude(200))
-    return f.intersect(box(-100, 200, -100, 100, z0, z1))
-
-
 def xlr_collar():
     """Kragen um den Ring der XLR-Buchse: schließt die Luft zwischen Wand und Buchse. Oben offen, die Platine wird von oben eingelegt."""
     zx, r_ = -PCB_T - XLR_AXIS, XLR_D / 2
@@ -442,9 +434,8 @@ def back_shell(back):
     add.append(ring)
     add += clamp_seat()
     # Deckelschrauben: Material um die tief versenkten Köpfe
-    lx, ly = LID_BOTTOM
-    add.append(box(lx - 4.8, lx + 6.2, Y_BOTTOM - EPS, ly + 5.7, Z_FLOOR - EPS, Z_HEAD + 7.0))
-    add.append(foot(Z_B, Z_SPLIT + LAP))
+    add.append(cyl_z(*LID3, 3.6, Z_FLOOR - EPS, zp))
+    add.append(cyl_z(*LID3, LID3_SINK / 2 + 1.6, Z_FLOOR - EPS, Z_HEAD3 + 5.0))
     for x in TOP_SCREWS_X:
         add.append(cyl_z(x, TOP_SCREW_Y, 5.7, Z_FLOOR - EPS, Z_HEAD + 7.0).intersect(box(-50, 150, 100, Y_TOP + 1, -100, 100)))
     add.append(xlr_collar())
@@ -453,13 +444,16 @@ def back_shell(back):
 
     cut = []
     cut += antenna_cuts()
-    for (x, y) in SCREWS[:1] + SCREWS[2:]:           # Platine: Kernlöcher für drei Schrauben 3 × 8 bis 3 × 12 von oben
+    for (x, y) in SCREWS[:1] + SCREWS[2:3]:          # Platine: Kernlöcher für zwei Schrauben 3 × 8 bis 3 × 12 von oben
         cut.append(cyl_z(x, y, S3_PILOT / 2, zp - 12, 1))
     for (x, y) in LID_SCREWS:                        # Deckelschrauben 4 × 30 von hinten, Kopf tief versenkt
         zc = Z_HEAD - (SINK_D - 8.0) / 2             # Kopf Ø 8 liegt mit der Oberkante auf Z_HEAD
         cut.append(cyl_z(x, y, S4_HOLE / 2, Z_B - 1, Z_SPLIT + LAP + 1))
         cut.append(cyl_z(x, y, SINK_D / 2, Z_B - 1, zc + EPS))
         cut.append(cone_z(x, y, S4_HOLE, SINK_D, zc, up=False))
+    cut.append(cyl_z(*LID3, S3_HOLE / 2, Z_B - 1, 1))
+    cut.append(cyl_z(*LID3, LID3_SINK / 2, Z_B - 1, Z_HEAD3 - (LID3_SINK - 6.0) / 2 + EPS))
+    cut.append(cone_z(*LID3, S3_HOLE, LID3_SINK, Z_HEAD3 - (LID3_SINK - 6.0) / 2, up=False))
     if CLIP:                                         # Schrauben für den Clip: gehen frei durch, Senkköpfe innen bündig mit dem Boden
         for (x, y) in CLIP_SCREWS:
             cut.append(cyl_z(x, y, S4_HOLE / 2, Z_B - 1, Z_FLOOR_T + 1))
@@ -504,11 +498,9 @@ def front_shell(front):
     for (x0, x1, g0, g1) in ((XI0 - EPS, 1.0, 0.15, 0.0), (PCB_W - 1.0, XI1 + EPS, 0.0, 0.15)):
         add.append(box(x0, x1, 104.0, 108.0, Z_SPLIT + LAP_GAP, Z_CEIL + EPS))
         add.append(box(x0 + EPS + g0, x1 - EPS - g1, 104.0, 108.0, 0, Z_SPLIT + LAP_GAP + EPS))   # unterhalb der Fuge mit Luft zur Rückschale
-    # untere Deckelschraube: Dom vor der Platinenkante
-    lx, ly = LID_BOTTOM
-    add.append(cyl_z(lx, ly, 4.0, Z_SPLIT + LAP_GAP, Z_CEIL + EPS).intersect(box(-50, 150, Y_BOTTOM - 1.4, 50, -10, 50)))
+    # untere Deckelschraube: Dom bis knapp über die Platine
+    add.append(cyl_z(*LID3, 3.8, 0.3, Z_CEIL + EPS))
     add.append(xlr_skirt())
-    add.append(foot(Z_SPLIT + LAP, Z_F))
     # Führungen um die Tastenöffnungen und Dome für den Tastenhalter
     inner = cavity(0, 0, Z_CEIL + 1)
     for xc in KEYS_X:
@@ -545,6 +537,8 @@ def front_shell(front):
     for (x, y) in LID_SCREWS:
         cut.append(cyl_z(x, y, S4_PILOT / 2, Z_SPLIT - 1, LID_TIP + 0.3))
         cut.append(cone_z(x, y, S4_PILOT, S4_PILOT + 1.0, Z_SPLIT + LAP_GAP - EPS, up=False))
+    cut.append(cyl_z(*LID3, S3_PILOT / 2, 0, LID3_TIP + 0.4))
+    cut.append(cone_z(*LID3, S3_PILOT, S3_PILOT + 1.0, 0.3 - EPS, up=False))
     for q in C5_POCKET:                                   # Platz für USB-Buchse und Antennenstecker des C5
         cut.append(box(*q[:4], 0, q[4]))
     cut.append(eye())
@@ -609,9 +603,9 @@ def key_holder():
     """Halter: Platte hinter den vier Kappen, wird von innen an den Deckel geschraubt."""
     z0, z1 = HOLD_Z - HOLD_T, HOLD_Z
     p = prism(0.3, PCB_W - 0.3, 0.3, 14.0, 2.0, 2.0, z0, z1)
-    for (x, y, rd) in HOLD_SCREWS[:3]:
+    for (x, y, rd) in HOLD_SCREWS[:2]:
         p = p.union(cyl_z(x, y, 4.0, z0, z1))
-    p = p.cut(cyl_z(LID_BOTTOM[0], LID_BOTTOM[1], 4.5, z0 - 1, z1 + 1))                      # Dom der Deckelschraube
+    p = p.cut(cyl_z(*LID3, 4.1, z0 - 1, z1 + 1))                                            # Dom der unteren Deckelschraube
     for xc in KEYS_X:
         p = p.cut(prism(xc - 2.7, xc + 2.7, 1.4, 9.6, 1.0, 1.0, z0 - 1, z1 + 1))
     for (x, y, rd) in HOLD_SCREWS:
@@ -720,6 +714,7 @@ def screws():
     s = {}
     for i, (x, y) in enumerate(LID_SCREWS):
         s[f"deckel{i + 1}"] = cyl_z(x, y, 2.0, Z_HEAD, LID_TIP).union(cyl_z(x, y, 4.0, Z_HEAD - 15, Z_HEAD + 0.5))
+    s["deckel_unten"] = cyl_z(*LID3, 1.5, Z_HEAD3, LID3_TIP).union(cyl_z(*LID3, 3.0, Z_HEAD3 - 13, Z_HEAD3))
     for i, (x, y) in enumerate(CLIP_SCREWS):
         s[f"clip{i + 1}"] = cyl_z(x, y, 4.0, Z_FLOOR_T - 0.7, Z_FLOOR_T - 0.2)
     for i, (x, y, rd) in enumerate(HOLD_SCREWS):
@@ -769,6 +764,7 @@ def main():
     dm = dummy()
     print(f"Außenmaße: {XO1 - XO0:.1f} × {YO1 - YO0:.1f} × {Z_F - Z_B:.1f} mm (B × L × T), Front z = {Z_F:.1f}, Rückwand z = {Z_B:.1f}")
     print(f"Deckelschrauben 4 × {LID_L:.0f}: Kopf {Z_HEAD - Z_B:.1f} mm tief versenkt, greifen {LID_TIP - Z_SPLIT - LAP:.1f} mm in den Deckel")
+    print(f"Deckelschraube unten 3 × {LID3_L:.0f}: Kopf {Z_HEAD3 - Z_B:.1f} mm tief versenkt, greift {LID3_TIP - 0.3:.1f} mm")
     for n, p in parts.items():
         v = p.val()
         print(f"  {n}: Volumen {v.Volume() / 1000:.1f} cm³, gültig {v.isValid()}, Körper {len(p.solids().vals())}")
