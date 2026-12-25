@@ -338,9 +338,9 @@ System → Info zeigt den Grund des letzten Starts, `lcd status` zusätzlich die
 
 ## USB anstecken
 
-Beginnt der Akku zu laden, läuft eine grüne Welle von rechts unten über den ganzen Bildschirm (2,1 s, die Bedienung geht dabei weiter).
-Steckt USB, aber der Akku lädt nach 3 s nicht (z. B. RT1), ist die Welle gelb und der Grund steht dabei. Sie kommt nur beim Anstecken, nicht
-nach einem Neustart am Kabel. Code: `cwave_…` in `main/intro.c`, Auslöser `cwave_watch()` in `main/ui.c`. `lcd status` zeigt danach die
+Beginnt der Akku zu laden, schießen grüne Lichtstrahlen von rechts unten über den ganzen Bildschirm (2,3 s, die Bedienung geht dabei weiter).
+Steckt USB, aber der Akku lädt nach 3 s nicht (z. B. RT1), sind die Strahlen gelb und der Grund steht dabei. Sie kommen nur beim Anstecken, nicht
+nach einem Neustart am Kabel. Code: `cbeam_…` in `main/intro.c`, Auslöser `cbeam_watch()` in `main/ui.c`. `lcd status` zeigt danach die
 Bildrate. PC-Vorschau und Test: `sim <ordner> usb`.
 
 ## Ausschalten

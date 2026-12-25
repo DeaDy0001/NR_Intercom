@@ -840,84 +840,125 @@ void logo_draw_small(int cx, int y)
     blit_half(&logo_txt2, cx - logo_txt2.w / 4, y2, C_WHITE);
 }
 
-// ---------------------------------------------------------------- Energie-Welle beim Anstecken
-// e = Abstand hinter der Wellenfront in Punkten (negativ = davor). Farbe und Deckkraft je Abstand stehen in einer Tabelle,
-// der Abstand zur Ecke wird pro Zeile schrittweise mitgefuehrt (keine Wurzel pro Punkt).
-#define CW_GLOW  56                                      // Schein vor der Front
-#define CW_BODY  400                                     // leuchtender Schweif dahinter
-#define CW_AMP   26.0f                                   // Hoehe der Wellenberge
-#define CW_N     (CW_GLOW + CW_BODY)
-#define CW_SPARK 16
-static uint8_t  s_cwa[CW_N];
-static uint16_t s_cwc[CW_N];
-static int8_t   s_cwo[DISP_W + DISP_H];                  // Verschiebung der Front entlang der Welle
-static float    s_cwf, s_cwt;
-static color_t  s_cwcol;
+// ---------------------------------------------------------------- Energie-Strahlen beim Anstecken
+// Gerade Lichtstrahlen schiessen aus der Ecke unten rechts (dort steckt das Kabel) faecherfoermig ueber den Bildschirm.
+// Je Strahl laufen zwei Werte linear mit x mit: q = Abstand hinter der Spitze, p = Abstand quer zur Mitte. Deckkraft und
+// Farbe kommen aus Tabellen, gezeichnet wird je Zeile nur das Stueck, das der Strahl wirklich belegt.
+#define CB_N     36                                      // Strahlen (CB_N - CB_WIDE und CB_WIDE prim: jeder bekommt einen eigenen Winkel)
+#define CB_WIDE  7                                       // davon breite, zarte Lichtbahnen (zuerst gezeichnet)
+#define CB_FLY   0.80f                                   // Flugzeit der Spitze ueber die Diagonale (Sekunden)
+#define CB_REACH 830.0f
+#define CB_Q     256                                     // Stufen laengs
+#define CB_P     64                                      // Stufen quer (halbe Breite)
+typedef struct { float c, s, ic, is, t0, fly, len, w, a, head, kq, kp; } beam_t;
+static beam_t   s_cb[CB_N];
+static uint8_t  s_cbq[2][CB_Q], s_cbp[2][CB_P];
+static uint16_t s_cbc[2][CB_P];
+static float    s_cbt;
+static color_t  s_cbcol;
 
-static float bump(float e, float c, float w) { const float d = (e - c) / w; return expf(-d * d); }
-
-void cwave_start(bool warn)
+void cbeam_start(bool warn)
 {
     make_tables();                                       // fuer die Lichtpunkte
-    s_cwcol = warn ? RGB(255, 196, 0) : RGB(0, 235, 110);
-    const color_t deep = warn ? RGB(190, 110, 0) : RGB(0, 150, 70), hot = warn ? RGB(255, 246, 210) : RGB(214, 255, 232);
-    for (int i = 0; i < CW_N; i++) {
-        const float e = (float)(i - CW_GLOW);
-        const float tail = e < 0 ? 0.0f : 0.60f * powf(1.0f - e / CW_BODY, 1.6f);     // Koerper der Welle
-        const float glow = e < 0 ? 0.55f * powf(1.0f + e / CW_GLOW, 2.2f) : 0.55f * bump(e, 0, 34);
-        const float c1 = bump(e, 3, 5.0f), c2 = 0.60f * bump(e, 92, 5.0f), c3 = 0.35f * bump(e, 176, 5.0f);  // Kaemme
-        const float edge = clampf(((float)CW_BODY - e) / 40.0f, 0, 1);
-        const float crest = c1 > c2 ? (c1 > c3 ? c1 : c3) : (c2 > c3 ? c2 : c3);
-        const float a = 1.0f - (1.0f - tail) * (1.0f - glow) * (1.0f - crest);
-        s_cwa[i] = (uint8_t)(248.0f * clampf(a * edge, 0, 1));
-        s_cwc[i] = mix(mix(deep, s_cwcol, e < 0 ? 1.0f : 1.0f - e / CW_BODY), hot, crest);
+    s_cbcol = warn ? RGB(255, 196, 0) : RGB(0, 235, 110);
+    const color_t deep = warn ? RGB(200, 120, 0) : RGB(0, 170, 80), hot = warn ? RGB(255, 246, 210) : RGB(220, 255, 236);
+    for (int i = 0; i < CB_Q; i++) {                     // 0 = Spitze, 255 = Ende des Schweifs
+        const float q = (float)i / (CB_Q - 1);
+        s_cbq[0][i] = (uint8_t)(255.0f * clampf(q / 0.03f, 0, 1) * powf(1.0f - q, 1.25f));
+        s_cbq[1][i] = (uint8_t)(255.0f * ease_io(clampf(q / 0.45f, 0, 1)) * ease_io(clampf((1.0f - q) / 0.55f, 0, 1)));   // weich auslaufend
+    }
+    for (int i = 0; i < CB_P; i++) {
+        const float u = (float)i / CB_P, core = expf(-u * u * 90.0f), glow = 0.62f * (1.0f - u) * (1.0f - u) * (1.0f - u);
+        s_cbp[0][i] = (uint8_t)(250.0f * clampf(core + glow, 0, 1));
+        s_cbc[0][i] = mix(mix(s_cbcol, deep, u), hot, core);
+        const float e = 1.0f - u * u;
+        s_cbp[1][i] = (uint8_t)(110.0f * e * e);         // breite Bahn: weich, durchscheinend
+        s_cbc[1][i] = mix(s_cbcol, deep, u);
+    }
+    for (int i = 0; i < CB_N; i++) {
+        const bool wide = i < CB_WIDE;
+        const int n = wide ? CB_WIDE : CB_N - CB_WIDE, k = wide ? i : i - CB_WIDE;
+        const float h1 = (float)((i * 37 + 11) % 64) / 64.0f, h2 = (float)((i * 23 + 5) % 32) / 32.0f;
+        const int slot = (k * (wide ? 3 : 11)) % n;       // Reihenfolge springt im Faecher hin und her, Abstaende bleiben gleichmaessig
+        const float ang = 1.5707963f * ((float)slot + 0.25f + 0.5f * h1) / (float)n;
+        s_cb[i] = (beam_t){
+            .c = cosf(ang), .s = sinf(ang), .ic = 1.0f / cosf(ang), .is = 1.0f / sinf(ang),   // nie genau 0 oder 90 Grad
+            .t0 = (CBEAM_T - 0.90f) * (float)k / (float)n + 0.05f * h2,
+            .fly = CB_FLY * (0.85f + 0.35f * h2),
+            .len = wide ? 640.0f : 240.0f + 260.0f * h1,
+            .w = wide ? 44.0f + 22.0f * h2 : 11.0f + 13.0f * h2 * h2,
+            .a = wide ? 1.0f : 0.72f + 0.28f * h1,
+        };
+        s_cb[i].kq = (CB_Q - 1) * 65536.0f / s_cb[i].len;
+        s_cb[i].kp = CB_P * 65536.0f / s_cb[i].w;
     }
 }
 
-void cwave_step(float t)
+void cbeam_step(float t)
 {
-    s_cwt = t;
-    const float p = clampf(t / CWAVE_T, 0, 1);
-    s_cwf = -40.0f + (800.0f + CW_BODY + 2 * CW_AMP + 40.0f) * (0.75f * p + 0.25f * p * p);   // nimmt etwas Fahrt auf
-    for (int i = 0; i < DISP_W + DISP_H; i++) {          // zwei Wellen uebereinander, laufen entlang der Front
-        const float u = (float)i;
-        s_cwo[i] = (int8_t)(CW_AMP * (0.62f * sinf(u * 0.0165f + t * 5.2f) + 0.38f * sinf(u * 0.0371f - t * 7.4f)));
+    s_cbt = t;
+    float far = 0;
+    for (int i = 0; i < CB_N; i++) {
+        beam_t *b = &s_cb[i];
+        const float p = (t - b->t0) / b->fly;
+        b->head = p <= 0 ? -1.0f : CB_REACH * p * (0.55f + 0.45f * p);           // schiesst los und wird schneller
+        if (b->head > far) far = b->head;
     }
-    const int r = (int)(s_cwf + CW_GLOW + CW_AMP) + 24;  // so weit reicht das Licht von der Ecke aus
-    if (r > 0) gfx_invalidate(DISP_W - r, DISP_H - r, r, r);
+    const int r = (int)far + 130;                        // so weit reicht das Licht von der Ecke aus
+    gfx_invalidate(DISP_W - r, DISP_H - r, r, r);
 }
 
-void cwave_draw(void)
+// Schneidet [*lo, *hi] mit dem Bereich, in dem min <= v0 + dx / ik <= max gilt (ik > 0)
+static inline void cb_span(float v0, float ik, float min, float max, float *lo, float *hi)
 {
-    static const uint8_t dither[4] = { 0, 4, 6, 2 };     // RGB565 hat wenig Stufen: Rasterung gegen sichtbare Ringe
-    const int f = (int)s_cwf, near = f - CW_BODY - (int)CW_AMP - 1, far = f + CW_GLOW + (int)CW_AMP + 1;
+    const float a = (min - v0) * ik, b = (max - v0) * ik;
+    if (a > *lo) *lo = a;
+    if (b < *hi) *hi = b;
+}
+
+void cbeam_draw(void)
+{
+    static const uint8_t dither[4] = { 0, 4, 6, 2 };     // RGB565 hat wenig Stufen: Rasterung gegen sichtbare Stufen
     for (int y = 0; y < DISP_H; y++) {
         int x0, x1;
         uint16_t *row = gfx_row(y, &x0, &x1);
         if (!row) continue;
-        const int dy = DISP_H - y;
-        if (dy > far) continue;
-        int dx = DISP_W - x0, d2 = dx * dx + dy * dy, d = (int)sqrtf((float)d2);
+        const float dy = (float)(DISP_H - y);
         const uint8_t *di = dither + (y & 1) * 2;
-        for (int x = x0; x < x1; x++, dx--) {
-            while (d * d > d2) d--;                      // nach rechts wird der Abstand nur kleiner
-            d2 -= 2 * dx - 1;
-            if (d > far) continue;
-            if (d < near) break;
-            const int i = f + s_cwo[x - y + DISP_H] - d + CW_GLOW;
-            if ((unsigned)i >= CW_N) continue;
-            const unsigned a = s_cwa[i];
-            if (a) row[x] = bl(row[x], s_cwc[i], a + di[x & 1]);
+        for (int i = 0; i < CB_N; i++) {
+            const beam_t *b = &s_cb[i];
+            if (b->head <= 0 || b->head - b->len > CB_REACH || dy > b->head * b->s + b->w) continue;
+            // dx = Abstand vom rechten Rand: laengs = dx * c + dy * s, quer = dx * s - dy * c
+            float lo = (float)(DISP_W - x1 + 1), hi = (float)(DISP_W - x0);
+            cb_span(dy * b->s, b->ic, b->head - b->len + 1.0f, b->head - 0.5f, &lo, &hi);
+            cb_span(-dy * b->c, b->is, -b->w + 0.5f, b->w - 0.5f, &lo, &hi);
+            const int d0 = (int)ceilf(lo), d1 = (int)floorf(hi);
+            if (d0 > d1) continue;
+            const float kq = b->kq, kp = b->kp;
+            int32_t q = (int32_t)((b->head - (float)d1 * b->c - dy * b->s) * kq), p = (int32_t)(((float)d1 * b->s - dy * b->c) * kp);
+            const int32_t qi = (int32_t)(b->c * kq), pi = (int32_t)(-b->s * kp);
+            const uint8_t *ap = s_cbp[i < CB_WIDE], *aq = s_cbq[i < CB_WIDE];
+            const uint16_t *cp = s_cbc[i < CB_WIDE];
+            const unsigned ba = (unsigned)(b->a * 256.0f);
+            for (int x = DISP_W - d1, xe = DISP_W - d0; x <= xe; x++, q += qi, p += pi) {
+                const unsigned iq = (unsigned)(q >> 16), ip = (unsigned)((p < 0 ? -p : p) >> 16);
+                if (iq >= CB_Q || ip >= CB_P) continue;
+                const unsigned a = ((unsigned)aq[iq] * ap[ip] * ba) >> 16;
+                if (a > 5) row[x] = bl(row[x], cp[ip], a + di[x & 1] > 255 ? 255 : a + di[x & 1]);
+            }
         }
     }
-    for (int i = 0; i < CW_SPARK; i++) {                 // Funken, die vor und in der Front mitfliegen
-        const float h = (float)((i * 37 + 11) % 64) / 64.0f, k = (float)((i * 23 + 5) % 32) / 32.0f;
-        const float a = 1.5707963f * (((float)i + 0.2f + 0.6f * h) / CW_SPARK);
-        const float r = s_cwf + 34.0f - 150.0f * k + 14.0f * sinf(s_cwt * 6.0f + h * 6.28f);
-        if (r < 10.0f) continue;
-        const float tw = 0.55f + 0.45f * sinf(s_cwt * 17.0f + k * 12.0f);        // funkeln
-        const float x = DISP_W - r * cosf(a), y = DISP_H - r * sinf(a), z = 10.0f + 16.0f * h;
-        flare(x, y, z * 2.0f, z * 2.0f, s_cwcol, 0.8f * tw);
-        star(x, y, z, tw);
+    for (int i = CB_WIDE; i < CB_N; i++) {               // Lichtpunkt an der Spitze der duennen Strahlen
+        const beam_t *b = &s_cb[i];
+        if (b->head < 30.0f || b->head > CB_REACH) continue;
+        const float r = b->head - 6.0f, x = DISP_W - r * b->c, y = DISP_H - r * b->s, z = b->w * 2.0f;
+        flare(x, y, z * 1.6f, z * 1.6f, s_cbcol, 0.8f * b->a);
+        if (i % 3 == 0) star(x, y, z, b->a);
+    }
+    const float on = ease_out(phase(s_cbt, 0.0f, 0.18f)) * (1.0f - ease_io(phase(s_cbt, CBEAM_T - 0.75f, CBEAM_T - 0.15f)));
+    if (on > 0.02f) {                                    // Quelle in der Ecke: flackert leicht, solange Strahlen kommen
+        const float z = (105.0f + 14.0f * sinf(s_cbt * 31.0f)) * on;
+        flare(DISP_W, DISP_H, z, z, s_cbcol, on);
+        flare(DISP_W, DISP_H, z * 0.45f, z * 0.45f, C_WHITE, on);
     }
 }
