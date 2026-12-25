@@ -38,19 +38,26 @@ static void on_release(int idx)
     keymap_press(idx + 1, false);                          // tut nichts, wenn die Taste gerade keine Kanaele offen hat
 }
 
-// Traegerplatine: LED je Taste. Ruhe = gedimmte Statusfarbe, gedrueckt = weiss, rot = diese Taste spricht
+// Traegerplatine: LED je Taste. Nicht belegt = aus, Kanaele = blau, Direkt-Knopf = violett, oder die am Display gewaehlte
+// Farbe. Gedrueckt = heller, rot = diese Taste spricht gerade. Ohne WLAN blinken belegte Tasten (sie wirken dann nicht).
+static const uint8_t COLORS[KEYMAP_COLORS][3] = {
+    { 0, 0, 0 },    { 9, 9, 9 },    { 16, 0, 0 },   { 17, 5, 0 },   { 13, 9, 0 },          // (automatisch) weiss rot orange gelb
+    { 0, 14, 0 },   { 0, 10, 8 },   { 0, 2, 20 },   { 10, 0, 18 },  { 18, 0, 7 },          // gruen tuerkis blau violett pink
+};
+enum { COL_BLUE = 7, COL_VIOLET = 8 };
+
 static void update_chain(uint32_t tick, int keys)
 {
-    static const uint8_t WARN[3] = { 10, 6, 0 }, IDLE[3] = { 0, 5, 6 }, RED[3] = { 60, 0, 0 }, WHITE[3] = { 40, 40, 40 };
     uint8_t c[4][3] = { 0 };
     if (power_is_off()) { led_chain_set(c); return; }
-    const bool nowifi = !net_is_connected() && g_set.mode == MODE_RTP;
+    const bool dark = !net_is_connected() && g_set.mode == MODE_RTP && (tick / 100) % 2;
     for (int i = 0; i < 4; i++) {
-        const uint8_t *s = nowifi ? WARN : IDLE;
-        if (nowifi && (tick / 100) % 2) s = (const uint8_t[3]){ 0, 0, 0 };
-        if (keymap_active(i + 1) || com_key_active(i + 1)) s = RED;
-        else if (keys >> i & 1) s = WHITE;
-        for (int k = 0; k < 3; k++) c[i][k] = s[k];
+        keymap_key_t q;
+        const bool chans = keymap_get(i + 1, &q), direct = com_key_direct(i + 1);
+        if ((!chans && !direct) || dark) continue;
+        if (direct ? com_key_active(i + 1) : q.active) { c[i][0] = 60; continue; }
+        const uint8_t *s = COLORS[q.color ? q.color : direct ? COL_VIOLET : COL_BLUE];
+        for (int k = 0; k < 3; k++) c[i][k] = (uint8_t)(s[k] * (keys >> i & 1 ? 2 : 1));
     }
     led_chain_set(c);
 }

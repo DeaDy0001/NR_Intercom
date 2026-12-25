@@ -103,6 +103,7 @@ typedef struct {
     int  n;                // Zahl der Kanaele, 0 = keine
     bool toggle;           // false = halten, true = umschalten
     bool active;           // spricht gerade
+    int  color;            // LED-Farbe 0..9, 0 = automatisch (Liste in keymap.h)
     int  id[LINK_KEY_CH];  // Kanal-IDs
 } link_key_t;
 
@@ -167,6 +168,7 @@ void      link_direct_key(int id, int key);                              // nur 
 // Kanaele auf den Tasten, out[0] = Taste 1. Liefert false, solange der C5 keine schickt (Firmware zu alt).
 bool      link_get_keys(link_key_t out[LINK_MAX_KEYS], uint32_t *gen);
 void      link_key_set(int key, const link_key_t *k);                     // belegen, n = 0: leeren
+void      link_key_color(int key, int color);                             // LED-Farbe
 void      link_key_press(int key, bool down);                             // wie die Taste am Bodypack
 void      link_users_request(void);                                       // Personenliste neu holen
 int       link_get_users(link_user_t *out, int max, bool *ok);            // -1 = noch keine Antwort

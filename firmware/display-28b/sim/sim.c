@@ -243,6 +243,7 @@ void link_key_set(int key, const link_key_t *k)
     printf("\n");
     keys[key - 1] = *k; key_gen++;
 }
+void link_key_color(int key, int color) { printf("  -> KEYCOL %d %d\n", key, color); keys[key - 1].color = color; key_gen++; }
 void link_key_press(int key, bool down)
 {
     printf("  -> KEYP %d %d\n", key, down);
@@ -657,6 +658,11 @@ int main(int argc, char **argv)
     EXPECT(keys[3].n == 2 && keys[3].id[0] == chs[0].id && keys[3].id[1] == chs[2].id);
     tap(240, KCH_Y(1)); run(200); EXPECT(keys[3].n == 3); shot("59b-taste-kanaele");
     tap(40, 84); run(200); shot("59c-buttons-kanaele");
+#define KCOL_X(i) (12 + 14 + ((i) % 5) * 85 + 42)
+#define KCOL_Y(i) (330 + ((i) / 5) * 70)                   // nach unten gerollt (Bild 59j)
+    tap(150, KEY4_Y); run(300); drag(240, 560, 240, 360); run(600); shot("59j-farbe-auto");
+    tap(KCOL_X(5), KCOL_Y(5)); run(200); EXPECT(keys[3].color == 5 && keys[3].n == 3); shot("59k-farbe-gruen");
+    tap(40, 84); run(200); shot("59l-buttons-farbe");
     tp(TP_DOWN, 420, KEY4_Y); run(300); EXPECT(keys[3].active); shot("59d-buttons-spricht"); tp(TP_UP, 420, KEY4_Y); run(300);
     EXPECT(!keys[3].active);
     dkey_lag = true;                                   // Taste 2 (Direkt-Knopf) auf Kanaele umstellen, der Server ist langsam
@@ -668,12 +674,15 @@ int main(int argc, char **argv)
     link_direct_key(12, 2); run(3000); EXPECT(keys[1].n == 2);   // vom PC belegt: Direkt-Knopf hat Vorrang
     shot("59h-direkt-vorrang");
     memset(&keys[1], 0, sizeof(keys[1])); key_gen++; run(100);
-    tap(150, KEY4_Y); run(300); drag(240, 560, 240, 160); shot("59i-taste-unten");
-    tap(240, KDIR3_Y); run(500); EXPECT(!keys[3].n && dirs[2].key == 4); shot("60-taste-belegt");
+    tap(150, KEY4_Y); run(300); drag(240, 560, 240, 160); drag(240, 560, 240, 160); run(500); shot("59i-taste-unten");
+    tap(240, KDIR3_Y); run(500); EXPECT(!keys[3].n && dirs[2].key == 4 && keys[3].color == 5); shot("60-taste-belegt");
     tap(240, DIR1_Y); run(300); shot("61-knopf-bearbeiten");
     tap(240, DE_USERS_Y); run(300); shot("62-personen");
     tap(240, USER3_Y); run(200); shot("63-personen-gewaehlt");
     tap(40, 84); run(200); tap(40, 84); run(300);
+    // Direkt-Knopf mit eigener Farbe, danach leeren: Farbe wieder automatisch
+    tap(150, KEY4_Y); run(300); shot("59m-direkt-farbe"); drag(240, 560, 240, 160); drag(240, 560, 240, 160); run(500);
+    tap(240, 586); run(400); EXPECT(!dirs[2].key && !keys[3].color); shot("59n-geleert");
     tap(60, 600); run(200);
     // laufende Direktverbindung: ich werde gerufen
     snprintf(chs[nch].name, sizeof(chs[nch].name), "Direkt: Michael"); chs[nch].joined = true; chs[nch].direct = 2;

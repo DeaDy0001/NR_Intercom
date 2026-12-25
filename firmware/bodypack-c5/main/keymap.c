@@ -13,6 +13,7 @@ void link_send_note(const char *text);   // link.c
 typedef struct {
     uint8_t n;
     bool    toggle;
+    uint8_t color;                       // LED-Farbe, 0 = automatisch
     bool    active;                      // gedrueckt bzw. eingeschaltet
     int     id[KEYMAP_CH];
     // Kanaele, in denen DIESE Taste das Sprechen eingeschaltet hat. Nur die schaltet sie wieder aus: ein Kanal, der
@@ -28,7 +29,7 @@ static SemaphoreHandle_t s_mx;           // Reihenfolge: erst s_mx, dann die Spe
 
 static bool has(const int *a, int n, int id) { for (int i = 0; i < n; i++) if (a[i] == id) return true; return false; }
 
-// ---------------------------------------------------------------- speichern: je Taste n, toggle, dann die IDs
+// ---------------------------------------------------------------- speichern: je Taste n, Bit 0 umschalten + Bit 4..7 Farbe, dann die IDs
 static void nvs_name(char out[16]) { snprintf(out, 16, "km%d", s_uid); }
 
 static void load_locked(void)
@@ -47,6 +48,7 @@ static void load_locked(void)
         const int n = b[p];
         if (n > KEYMAP_CH || p + 2 + 4 * (size_t)n > len) break;
         s_k[k].toggle = b[p + 1] & 1;
+        s_k[k].color = (b[p + 1] >> 4) < KEYMAP_COLORS ? b[p + 1] >> 4 : 0;
         for (int i = 0; i < n; i++) { int32_t v; memcpy(&v, b + p + 2 + 4 * i, 4); s_k[k].id[i] = (int)v; }
         s_k[k].n = (uint8_t)n;
         p += 2 + 4 * (size_t)n;
@@ -59,7 +61,7 @@ static bool save_locked(void)
     size_t p = 0;
     for (int k = 0; k < KEYMAP_KEYS; k++) {
         b[p++] = s_k[k].n;
-        b[p++] = s_k[k].toggle;
+        b[p++] = (uint8_t)((s_k[k].toggle ? 1 : 0) | s_k[k].color << 4);
         for (int i = 0; i < s_k[k].n; i++) { const int32_t v = s_k[k].id[i]; memcpy(b + p, &v, 4); p += 4; }
     }
     char nm[16];
@@ -165,6 +167,20 @@ void keymap_set(int key, bool toggle, const int *id, int n)
     if (!ok) link_send_note("Die Taste konnte nicht gespeichert werden");
 }
 
+void keymap_color(int key, int color)
+{
+    if (key < 1 || key > KEYMAP_KEYS || color < 0 || color >= KEYMAP_COLORS) return;
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    bool ok = true;
+    if (s_k[key - 1].color != color) {
+        s_k[key - 1].color = (uint8_t)color;
+        ok = save_locked();
+        s_rev++;
+    }
+    xSemaphoreGive(s_mx);
+    if (!ok) link_send_note("Die Farbe konnte nicht gespeichert werden");
+}
+
 bool keymap_get(int key, keymap_key_t *out)
 {
     memset(out, 0, sizeof(*out));
@@ -173,6 +189,7 @@ bool keymap_get(int key, keymap_key_t *out)
     const key_t_ *q = &s_k[key - 1];
     out->n = q->n;
     out->toggle = q->toggle;
+    out->color = q->color;
     out->active = q->active && (!q->toggle || talking_locked(key - 1));   // umschalten: am Display ausgeschaltet = aus
     memcpy(out->id, q->id, sizeof(out->id));
     xSemaphoreGive(s_mx);

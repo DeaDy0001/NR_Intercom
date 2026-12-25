@@ -215,6 +215,10 @@ hältst (**Halten**) bzw. bis du ihn wieder ausschaltest (**Umschalten**). Diese
   oder **EIN/AUS** (umschalten): wirkt wie die Taste. Die Personen kommen vom Server; bis sie da sind, steht nur die Anzahl dort.
 - Zeile antippen → **Taste belegen**: Kanäle an- und abhaken (zur Wahl stehen die, in denen du bist; gilt sofort),
   darunter Halten/Umschalten, oder einen Direkt-Knopf wählen. Das eine ersetzt das andere, **Taste leeren** nimmt alles weg.
+- **LED der Taste** (Trägerplatine): nicht belegt = **aus**, Kanäle = **blau**, Direkt-Knopf = **violett**. Unter
+  „Taste belegen“ → **LED-Farbe** lässt sich je Taste eine eigene Farbe wählen (9 Farben oder „Auto“), der Kreis in der Liste
+  zeigt sie. Gedrückt leuchtet sie heller, beim Sprechen immer **rot**, ohne WLAN blinkt sie. „Taste leeren“ setzt die Farbe
+  zurück auf „Auto“.
 - Kanaltasten: Verlässt du einen Kanal, bleibt er auf der Taste („aus“), dort wird aber nicht gesprochen, bis du ihn wieder
   betrittst. Ein Kanal, der schon auf DAUER steht, bleibt nach dem Loslassen an. Die Belegung speichert das Bodypack selbst,
   je angemeldetem Benutzer; am Server und im Browser ist sie nicht zu sehen.

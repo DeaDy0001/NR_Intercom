@@ -93,6 +93,8 @@ Damit lässt sich testen:
 - Eine Taste macht **nur, was am Display im Bereich „Buttons“ darauf liegt**: in einen oder mehrere Kanäle sprechen (gespeichert
   im C5, je Benutzer, `main/keymap.c`) oder ein **Direkt-Knopf** aus NR_Com (hat Vorrang). Unbelegt ist sie ohne Wirkung.
   Modus, Mikrofon und Status gibt es am Display bzw. auf der Konsole (`mode`, `mic`, `status`).
+- LED je Taste (nur Trägerplatine): unbelegt aus, Kanäle blau, Direkt-Knopf violett oder eigene Farbe, rot = spricht
+  (Farbwerte in `main/buttons.c`).
 - Die RGB-LED auf dem Board zeigt den Modus: grün = loop, blau = tone, türkis = rtp, rot = Talk, gelb blinkend = kein WLAN.
 - Externe Antenne am IPEX-Anschluss: Die Firmware schaltet per Standard auf **extern** (`ant ext`).
   Welcher Pegel an GP26 die externe Antenne wählt, ist noch nicht bestätigt. Siehe Test 3.

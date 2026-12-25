@@ -79,6 +79,7 @@ enum {
     ID_DIR_ROW = 640,                      // + Index des Direkt-Knopfs
     ID_KSEL = 680,                         // Auswahl fuer eine Taste: + 0 = leeren, + 1 + Index des Direkt-Knopfs
     ID_KSEL_CH = 800, ID_KSEL_MODE = 840,  // Auswahl fuer eine Taste: Kanal (+ Index in s_kch), halten / umschalten
+    ID_KSEL_COL = 850,                     // ... LED-Farbe 0..9
     ID_USER = 720,                         // + Index in der Personenliste (bis 50)
     ID_DE_MODE = 780, ID_DE_KEY = 790,     // Segmente: Modus (2), Taste (keine + 1..NR_KEYS)
 };
@@ -164,6 +165,13 @@ static uint32_t s_dir_calls[4];                       // gerufen: schon gemeldet
 static int s_ndir_calls;
 static link_key_t s_key[LINK_MAX_KEYS];               // Kanaele auf den Tasten, [0] = Taste 1
 static bool s_key_ok;                                 // der C5 kann das
+#define NR_COL 10                                     // LED-Farben der Tasten wie im C5 (keymap.h), 0 = automatisch
+static const struct { const char *n; color_t c; } KEY_COL[NR_COL] = {
+    { "Automatisch", 0 },            { "Weiß", RGB(244, 246, 250) },   { "Rot", RGB(239, 68, 68) },
+    { "Orange", RGB(249, 115, 22) }, { "Gelb", RGB(250, 204, 21) },    { "Grün", RGB(34, 197, 94) },
+    { "Türkis", RGB(45, 212, 191) }, { "Blau", RGB(59, 130, 246) },    { "Violett", RGB(168, 85, 247) },
+    { "Pink", RGB(244, 114, 182) },
+};
 static int64_t s_key_hold;                            // eben selbst geaendert: so lange keine (aeltere) Liste vom C5 uebernehmen
 static int s_free_id, s_free_key;                     // Direkt-Knopf gibt diese Taste ab, der Server hat es noch nicht bestaetigt
 static int64_t s_free_until;
@@ -2033,6 +2041,11 @@ static link_key_t *key_chans(int k)
     return s_key_ok && q->n > 0 && dir_by_key(k) < 0 ? q : NULL;
 }
 
+static int key_color(int k)                          // 0 = automatisch
+{
+    return s_key_ok ? clampi(s_key[k - 1].color, 0, NR_COL - 1) : 0;
+}
+
 static const link_channel_t *ch_by_id(int id)
 {
     for (int i = 0; i < s_nch; i++) if (s_ch[i].id == id && !s_ch[i].direct) return &s_ch[i];
@@ -2103,10 +2116,12 @@ static void row_key(int k)                            // eine Taste am Bodypack:
     if (gfx_visible(RX, s_ly, RW, h)) {
         const int cx = RX + 40, cy = s_ly + h / 2;
         const color_t on = i >= 0 ? C_DIRECT : C_TALK;
-        gfx_circle(cx, cy, 23, act ? on : i >= 0 ? C_DIRECT_BG : q ? C_ACCENT : C_SURF3);
+        const int col = used ? key_color(k) : 0;          // eigene LED-Farbe: der Kreis zeigt sie
+        const bool light = !act && (col ? col != 2 && col != 7 && col != 8 : q != NULL);
+        gfx_circle(cx, cy, 23, act ? on : col ? KEY_COL[col].c : i >= 0 ? C_DIRECT_BG : q ? C_ACCENT : C_SURF3);
         char n[4];
         snprintf(n, sizeof(n), "%d", k);
-        gfx_text_box(&font_m, cx - 23, cy - font_m.line_h / 2, 46, ALIGN_CENTER, n, q && !act ? C_BLACK : C_TEXT);
+        gfx_text_box(&font_m, cx - 23, cy - font_m.line_h / 2, 46, ALIGN_CENTER, n, light ? C_BLACK : C_TEXT);
         if (used) {                                       // Name und Inhalt; eine unbelegte Taste bleibt leer
             gfx_text_fit(&font_s, RX + 76, s_ly + 12, tw, ALIGN_LEFT, title, C_TEXT);
             for (int z = 0; z < 2; z++)
@@ -2173,6 +2188,29 @@ static void draw_keys(void)
     list_end();
 }
 
+static void row_color(bool direct)                    // LED-Farbe der Taste: zwei Reihen Farbpunkte
+{
+    const int h = 194, cw = (RW - 28) / 5, cur = key_color(s_ksel_key);
+    row_base(h, false);
+    const bool vis = gfx_visible(RX, s_ly, RW, h);
+    if (vis) {
+        gfx_text(&font_s, RX + 18, s_ly + 14, "LED-Farbe", C_DIM);
+        gfx_text_fit(&font_s, RX + 160, s_ly + 14, RW - 178, ALIGN_RIGHT, KEY_COL[cur].n, C_TEXT);
+    }
+    for (int i = 0; i < NR_COL; i++) {
+        const int x = RX + 14 + (i % 5) * cw, y = s_ly + 48 + (i / 5) * 70, cx = x + cw / 2, cy = y + 35;
+        const color_t c = i ? KEY_COL[i].c : KEY_COL[direct ? 8 : 7].c;
+        if (vis) {
+            if (i == cur) gfx_circle(cx, cy, 31, C_TEXT);
+            if (i == cur || pressed(ID_KSEL_COL + i)) gfx_circle(cx, cy, 28, C_SURF);
+            gfx_circle(cx, cy, 25, c);
+            if (!i) gfx_text_box(&font_xs, x, cy - font_xs.line_h / 2, cw, ALIGN_CENTER, "Auto", C_TEXT);
+        }
+        hit(ID_KSEL_COL + i, x, y, cw, 70, H_BTN);
+    }
+    row_next(h);
+}
+
 // Kanaele zur Auswahl fuer die Taste: alle, in denen ich bin, dazu schon gewaehlte, die ich inzwischen verlassen habe
 static int s_kch[LINK_MAX_CH + LINK_KEY_CH], s_nkch;
 static void ksel_channels(void)
@@ -2206,6 +2244,7 @@ static void draw_ksel(void)
         static const char *const MODES[2] = { "Halten", "Umschalten" };
         row_seg(ID_KSEL_MODE, "Beim Drücken", MODES, 2, q->toggle);
     }
+    if (s_key_ok && (cur >= 0 || q)) row_color(cur >= 0);
     sec("Oder direkt rufen");
     grp_begin();
     for (int i = 0; i < s_ndir; i++) {
@@ -2311,7 +2350,8 @@ static void de_open(const link_direct_t *d, int key)  // Knopf bearbeiten (d = N
 static void key_clear_chans(int k)                   // Kanaele von der Taste nehmen (sie bekommt einen Direkt-Knopf bzw. nichts)
 {
     if (k < 1 || k > LINK_MAX_KEYS || !s_key[k - 1].n) return;
-    memset(&s_key[k - 1], 0, sizeof(s_key[0]));
+    s_key[k - 1].n = 0;                               // die LED-Farbe gehoert zur Taste und bleibt
+    s_key[k - 1].toggle = s_key[k - 1].active = false;
     link_key_set(k, &s_key[k - 1]);
 }
 
@@ -2323,9 +2363,11 @@ static void ksel_pick(int j)                         // Taste s_ksel_key: 0 = le
     key_clear_chans(k);
     if (j == 0) {
         if (cur >= 0) link_direct_key(s_dir[cur].id, 0);
+        if (key_color(k)) { s_key[k - 1].color = 0; link_key_color(k, 0); }   // leer = auch die Farbe wieder automatisch
     } else if (s_dir[j - 1].key != k) {
         link_direct_key(s_dir[j - 1].id, k);          // der alte Knopf verliert sie am Server
     }
+    s_key_hold = s_now + 1000000;
     go(SCR_KEYS);
     if (j ? s_dir[j - 1].key != k : cur >= 0) toast("Wird gespeichert ...");
 }
@@ -2340,7 +2382,8 @@ static void ksel_channel(int id)                     // Kanal auf der Taste an- 
         s_free_key = k;
         s_free_until = s_now + 4000000;
         s_dir[cur].key = 0;
-        memset(q, 0, sizeof(*q));
+        q->n = 0;
+        q->toggle = false;
     }
     if (key_has(q, id)) {
         int n = 0;
@@ -2938,6 +2981,13 @@ static void click(const hit_t *h)
     }
     if (id >= ID_KSEL && id <= ID_KSEL + LINK_MAX_DIRECT) { ksel_pick(id - ID_KSEL); return; }
     if (id >= ID_KSEL_CH && id < ID_KSEL_CH + s_nkch) { ksel_channel(s_kch[id - ID_KSEL_CH]); return; }
+    if (id >= ID_KSEL_COL && id < ID_KSEL_COL + NR_COL) {
+        s_key[s_ksel_key - 1].color = id - ID_KSEL_COL;
+        link_key_color(s_ksel_key, id - ID_KSEL_COL);
+        s_key_hold = s_now + 1000000;
+        inval_content();
+        return;
+    }
     if (id == ID_KSEL_MODE || id == ID_KSEL_MODE + 1) {
         link_key_t *q = key_chans(s_ksel_key);
         if (q) { q->toggle = id - ID_KSEL_MODE; q->active = false; link_key_set(s_ksel_key, q); s_key_hold = s_now + 1000000; inval_content(); }

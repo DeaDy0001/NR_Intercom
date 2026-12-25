@@ -333,6 +333,7 @@ static void handle_line(char *line)
         memset(q, 0, sizeof(*q));
         q->toggle = kvi(line, "m", 0);
         q->active = kvi(line, "a", 0);
+        q->color = kvi(line, "c", 0);
         char t[LINK_KEY_CH * 12 + 2];
         if (kv(line, "t", t, sizeof(t))) {
             for (char *p = t; *p && q->n < LINK_KEY_CH;) {
@@ -741,6 +742,13 @@ void link_key_set(int key, const link_key_t *k)
     int n = snprintf(b, sizeof(b), "KEYCH %d %d ", key, k->toggle);
     for (int i = 0; i < k->n && i < LINK_KEY_CH; i++) n += snprintf(b + n, sizeof(b) - (size_t)n, "%s%d", i ? "," : "", k->id[i]);
     snprintf(b + n, sizeof(b) - (size_t)n, k->n ? "\n" : "-\n");
+    send(b);
+}
+
+void link_key_color(int key, int color)
+{
+    char b[24];
+    snprintf(b, sizeof(b), "KEYCOL %d %d\n", key, color);
     send(b);
 }
 

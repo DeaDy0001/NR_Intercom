@@ -15,6 +15,7 @@ void link_print_stats(void);   // Statistik der Verbindung zum Display (Konsole 
 //            LOGIN <pin hex> <pw hex> / LOGOUT    anmelden (PIN, optional Passwort) / abmelden (PIN vergessen)
 //            PROF name|pin|password|nopassword <wert hex>   eigenes Profil am Server aendern (Ergebnis als T-Zeile)
 //            KEYCH <k> <m> <ids|->   Taste k mit Kanaelen belegen (m = umschalten, IDs mit Komma, - = leeren)
+//            KEYCOL <k> <0..9>   LED-Farbe der Taste, 0 = automatisch (Liste in keymap.h)
 //            KEYP <k> <1|0>      Kanaltaste am Display gedrueckt / losgelassen
 // C5 -> S3:  N st= ... pw= uid= role=<hex> pin=   Intercom-Status, Benutzer hat Passwort, ID, Rolle, PIN eingetragen
 //            K 1 / K 0           Taster des Drehgebers (GP7) gedrueckt / losgelassen
@@ -26,7 +27,7 @@ void link_print_stats(void);   // Statistik der Verbindung zum Display (Konsole 
 //            L name=wert ...     Live-Werte alle 100 ms (Pegel, WLAN, Talk, Codec, Lader, pw = 1 an / 2, 3 aus,
 //                                upd = Prozent eines C5-Updates ueber WLAN, -1 = keines)
 //            N st=.. nch=..      Intercom-Status (1 Hz)
-//            Q k= m= a= t=<ids>  Kanaele auf einer Taste (nur belegte), a = spricht gerade; danach QE
+//            Q k= m= a= c= t=<ids>  Kanaele auf einer Taste, a = spricht gerade, c = LED-Farbe; danach QE
 //            C i= id= j= t= v= a= m= n=<hex> s=<hex>   ein Kanal: betreten, Talk, Lautstaerke, Zahl der Sprecher,
 //                                Zahl der Teilnehmer (-1 = unbekannt),
 //                                Name, Name des Sprechers ("-" = niemand);  danach CE n=<Anzahl>

@@ -338,14 +338,15 @@ static void send_direct(void)
     send_line(b);
 }
 
-// Kanaele auf den Tasten: "Q k=<Taste> m=<1 umschalten> a=<spricht> t=<Kanal-IDs mit Komma>", nur belegte Tasten, dann "QE"
+// Kanaele auf den Tasten: "Q k=<Taste> m=<1 umschalten> a=<spricht> c=<LED-Farbe> t=<Kanal-IDs mit Komma>", dann "QE".
+// Nur Tasten mit Kanaelen oder eigener Farbe (dann kann t leer sein: Direkt-Knopf auf der Taste)
 static void send_keymap(void)
 {
     keymap_key_t q;
     char b[160], t[14];
     for (int k = 1; k <= KEYMAP_KEYS; k++) {
-        if (!keymap_get(k, &q)) continue;
-        snprintf(b, sizeof(b), "Q k=%d m=%d a=%d t=", k, q.toggle, q.active);
+        if (!keymap_get(k, &q) && !q.color) continue;
+        snprintf(b, sizeof(b), "Q k=%d m=%d a=%d c=%d t=", k, q.toggle, q.active, q.color);
         for (int i = 0; i < q.n; i++) {
             snprintf(t, sizeof(t), "%s%d", i ? "," : "", q.id[i]);
             strlcat(b, t, sizeof(b));
@@ -482,6 +483,9 @@ static void handle_line(char *line)
             for (char *t = strtok(strcmp(l, "-") ? l : NULL, ","); t && n < KEYMAP_CH; t = strtok(NULL, ",")) id[n++] = atoi(t);
             keymap_set(atoi(k), atoi(m) != 0, id, n);
         }
+    } else if (!strcmp(cmd, "KEYCOL")) {                 // KEYCOL <taste> <0..9>: LED-Farbe, 0 = automatisch
+        char *k = strtok(NULL, " \r\n"), *v = strtok(NULL, " \r\n");
+        if (k && v) keymap_color(atoi(k), atoi(v));
     } else if (!strcmp(cmd, "KEYP")) {                   // KEYP <taste> <1|0>: Kanaltaste am Display gedrueckt / losgelassen
         char *k = strtok(NULL, " \r\n"), *v = strtok(NULL, " \r\n");
         if (k && v) keymap_press(atoi(k), atoi(v) != 0);
