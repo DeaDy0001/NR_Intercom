@@ -42,6 +42,7 @@ typedef struct {
     bool    talk;
     uint8_t volume;     // 0..100
     uint8_t talkers;    // andere, die gerade in diesem Kanal sprechen
+    int16_t count;      // Teilnehmer im Kanal (mit diesem Geraet), -1 = Server liefert die Zahl nicht
     char    speaker[COM_NAME_LEN];   // wer gerade spricht (ein anderer), leer = niemand oder Server zu alt
     uint8_t direct;     // Direktverbindung: 0 nein (normaler Kanal), 1 eigener Knopf (owner), 2 ich werde gerufen (target)
     bool    reply;      // Direktverbindung: Gerufene duerfen antworten

@@ -9,6 +9,7 @@ Nur Python-Standardbibliothek. Start (Windows):  py tools\\mock_gateway.py
 - HTTP auf Port 3002 (/device/v1/hello, login, state, cmd, profile, logout)
 - Benutzer: PIN 1234 (ohne Passwort, mit --pin aenderbar) und PIN 5678 mit Passwort 'geheim'
 - Direkt-Knoepfe: /users, /direct, cmd direct, &direct=1; ab und zu ruft "Anna" das Bodypack direkt (ohne --no-sim).
+  --no-count: Kanäle ohne "count" (Teilnehmerzahl), wie NR_Com vor Nachtrag 13
   --direct-basic: &direct=1 ohne targets/isolate/duck/reply (wie NR_Com vor f4857522)
 - Ein Bodypack je Benutzer: zweites Geraet mit derselben PIN -> 409 in-use, mit force: das alte bekommt 401 replaced
 - RTP auf Port 40000: Was das Bodypack beim Sprechen schickt, kommt als "Mix" zurueck (Echo),
@@ -138,6 +139,8 @@ def state_of(s):
         speaking = [o[0] for o in others[c["id"]] if o[1]]
         ch = {**c, "joined": st["joined"], "talk": st["talk"], "volume": st["volume"],
               "talkers": len(speaking), "speaker": speaking[0] if speaking else ""}
+        if not args.no_count:                         # Zahl der Teilnehmer, mit dem Geraet selbst
+            ch["count"] = len(others[c["id"]]) + (1 if st["joined"] else 0)
         if s.get("watch") == c["id"]:                 # Teilnehmer nur fuer den beobachteten Kanal (cmd "watch")
             mem = [{"name": o[0], "flags": (F_SPEAKING if o[1] else 0) | (F_MIC_MUTED if o[2] else 0)
                     | (F_HS_MUTED if o[3] else 0)} for o in others[c["id"]]]
@@ -584,6 +587,7 @@ def main():
     p.add_argument("--pin", default="1234", help="PIN fuer den Login (Standard 1234)")
     p.add_argument("--grace", type=int, default=60, help="Sekunden, die eine unterbrochene Sitzung wartet (Standard 60)")
     p.add_argument("--no-sim", action="store_true", help="keine simulierten Sprecher")
+    p.add_argument("--no-count", action="store_true", help="Kanäle ohne Teilnehmerzahl (älterer Server)")
     p.add_argument("--direct-basic", action="store_true",
                    help="&direct=1 ohne targets/isolate/duck/reply (wie NR_Com vor f4857522)")
     p.add_argument("--autojoin", action="store_true", help="nach dem Login automatisch in Kanal 'Regie'")

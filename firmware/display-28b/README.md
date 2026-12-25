@@ -146,15 +146,18 @@ Das **Schloss** sperrt den Touch (gegen versehentliches Berühren am Gürtel): e
 **Kanäle** (Startseite)
 
 - Jeder Kanal ist eine **flache Zeile**, alle untereinander in einer Spalte: **6 Kanäle je Bildschirm**, ab dem 7.
-  nach unten rollen. Von links: **ÖFFNEN** (Kanal mit Teilnehmerliste), Name mit Lautstärke-Regler,
-  dann drei gleich große Tasten **Hören (AN/AUS)**, **TALK**, **DAUER**.
+  nach unten rollen. Von links: **ÖFFNEN** (Kanal mit Teilnehmerliste), Name mit **Lautstärke** und **Teilnehmerzahl**,
+  dann drei gleich breite Tasten **Hören (AN/AUS)**, **TALK**, **DAUER**.
   Grüner Rand = wird gehört, roter Rand = du sprichst.
-  Spricht jemand anderes, steht rechts neben dem Namen ein **grüner Sprechpunkt mit dem Namen** (sonst die Lautstärke).
-- Auf **AN / AUS** tippen: Hören an/aus. Regler: Lautstärke dieses Kanals.
+  Spricht jemand anderes, steht unter dem Kanalnamen ein **grüner Sprechpunkt mit dem Namen**.
+- Auf **AN / AUS** tippen: Hören an/aus.
+- Die **Lautstärke** ist in der Übersicht nur eine Zahl. Verstellt wird sie im geöffneten Kanal (ÖFFNEN), dort ist der Regler.
+- Die **Teilnehmerzahl** zählt dich mit. Sie erscheint nur, wenn der Server sie liefert (`count`, siehe
+  [Device-Gateway](../../docs/device-gateway-api.md)); mit einem älteren Server fehlt sie einfach.
 - **TALK** = sprechen, solange gedrückt (Push-to-Talk).
 - **∞ DAUER** = Dauersenden: einmal tippen schaltet ein (Taste wird weiß, TALK rot), noch einmal tippen aus.
   Solange DAUER an ist, ändert TALK nichts. Beide schalten einen Kanal, der aus ist, zuerst ein.
-- **ÖFFNEN** oder den **Namen des Kanals** tippen: Kanal hervorheben, siehe [Teilnehmerliste](#teilnehmerliste).
+- **ÖFFNEN**, den **Namen des Kanals** oder die Zahlen tippen: Kanal hervorheben, siehe [Teilnehmerliste](#teilnehmerliste).
 - Ohne Server-Verbindung zeigt die Seite, was fehlt (kein WLAN, Server wird gesucht, Bodypack antwortet nicht); ohne PIN den Ziffernblock zum Anmelden
   und bietet den passenden nächsten Schritt an. Darunter die Pegel von Mikrofon und Kopfhörer und eine TALK-Taste für den Test ohne Server.
 

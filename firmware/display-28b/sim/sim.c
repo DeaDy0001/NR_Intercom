@@ -327,6 +327,7 @@ static void add_ch(const char *name, bool joined, bool talk, int vol, int talker
     link_channel_t *c = &chs[nch++];
     snprintf(c->name, sizeof(c->name), "%s", name);
     c->joined = joined; c->talk = talk; c->volume = vol; c->talkers = talkers;
+    c->count = nch * 5 % 13;                      // 5, 10, 2, 7 ... Teilnehmer
     gen++;
 }
 
@@ -536,6 +537,16 @@ int main(int argc, char **argv)
     snprintf(chs[0].speaker, sizeof(chs[0].speaker), "Anna"); chs[0].talkers = 1;
     snprintf(chs[2].speaker, sizeof(chs[2].speaker), "Bernhard"); gen++;
     run(300); shot("22-kacheln-sprecher");
+    {   // lange Namen, groesste Zahlen, dann ein Server ohne Teilnehmerzahl
+        link_channel_t sv[4];
+        memcpy(sv, chs, sizeof(sv));
+        snprintf(chs[0].name, sizeof(chs[0].name), "Kamera 2"); chs[0].volume = 100; chs[0].count = 20;
+        snprintf(chs[1].name, sizeof(chs[1].name), "Bühnentechnik links"); chs[1].volume = 100; chs[1].count = 88;
+        chs[2].talkers = 3; chs[3].volume = 0; chs[3].count = 0; gen++; run(300); shot("22b-lange-namen");
+        for (int i = 0; i < 4; i++) { chs[i] = sv[i]; chs[i].count = -1; }
+        gen++; run(300); shot("22c-ohne-teilnehmerzahl");
+        memcpy(chs, sv, sizeof(sv)); gen++; run(300);
+    }
     add_mem("Anna", MEM_SPEAKING); add_mem("Bernhard", MEM_MIC_MUTED); add_mem("Bodypack 1", MEM_ME | MEM_MIC_MUTED | MEM_DEVICE);
     add_mem("Christoph (Licht)", MEM_MIC_MUTED | MEM_HS_MUTED); add_mem("Daniela", 0); add_mem("Emil", MEM_MIC_MUTED);
     add_mem("Franziska Kamera 2", MEM_HS_MUTED | MEM_MIC_MUTED); add_mem("Gregor", MEM_MIC_MUTED); add_mem("Hannah", MEM_MIC_MUTED);

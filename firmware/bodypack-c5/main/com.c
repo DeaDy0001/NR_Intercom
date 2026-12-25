@@ -378,6 +378,7 @@ static bool parse_state(const char *json, uint32_t *rev)
         ch->talk = js_true(js_find(c, "talk"));
         ch->volume = (uint8_t)js_int(js_find(c, "volume"), 100);
         ch->talkers = (uint8_t)js_int(js_find(c, "talkers"), 0);
+        ch->count = (int16_t)js_int(js_find(c, "count"), -1);
         // wer gerade spricht (neuere Server), und fuer den beobachteten Kanal die Teilnehmer:
         // "members": [{ "name": "...", "flags": <Bits> }]
         js_name(js_find(c, "speaker"), ch->speaker, sizeof(ch->speaker), "");

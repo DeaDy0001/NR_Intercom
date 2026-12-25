@@ -1061,8 +1061,9 @@ static void draw_toast(void)
 
 // ---------------------------------------------------------------- Kanäle
 // Eine flache Zeile je Kanal:
-// | Oeffnen (Teilnehmer) | Name, Sprecher bzw. Lautstaerke, Regler | Hoeren | TALK | DAUER |
-#define ROW_BW   62                                   // Breite der Tasten (alle gleich)
+// | Oeffnen (Teilnehmer) | Name, Sprecher, Lautstaerke und Teilnehmerzahl | Hoeren | TALK | DAUER |
+#define ROW_OW   84                                   // Breite der Taste OEFFNEN (laengstes Wort)
+#define ROW_BW   72                                   // Breite der Tasten Hoeren, TALK, DAUER
 #define ROW_BG    6                                   // Abstand zwischen den Tasten
 
 static void icon_people(int cx, int cy, color_t c)    // zwei Koepfe: Kanal oeffnen (Teilnehmer)
@@ -1073,9 +1074,24 @@ static void icon_people(int cx, int cy, color_t c)    // zwei Koepfe: Kanal oeff
     gfx_arc(cx - 4, cy + 9, 9, 2.8f, 180, 360, c);
 }
 
-static void row_btn_label(int x, int y, int h, const char *t, color_t c)   // Wort unten in einer Zeilentaste
+static void row_btn_label(int x, int y, int w, int h, const char *t, color_t c)   // Wort unten in einer Zeilentaste
 {
-    gfx_text_box(&font_xs, x, y + h / 2 + 5, ROW_BW, ALIGN_CENTER, t, c);
+    gfx_text_box(&font_xs, x, y + h / 2 + 5, w, ALIGN_CENTER, t, c);
+}
+
+static void icon_vol_small(int x, int cy, color_t c)  // Lautsprecher, 17 breit ab x
+{
+    gfx_fill_rect(x, cy - 3, 4, 7, c);
+    for (int k = 0; k < 6; k++) gfx_fill_rect(x + 4 + k, cy - 3 - k, 1, 7 + 2 * k, c);
+    gfx_arc(x + 9, cy, 6.5f, 2.2f, 310, 410, c);
+}
+
+static void icon_people_small(int x, int cy, color_t c)   // zwei Koepfe, 20 breit ab x
+{
+    gfx_circle(x + 14, cy - 4, 3, c);
+    gfx_arc(x + 14, cy + 6, 5, 2.0f, 200, 350, c);
+    gfx_circle(x + 6, cy - 4, 4, c);
+    gfx_arc(x + 6, cy + 7, 6, 2.4f, 180, 360, c);
 }
 
 static bool ch_can_talk(int i);
@@ -1085,19 +1101,20 @@ static void direct_row(int i, int x, int y, int w, int h)
 {
     const link_channel_t *c = &s_ch[i];
     const bool talk = c->talk, latch = talk && s_ch_latch[i], can = ch_can_talk(i);
-    const int ox = x + 6, mx = ox + ROW_BW + 10;
+    const int ox = x + 6, mx = ox + ROW_OW + 8;
     const int dx = x + w - 6 - ROW_BW, tx = dx - ROW_BG - ROW_BW;
-    const int mw = tx - 10 - mx, by = y + 6, bh = h - 12, cy = y + h / 2;
+    const int mw = tx - 8 - mx, by = y + 6, bh = h - 12, cy = y + h / 2;
     s_area = (rect_t){ x, y, w, h };
     if (gfx_visible(x, y, w, h)) {
         const color_t bg = talk ? C_TALK_BG : C_DIRECT_BG;
         gfx_rrect_frame(x, y, w, h, 18, 2, talk ? C_TALK : C_DIRECT, bg);
-        gfx_rrect(ox, by, ROW_BW, bh, 14, C_DIRECT);
-        icon_people(ox + ROW_BW / 2, cy - 9, C_TEXT);
-        row_btn_label(ox, y, h, "DIREKT", C_TEXT);
+        gfx_rrect(ox, by, ROW_OW, bh, 14, C_DIRECT);
+        icon_people(ox + ROW_OW / 2, cy - 9, C_TEXT);
+        row_btn_label(ox, y, ROW_OW, h, "DIREKT", C_TEXT);
         int rw = 0;
         if (c->speaker[0] || c->talkers > 0) { gfx_circle(mx + mw - 8, y + 23, 6, C_LISTEN); rw = 22; }
-        gfx_text_fit(&font_m, mx, y + 6, mw - rw, ALIGN_LEFT, c->name, C_TEXT);
+        const font_t *nf = gfx_text_width(&font_m, c->name) <= mw - rw ? &font_m : &font_s;
+        gfx_text_fit(nf, mx, y + 6 + (font_m.line_h - nf->line_h) / 2, mw - rw, ALIGN_LEFT, c->name, C_TEXT);
         char sub[64];
         if (c->direct == 2) snprintf(sub, sizeof(sub), "%s", c->reply ? "TALK = antworten" : "nur zuhören");
         else if (c->with[0]) snprintf(sub, sizeof(sub), "mit %.40s", c->with);
@@ -1106,12 +1123,12 @@ static void direct_row(int i, int x, int y, int w, int h)
         const color_t tf = can ? C_TEXT : C_FAINT;
         gfx_rrect(tx, by, ROW_BW, bh, 14, talk ? C_TALK : pressed(ID_CH_TALK + i) ? C_SURF3 : C_SURF2);
         icon_mic(tx + ROW_BW / 2, cy - 12, tf);
-        row_btn_label(tx, y, h, "TALK", tf);
+        row_btn_label(tx, y, ROW_BW, h, "TALK", tf);
         if (latch) gfx_rrect(dx, by, ROW_BW, bh, 14, C_TEXT);
         else gfx_rrect_frame(dx, by, ROW_BW, bh, 14, 2, can ? C_FAINT : C_LINE, pressed(ID_CH_LATCH + i) ? C_SURF3 : bg);
         const color_t lc = latch ? C_BLACK : can ? C_TEXT : C_FAINT;
         icon_latch((float)(dx + ROW_BW / 2), (float)(cy - 9), 12, 2.8f, lc);
-        row_btn_label(dx, y, h, "DAUER", lc);
+        row_btn_label(dx, y, ROW_BW, h, "DAUER", lc);
     }
     if (can) {
         hit(ID_CH_TALK + i, tx - 2, y, ROW_BW + ROW_BG, h, H_PRESS);
@@ -1124,9 +1141,9 @@ static void ch_row(int i, int x, int y, int w, int h)
     const link_channel_t *c = &s_ch[i];
     const bool talk = c->talk, on = c->joined, latch = talk && s_ch_latch[i];
     const int ox = x + 6;                                         // Oeffnen
-    const int mx = ox + ROW_BW + 10;                              // Mitte: Name und Regler
+    const int mx = ox + ROW_OW + 8;                              // Mitte: Name, Sprecher, Zahlen
     const int dx = x + w - 6 - ROW_BW, tx = dx - ROW_BG - ROW_BW, lx = tx - ROW_BG - ROW_BW;   // DAUER, TALK, Hoeren
-    const int mw = lx - 10 - mx, by = y + 6, bh = h - 12, cy = y + h / 2;
+    const int mw = lx - 8 - mx, by = y + 6, bh = h - 12, cy = y + h / 2;
     if (c->direct) { direct_row(i, x, y, w, h); return; }
     s_area = (rect_t){ x, y, w, h };
     if (gfx_visible(x, y, w, h)) {
@@ -1134,51 +1151,47 @@ static void ch_row(int i, int x, int y, int w, int h)
         const color_t br = talk ? C_TALK : s_focus == i ? C_ACCENT : on ? C_LISTEN : C_LINE;
         gfx_rrect_frame(x, y, w, h, 18, 2, br, bg);
         // Oeffnen: Kanal mit Teilnehmerliste
-        gfx_rrect(ox, by, ROW_BW, bh, 14, pressed(ID_CH_SEL + i) ? C_SURF3 : C_SURF2);
-        icon_people(ox + ROW_BW / 2, cy - 9, C_ACCENT);
-        row_btn_label(ox, y, h, "ÖFFNEN", C_TEXT);
-        // Name, rechts daneben: wer spricht (sonst die Lautstaerke)
+        gfx_rrect(ox, by, ROW_OW, bh, 14, pressed(ID_CH_SEL + i) ? C_SURF3 : C_SURF2);
+        icon_people(ox + ROW_OW / 2, cy - 9, C_ACCENT);
+        row_btn_label(ox, y, ROW_OW, h, "ÖFFNEN", C_TEXT);
+        // Name, darunter wer gerade spricht, unten Lautstaerke und Teilnehmerzahl (nur Anzeige, der Regler ist im Kanal)
+        const font_t *nf = gfx_text_width(&font_m, c->name) <= mw ? &font_m : &font_s;
+        gfx_text_fit(nf, mx, y + 2 + (font_m.line_h - nf->line_h) / 2, mw, ALIGN_LEFT, c->name, on ? C_TEXT : C_DIM);
         char r[40];
-        int rw = 0;
         if (c->speaker[0] || c->talkers > 0) {
             if (c->speaker[0] && c->talkers > 1) snprintf(r, sizeof(r), "%.20s +%d", c->speaker, c->talkers - 1);
-            else snprintf(r, sizeof(r), "%.20s", c->speaker);
-            rw = r[0] ? gfx_text_width(&font_xs, r) : 0;
-            int nw = gfx_text_width(&font_m, c->name);          // der Kanalname hat Vorrang (bis 100 px)
-            if (nw > 100) nw = 100;
-            if (rw > mw - nw - 30) rw = mw - nw - 30;
-            if (rw < 24) rw = 0;                                // zu wenig Platz: nur der Sprechpunkt
-            if (rw) gfx_text_fit(&font_xs, mx + mw - rw, y + 12, rw, ALIGN_RIGHT, r, C_LISTEN);
-            gfx_circle(mx + mw - rw - (rw ? 12 : 6), y + 23, 6, C_LISTEN);
-            rw += rw ? 26 : 16;
-        } else {
-            snprintf(r, sizeof(r), "%d", c->volume);
-            rw = gfx_text_width(&font_xs, r);
-            gfx_text(&font_xs, mx + mw - rw, y + 12, r, on ? C_DIM : C_FAINT);
-            rw += 8;
+            else snprintf(r, sizeof(r), "%.20s", c->speaker[0] ? c->speaker : "spricht");
+            gfx_circle(mx + 6, y + 39, 5, C_LISTEN);
+            gfx_text_fit(&font_xs, mx + 17, y + 39 - font_xs.line_h / 2, mw - 17, ALIGN_LEFT, r, C_LISTEN);
         }
-        gfx_text_fit(&font_m, mx, y + 6, mw - rw, ALIGN_LEFT, c->name, on ? C_TEXT : C_DIM);
-        slider_draw(mx + 12, y + h - 18, mw - 24, (float)c->volume / 100.0f, on ? C_TEXT : C_FAINT, pressed(ID_CH_VOL + i));
+        const color_t nc = on ? C_TEXT : C_FAINT, ic = on ? C_DIM : C_FAINT;
+        const int ny = y + h - 16;
+        icon_vol_small(mx, ny, ic);
+        snprintf(r, sizeof(r), "%d", c->volume);
+        gfx_text(&font_s, mx + 21, ny - font_s.line_h / 2, r, nc);
+        if (c->count >= 0) {                                    // -1: Server liefert die Zahl (noch) nicht
+            icon_people_small(mx + 63, ny, ic);
+            snprintf(r, sizeof(r), "%d", c->count);
+            gfx_text(&font_s, mx + 86, ny - font_s.line_h / 2, r, nc);
+        }
         // Hoeren an/aus
         if (on) gfx_rrect(lx, by, ROW_BW, bh, 14, pressed(ID_CH_LISTEN + i) ? C_TEXT : C_LISTEN);
         else gfx_rrect_frame(lx, by, ROW_BW, bh, 14, 2, C_FAINT, pressed(ID_CH_LISTEN + i) ? C_SURF3 : bg);
         icon_headphone(lx + ROW_BW / 2, cy - 12, on ? C_BLACK : C_DIM);
-        row_btn_label(lx, y, h, on ? "AN" : "AUS", on ? C_BLACK : C_DIM);
+        row_btn_label(lx, y, ROW_BW, h, on ? "AN" : "AUS", on ? C_BLACK : C_DIM);
         // TALK (halten)
         const color_t tf = talk || on ? C_TEXT : C_FAINT;
         gfx_rrect(tx, by, ROW_BW, bh, 14, talk ? C_TALK : pressed(ID_CH_TALK + i) ? C_SURF3 : C_SURF2);
         icon_mic(tx + ROW_BW / 2, cy - 12, tf);
-        row_btn_label(tx, y, h, "TALK", tf);
+        row_btn_label(tx, y, ROW_BW, h, "TALK", tf);
         // DAUER (∞)
         if (latch) gfx_rrect(dx, by, ROW_BW, bh, 14, C_TEXT);
         else gfx_rrect_frame(dx, by, ROW_BW, bh, 14, 2, on ? C_FAINT : C_LINE, pressed(ID_CH_LATCH + i) ? C_SURF3 : bg);
         const color_t lc = latch ? C_BLACK : on ? C_TEXT : C_FAINT;
         icon_latch((float)(dx + ROW_BW / 2), (float)(cy - 9), 12, 2.8f, lc);
-        row_btn_label(dx, y, h, "DAUER", lc);
+        row_btn_label(dx, y, ROW_BW, h, "DAUER", lc);
     }
-    hit(ID_CH_SEL + i, x, y, ROW_BW + 14, h, H_BTN);
-    hit(ID_CH_SEL + i, mx - 4, y, mw + 8, 38, H_BTN);              // auch der Name oeffnet den Kanal
-    hit_ex(ID_CH_VOL + i, mx, y + 38, mw, h - 38, H_SLIDER, 12);
+    hit(ID_CH_SEL + i, x, y, lx - 4 - x, h, H_BTN);                // auch Name und Zahlen oeffnen den Kanal
     hit(ID_CH_LISTEN + i, lx - 4, y, ROW_BW + ROW_BG, h, H_BTN);
     hit(ID_CH_TALK + i, tx - 2, y, ROW_BW + ROW_BG, h, H_PRESS);
     hit(ID_CH_LATCH + i, dx - 2, y, ROW_BW + 8, h, H_BTN);
@@ -3380,7 +3393,7 @@ static void poll(void)
     { const bool arm = s_now < s_logout_arm; FH(h, arm); }
     for (int i = 0; i < s_nch; i++) {
         h = fnv(h, s_ch[i].name, strlen(s_ch[i].name));
-        FH(h, s_ch[i].joined); FH(h, s_ch[i].talk); FH(h, s_ch[i].volume); FH(h, s_ch[i].talkers); FH(h, s_ch_latch[i]);
+        FH(h, s_ch[i].joined); FH(h, s_ch[i].talk); FH(h, s_ch[i].volume); FH(h, s_ch[i].talkers); FH(h, s_ch[i].count); FH(h, s_ch_latch[i]);
         FH(h, s_ch[i].direct); FH(h, s_ch[i].reply); h = fnv(h, s_ch[i].with, strlen(s_ch[i].with));
         h = fnv(h, s_ch[i].speaker, strlen(s_ch[i].speaker));
     }

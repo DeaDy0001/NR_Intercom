@@ -117,6 +117,12 @@ spricht (dieselbe Bedingung wie der grüne Sprechpunkt im Browser), sonst `""`. 
 { "id": 3, "name": "Regie", "color": "#ef4444", "joined": true, "talk": false, "volume": 80, "talkers": 2, "speaker": "Anna" }
 ```
 
+#### Teilnehmerzahl: `count`
+Jeder Kanal (außer Direktverbindungen) hat zusätzlich `"count"`: wie viele Benutzer gerade **in diesem Kanal** sind,
+**einschließlich des Geräts selbst**, wenn es im Kanal ist. Dieselbe Menge wie `members`, aber für **alle** Kanäle und ohne
+Obergrenze. Das Bodypack zeigt die Zahl in der Kanalübersicht; fehlt das Feld (älterer Server), zeigt es keine.
+Auftrag an NR_Com: [prompt-com-dev-13.md](prompt-com-dev-13.md).
+
 #### Teilnehmer eines Kanals: `members`
 Das Gerät kann **einen** Kanal „beobachten“ (`POST /cmd` mit `"cmd":"watch"`, siehe unten). Nur dieser Kanal bekommt
 in `/state` zusätzlich die Liste seiner Teilnehmer. Das hält die Antwort klein: das Bodypack hat wenig Arbeitsspeicher.
@@ -146,6 +152,7 @@ in `/state` zusätzlich die Liste seiner Teilnehmer. Das hält die Antwort klein
 #### Wann sich `rev` erhöht
 `rev` erhöht sich, **und ein wartender Long-Poll wird sofort beantwortet**, auch wenn
 - sich `speaker` oder `talkers` in irgendeinem Kanal ändert (jemand beginnt oder hört auf zu sprechen),
+- sich `count` in irgendeinem Kanal ändert (jemand kommt oder geht),
 - sich im **beobachteten** Kanal etwas an `members` ändert (jemand kommt oder geht, spricht, schaltet Mikrofon oder
   Headset stumm).
 

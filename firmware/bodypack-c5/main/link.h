@@ -24,7 +24,8 @@ void link_print_stats(void);   // Statistik der Verbindung zum Display (Konsole 
 //            L name=wert ...     Live-Werte alle 100 ms (Pegel, WLAN, Talk, Codec, Lader, pw = 1 an / 2, 3 aus,
 //                                upd = Prozent eines C5-Updates ueber WLAN, -1 = keines)
 //            N st=.. nch=..      Intercom-Status (1 Hz)
-//            C i= j= t= v= a= n=<hex> s=<hex>   ein Kanal: betreten, Talk, Lautstaerke, Zahl der Sprecher,
+//            C i= j= t= v= a= m= n=<hex> s=<hex>   ein Kanal: betreten, Talk, Lautstaerke, Zahl der Sprecher,
+//                                Zahl der Teilnehmer (-1 = unbekannt),
 //                                Name, Name des Sprechers ("-" = niemand);  danach CE n=<Anzahl>
 //            M c=<Kanal> i=<Nr> f=<Zustand> n=<hex>   ein Teilnehmer des hervorgehobenen Kanals;
 //                                danach ME c= n=<Anzahl> ok=<1: Server liefert Teilnehmer>

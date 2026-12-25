@@ -244,6 +244,7 @@ static void handle_line(char *line)
         c->talk = kvi(line, "t", 0);
         c->volume = kvi(line, "v", 100);
         c->talkers = kvi(line, "a", 0);
+        c->count = kvi(line, "m", -1);
         c->name[0] = 0;
         kvhex(line, "n", c->name, sizeof(c->name));
         c->speaker[0] = 0;

@@ -73,6 +73,7 @@ typedef struct {
     bool joined, talk;
     int  volume;           // 0..100
     int  talkers;          // andere, die gerade sprechen
+    int  count;            // Teilnehmer im Kanal, -1 = unbekannt (Server oder C5 zu alt)
     char speaker[24];      // wer gerade spricht (ein anderer), leer = niemand oder unbekannt
     int  direct;           // Direktverbindung: 0 nein, 1 eigener Knopf, 2 ich werde gerufen
     bool reply;            // Direktverbindung: Gerufene duerfen antworten

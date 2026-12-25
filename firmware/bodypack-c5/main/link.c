@@ -150,10 +150,11 @@ static void send_channels(void)
         hex_enc(ch.name, name, sizeof(name));
         hex_enc(ch.speaker, spk, sizeof(spk));
         hex_enc(ch.with, with, sizeof(with));
+        // m = Teilnehmer im Kanal (-1 = Server liefert es nicht)
         // s = wer gerade spricht (ein anderer), nur mit neuerem Server, sonst "-"
         // d = Direktverbindung (0 nein, 1 eigener Knopf, 2 ich werde gerufen), r = antworten erlaubt, w = mit wem
-        snprintf(b, sizeof(b), "C i=%d j=%d t=%d v=%d a=%d d=%d r=%d n=%s s=%s w=%s\n", n, ch.joined, ch.talk, ch.volume,
-                 ch.talkers, ch.direct, ch.reply, name, spk, with);
+        snprintf(b, sizeof(b), "C i=%d j=%d t=%d v=%d a=%d m=%d d=%d r=%d n=%s s=%s w=%s\n", n, ch.joined, ch.talk, ch.volume,
+                 ch.talkers, ch.count, ch.direct, ch.reply, name, spk, with);
         send_line(b);
     }
     snprintf(b, sizeof(b), "CE n=%d rev=%lu\n", n, (unsigned long)st.rev);
