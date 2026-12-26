@@ -1,7 +1,7 @@
-# Gehäuse NR Bodypack (V4)
+# Gehäuse NR Bodypack (V5)
 
-Stand 25.12.2026. Passend zur Platine aus `Platine/Gerber/Gerber_PCB1_2026-12-01.zip` und zu den Fotos der bestückten Platine. V3 wurde gedruckt und anprobiert, V4 enthält die Korrekturen daraus und ist noch nicht gedruckt.
-V3 und V2 liegen in der Git-Historie (Commits vor dieser Version), V1 in `b973dd8`.
+Stand 26.12.2026. Passend zur Platine aus `Platine/Gerber/Gerber_PCB1_2026-12-01.zip` und zu den Fotos der bestückten Platine. V4 wurde gedruckt und anprobiert, V5 korrigiert Klinke und Drehknöpfe und ist noch nicht gedruckt.
+Ältere Versionen liegen in der Git-Historie (V4 in `cb0222a`, V1 in `b973dd8`).
 
 ![Front](bilder/front.png)
 
@@ -15,7 +15,19 @@ Außenmaße **66,0 × 134,9 × 45,8 mm** (B × L × T), an den Schultern 76 mm b
 
 ![Explosion](bilder/explo.png)
 
-## Was V4 gegenüber V3 ändert
+## Was V5 gegenüber V4 ändert
+
+| | V4 (gedruckt) | V5 |
+|---|---|---|
+| Klinke | Senke Ø 17, der innere Ring stand 2 mm **vor** der Buchse: der Stecker stieß an, bevor er einrastet | Ring **5 mm weiter innen**, hinter der Vorderkante des Gewindes. Senke **Ø 18** bis zur Buchse, seitlich geschlossen. |
+| Drehknopf | Ø 5,05 / 4,20, vier Schlitze: viel zu locker, hat nicht gegriffen | Ø **4,85 / 4,00**, zwei federnde Hälften, die die Achse **einklemmen**, die Fläche bleibt ganz. **Drei Größen** (1, 2, 3 Punkte auf der Unterseite). |
+
+Neu drucken: `rueckschale` und die Drehknöpfe. Der V4-Deckel passt weiter, ihm fehlt nur die kleine Schürze über der Klinke. Alle anderen Teile sind gleich.
+
+| ![Klinke](bilder/klinke.png) | ![Drehknopf von unten](bilder/knopf.png) |
+|---|---|
+
+## Was V4 gegenüber V3 geändert hat
 
 | | V3 (gedruckt) | V4 |
 |---|---|---|
@@ -116,8 +128,7 @@ z. B. SolidWorks, Solid Edge, Fusion 360, FreeCAD, Onshape.
 | `tasten` | 1 | **transparent oder weiß** (PETG) | vier einzelne Kappen in einer Datei, mit Lichtleitern für die LEDs, Tastenflächen liegen auf dem Druckbett |
 | `tastenhalter` | 1 | wie Front | Platte hinter den Tasten |
 | `s1_kappe` | 1 | beliebig | Kappe für den Ein/Aus-Taster |
-| `drehknopf` | 2 | beliebig | für die Drehgeber (Achse Ø 4,7, an der Fläche 3,93). Zuerst einen drucken und probieren. |
-| `drehknopf_locker` | 0–2 | beliebig | nur falls `drehknopf` zu streng geht, 0,2 mm mehr Luft |
+| `drehknopf_1_eng`, `drehknopf_2_mittel`, `drehknopf_3_weit` | je 1–2 | PETG (federt besser als PLA) | für die Drehgeber (Achse Ø 4,75, an der Fläche 3,93). Je 0,1 mm Unterschied, erkennbar an 1, 2 oder 3 Punkten auf der Unterseite. Erst je einen drucken und den nehmen, der stramm sitzt. |
 
 Schichthöhe 0,2 mm, **4 Wände, 30 % Füllung** (Gyroid). Wenn die Oberkante der runden Öffnungen für XLR und Klinke ausfranst: dort im Slicer Stützen setzen, sonst nirgends.
 

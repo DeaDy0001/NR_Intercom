@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NR Bodypack: parametrisches Gehäuse V4 (CadQuery).
+"""NR Bodypack: parametrisches Gehäuse V5 (CadQuery).
 
 Aufruf:  python gehaeuse.py [Ausgabeordner]
 Braucht: pip install cadquery
@@ -46,7 +46,8 @@ XLR_D = 22.8            # runde Öffnung, 0,5 mm Luft rundherum (V3: 24). Datenb
 JACK_X = 44.77          # Achse der 6,35-mm-Klinkenbuchse J6 (Mitte der beiden Pin-Reihen)
 JACK_AXIS = XLR_AXIS    # FOTO: Klinke sitzt auf derselben Höhe wie die XLR
 JACK_D = 11.6           # Öffnung (Gewinde der Buchse Ø 10,7, FOTO)
-JACK_RECESS = (17.0, 1.2)           # Senke für die Steckerhülse: Durchmesser, Restwandstärke
+JACK_RECESS = 18.0      # Senke für die Steckerhülse, geht durch die Wand bis zum Ring (V4: 17)
+JACK_RING = (1.6, 1.2)  # Ring um das Gewinde: Lage der Außenseite (y), Dicke. V4: y = -3,4, da stieß der Stecker an, bevor er eingerastet ist
 JACK_NOSE = -1.4        # FOTO: so weit steht das Gewinde über die Platinenkante (y)
 ENC = [(97.14, -1), (97.01, +1)]    # y der Drehgeber-Achsen, Richtung (−1 = nach links, +1 = nach rechts)
 ENC_AXIS = 5.5          # Achse unter der Platine (Datenblatt ED089050)
@@ -397,12 +398,25 @@ def xlr_collar():
     return b.cut(v)
 
 
-def xlr_skirt():
+def jack_collar():
+    """Tasse für die Steckerhülse: Der Ring sitzt hinter der Vorderkante des Gewindes, der Stecker geht bis zur Buchse hinein.
+    Oben ein Schlitz für das Gewinde, die Platine wird von oben eingelegt."""
+    zj, r_, h = -PCB_T - JACK_AXIS, JACK_RECESS / 2, JACK_D / 2
+    y1, zt, w = JACK_RING[0] + JACK_RING[1], -PCB_T - 1.2, 1.0
+    b = box(JACK_X - r_ - 1.6, JACK_X + r_ + 1.6, Y_BOTTOM - EPS, y1, Z_FLOOR - EPS, zt)
+    b = b.cut(box(JACK_X - 20, JACK_X + 20, Y_BOTTOM - 1, -0.25, XLR_SKIRT_Z, 5))            # hier hängt die Schürze des Deckels
+    b = b.cut(cyl_y(JACK_X, zj, h, Y_BOTTOM - 1, y1 + 1)).cut(box(JACK_X - h, JACK_X + h, Y_BOTTOM - 1, y1 + 1, zj, 0))
+    v = cq.Workplane("XZ").polyline([(JACK_X - h, zt - w), (JACK_X - h - w, zt + EPS), (JACK_X + h + w, zt + EPS),
+                                     (JACK_X + h, zt - w)]).close().extrude(-9).translate((0, Y_BOTTOM - 1, 0))
+    return b.cut(v)
+
+
+def skirt(xc, d):
     """Schürze am Deckel: schließt die Öffnung oben, zwischen Wand und Platinenkante (sonst sieht man dort auf die Platine)."""
-    zx = -PCB_T - XLR_AXIS
-    b = box(XLR_X - XLR_D / 2 - 0.2, XLR_X + XLR_D / 2 + 1.0, Y_BOTTOM + 0.15, -0.45, XLR_SKIRT_Z + 0.3, Z_CEIL + EPS)
-    b = b.union(box(XLR_X - XLR_D / 2 - 0.2, XLR_X + XLR_D / 2 + 1.0, Y_BOTTOM - EPS, -0.45, Z_SPLIT + LAP, Z_CEIL + EPS))
-    return b.cut(cyl_y(XLR_X, zx, XLR_D / 2, -6, 1))
+    x0, x1 = xc - d / 2 - 0.2, xc + d / 2 + 1.0
+    b = box(x0, x1, Y_BOTTOM + 0.15, -0.45, XLR_SKIRT_Z + 0.3, Z_CEIL + EPS)
+    b = b.union(box(x0, x1, Y_BOTTOM - EPS, -0.45, Z_SPLIT + LAP, Z_CEIL + EPS))
+    return b.cut(cyl_y(xc, -PCB_T - XLR_AXIS, d / 2, -6, 1))
 
 
 # ============================================================== Rückschale
@@ -439,6 +453,7 @@ def back_shell(back):
     for x in TOP_SCREWS_X:
         add.append(cyl_z(x, TOP_SCREW_Y, 5.7, Z_FLOOR - EPS, Z_HEAD + 7.0).intersect(box(-50, 150, 100, Y_TOP + 1, -100, 100)))
     add.append(xlr_collar())
+    add.append(jack_collar())
     for a in add:
         back = back.union(a)
 
@@ -466,9 +481,8 @@ def back_shell(back):
     # XLR-Kombibuchse und Klinke in der unteren Stirnwand
     cut.append(cyl_y(XLR_X, -PCB_T - XLR_AXIS, XLR_D / 2, YO0 - 4, Y_BOTTOM + 0.5))
     cut.append(funnel_y(XLR_X, -PCB_T - XLR_AXIS, XLR_D, XLR_D, XLR_D / 2 - 0.01, 1.0))
-    cut.append(cyl_y(JACK_X, -PCB_T - JACK_AXIS, JACK_D / 2, YO0 - 1, Y_BOTTOM + 0.5))
-    cut.append(cyl_y(JACK_X, -PCB_T - JACK_AXIS, JACK_RECESS[0] / 2, YO0 - 4, Y_BOTTOM - JACK_RECESS[1]))    # Steckerhülse
-    cut.append(funnel_y(JACK_X, -PCB_T - JACK_AXIS, JACK_RECESS[0], JACK_RECESS[0], JACK_RECESS[0] / 2 - 0.01, 1.0))
+    cut.append(cyl_y(JACK_X, -PCB_T - JACK_AXIS, JACK_RECESS / 2, YO0 - 4, JACK_RING[0]))    # Steckerhülse
+    cut.append(funnel_y(JACK_X, -PCB_T - JACK_AXIS, JACK_RECESS, JACK_RECESS, JACK_RECESS / 2 - 0.01, 1.0))
     # Drehgeber: nach oben offene Schlitze (die Platine wird von oben eingelegt)
     for (y, d) in ENC:
         x0, x1 = (XO0 - 1, XI0 + 0.5) if d < 0 else (XI1 - 0.5, XO1 + 1)
@@ -500,7 +514,8 @@ def front_shell(front):
         add.append(box(x0 + EPS + g0, x1 - EPS - g1, 104.0, 108.0, 0, Z_SPLIT + LAP_GAP + EPS))   # unterhalb der Fuge mit Luft zur Rückschale
     # untere Deckelschraube: Dom bis knapp über die Platine
     add.append(cyl_z(*LID3, 3.8, 0.3, Z_CEIL + EPS))
-    add.append(xlr_skirt())
+    add.append(skirt(XLR_X, XLR_D))
+    add.append(skirt(JACK_X, JACK_RECESS))
     # Führungen um die Tastenöffnungen und Dome für den Tastenhalter
     inner = cavity(0, 0, Z_CEIL + 1)
     for xc in KEYS_X:
@@ -621,31 +636,42 @@ def s1_cap():
 
 
 # Achse des Drehgebers: Ø 4,75, Fläche auf 3,93 (gemessen). Laut Datenblatt sind nur die vorderen 9 mm abgeflacht, davor ist sie rund.
-KNOB_H, KNOB_BORE, KNOB_D, KNOB_FLAT = 13.2, 11.3, 5.05, 4.20       # Höhe, Bohrtiefe, Bohrung, Maß über die Fläche
+# V4 (Ø 5,05 / 4,20, vier Schlitze) war viel zu locker: Luft statt Klemmung, und die Schlitze haben die Fläche angeschnitten.
+KNOB_H, KNOB_BORE, KNOB_D, KNOB_FLAT = 13.2, 11.3, 4.85, 4.00       # Höhe, Bohrtiefe, Bohrung, Maß über die Fläche
 KNOB_ROUND = 3.0                    # so tief ist die Bohrung am Eingang rund
 KNOB_AIR = 0.9                      # Abstand des Knopfs zur Wand
+KNOB_CLAMP = 0.15                   # so weit stehen die beiden Hälften der Hülse am Eingang nach innen (je Seite): sie klemmen die Achse
+KNOB_ROOT = 10.4                    # ab hier ist die Hülse mit dem Knopf verbunden
+KNOBS = (("drehknopf_1_eng", -0.10), ("drehknopf_2_mittel", 0.0), ("drehknopf_3_weit", 0.10))       # Zahl = Punkte auf der Unterseite
 
 
-def knob(more=0.0):
-    """Drehknopf: geschlitzte, federnde Hülse in der Mitte, die sich an die Achse anpasst. more = zusätzliche Luft im Durchmesser."""
+def knob(more=0.0, clamp=KNOB_CLAMP, dots=0):
+    """Drehknopf: Hülse aus zwei federnden Hälften, die die Achse zwischen sich einklemmen. Die eine Hälfte trägt die ganze Fläche
+    (Mitnahme), die andere drückt von hinten dagegen. more = Änderung von Bohrung und Fläche."""
     r, h = 8.0, KNOB_H
     k = cq.Workplane("XY").circle(r).extrude(h).faces(">Z").edges().chamfer(1.4).faces("<Z").edges().chamfer(0.5)
     for i in range(18):
         k = k.cut(cyl_z(r + 0.55, 0, 1.15, 2.0, h + 1).rotate((0, 0, 0), (0, 0, 1), i * 20))
     k = k.cut(cq.Workplane("XY").circle(4.6).workplane(offset=0.8).circle(5.4).loft().translate((0, 0, h - 0.8 + EPS)))
     d, f = KNOB_D + more, KNOB_FLAT + more
-    k = k.cut(cyl_z(0, 0, 5.5, -1, 10.4).cut(cyl_z(0, 0, 4.2, -2, 11)))                      # Ringspalt: die Hülse kann federn
-    for a in (45, 135):                                                                      # vier Schlitze, die Fläche bleibt ganz
-        k = k.cut(box(-5.0, 5.0, -0.5, 0.5, -1, 10.4).rotate((0, 0, 0), (0, 0, 1), a))
-    k = k.cut(cyl_z(0, 0, d / 2, -1, KNOB_BORE).intersect(box(-5, f - d / 2, -5, 5, -1, 20)))
-    k = k.cut(cyl_z(0, 0, d / 2, -1, KNOB_ROUND))
-    return k.cut(cone_z(0, 0, d, d + 1.4, -EPS, up=False))
+    k = k.cut(cyl_z(0, 0, 5.5, -1, KNOB_ROOT).cut(cyl_z(0, 0, 3.9, -2, 11)))                 # Ringspalt: die Hälften können federn
+    k = k.cut(box(-5.4, 5.4, -0.5, 0.5, -1, KNOB_ROOT))                                      # ein Schlitz quer, die Fläche (oben, +y) bleibt ganz
+    k = k.cut(box(-d / 2, d / 2, -0.5, 0.5, -1, KNOB_BORE))
+    bore = cyl_z(0, 0, d / 2, -2, KNOB_BORE).intersect(box(-5, 5, -5, f - d / 2, -3, 20)).union(cyl_z(0, 0, d / 2, -2, KNOB_ROUND))
+    bore = bore.union(cone_z(0, 0, d, d + 1.4, -EPS, up=False))
+    a = math.degrees(math.atan(clamp / KNOB_ROOT))
+    for sg in (1, -1):                               # jede Hälfte leicht zur Mitte geneigt, Drehpunkt an der Wurzel
+        c = bore.rotate((0, 0, KNOB_ROOT), (1, 0, KNOB_ROOT), -sg * a)
+        k = k.cut(c.intersect(box(-5, 5, min(0, 5 * sg), max(0, 5 * sg), -3, 20)))
+    for i in range(dots):
+        k = k.cut(cyl_z(0, 6.7, 0.65, -1, 0.6).rotate((0, 0, 0), (0, 0, 1), (i - (dots - 1) / 2) * 24))
+    return k
 
 
 def shaft():
     """Achse in den Koordinaten des Knopfs (Knopf liegt mit KNOB_AIR Abstand zur Wand)."""
     end = 18.0 - (3.0 - XO0) - KNOB_AIR              # 18 mm ab dem Gehäuse des Drehgebers (x = 3)
-    return cyl_z(0, 0, 2.375, -2, end - 9.0).union(cyl_z(0, 0, 2.375, -2, end).intersect(box(-5, 3.93 - 2.375, -5, 5, -5, 30)))
+    return cyl_z(0, 0, 2.375, -2, end - 9.0).union(cyl_z(0, 0, 2.375, -2, end).intersect(box(-5, 5, -5, 3.93 - 2.375, -5, 30)))
 
 
 # ============================================================== Platine als Klotzmodell (Kollisionsprüfung, Bilder)
@@ -770,8 +796,8 @@ def main():
         print(f"  {n}: Volumen {v.Volume() / 1000:.1f} cm³, gültig {v.isValid()}, Körper {len(p.solids().vals())}")
     ok = check(parts, dm)
     ok = check({"schraube_" + n: q for n, q in screws().items()}, dm) and ok
-    for n, m in (("drehknopf", 0.0), ("drehknopf_locker", 0.2)):
-        q = overlap(knob(m), shaft()); v = q.val().Volume() if q is not None else 0.0
+    for n, m in KNOBS[1:]:                           # ohne Vorspannung darf nichts klemmen (die enge Variante ist mit Absicht kleiner)
+        q = overlap(knob(m, 0.0), shaft()); v = q.val().Volume() if q is not None else 0.0
         if v > 0.05:
             ok = False
             print(f"  KOLLISION {n} ↔ Achse: {v:.2f} mm³")
@@ -786,10 +812,10 @@ def main():
         "tasten": flip(parts["tasten"]),
         "s1_kappe": parts["s1_kappe"].rotate((0, 0, 0), (0, 1, 0), -90),
         "tastenhalter": flip(parts["tastenhalter"]),
-        "drehknopf": knob(),
-        "drehknopf_locker": knob(0.2),
         "antennenklemme": flip(parts["antennenklemme"]),
     }
+    for i, (n, m) in enumerate(KNOBS):
+        pr[n] = knob(m, dots=i + 1)
     if CLIP:
         pr["clip"] = parts["clip"].rotate((0, 0, 0), (0, 1, 0), 90)
     if LOGO:
@@ -799,8 +825,8 @@ def main():
         cq.exporters.export(p, os.path.join(out, f"nr-bodypack-{n}.stl"), tolerance=0.02, angularTolerance=0.15)
         cq.exporters.export(p, os.path.join(out, f"nr-bodypack-{n}.3mf"), tolerance=0.02, angularTolerance=0.15)
     # STEP zum Weiterbearbeiten im CAD: jedes Teil einzeln, alle in Einbaulage (passen beim Import zusammen)
-    kn_l = knob().rotate((0, 0, 0), (0, 1, 0), -90).translate((XO0 - KNOB_AIR, ENC[0][0], -PCB_T - ENC_AXIS))
-    kn_r = knob().rotate((0, 0, 0), (0, 1, 0), 90).translate((XO1 + KNOB_AIR, ENC[1][0], -PCB_T - ENC_AXIS))
+    kn_l = knob(dots=2).rotate((0, 0, 0), (0, 1, 0), -90).translate((XO0 - KNOB_AIR, ENC[0][0], -PCB_T - ENC_AXIS))
+    kn_r = knob(dots=2).rotate((0, 0, 0), (0, 1, 0), 90).translate((XO1 + KNOB_AIR, ENC[1][0], -PCB_T - ENC_AXIS))
     cad = dict(parts); cad["drehknopf_links"] = kn_l; cad["drehknopf_rechts"] = kn_r
     if LOGO:
         cad["logo_einlage"] = logo(1)
