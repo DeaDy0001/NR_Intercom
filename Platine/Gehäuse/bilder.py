@@ -81,6 +81,7 @@ if __name__ == "__main__":
     scene("rueck", A, (-0.8, 0.55, -1.2), focus=(29.5, 60, -16), dist=340)
     scene("unten", A, (0.35, -1.0, 0.35), focus=(29.5, 20, -10), up=(0, 0, 1), dist=230)
     scene("klinke", A, (-0.25, -1.0, 0.45), focus=(38, -5, -13), up=(0, 0, 1), dist=125, cols={**HELL, "platine_klinke": (0.6, 0.45, 0.1)})
+    scene("clip", A, (1, -0.45, -0.75), focus=(29.5, 72, -34), up=(0, 1, 0.2), dist=215, cols=HELL)
     scene("knopf", ["drehknopf_links"], (1, -0.35, 0.45), focus=(-10, 97, -7), up=(0, 0, 1), dist=48, cols={"drehknopf_links": (0.45, 0.48, 0.52)}, size=(1000, 800))
     scene("seite", A, (1, 0, 0.0), focus=(29.5, 61.5, -14), up=(0, 0, 1), dist=320, size=(1500, 700), angle=28)
     scene("innen_rueck", ["rueckschale"], (-0.5, -0.7, 1.3), focus=(29.5, 60, -10), up=(0, 0.5, 1), dist=330, cols=HELL)

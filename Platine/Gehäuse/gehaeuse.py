@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NR Bodypack: parametrisches Gehäuse V5 (CadQuery).
+"""NR Bodypack: parametrisches Gehäuse V6 (CadQuery).
 
 Aufruf:  python gehaeuse.py [Ausgabeordner]
 Braucht: pip install cadquery
@@ -114,8 +114,12 @@ Z_HEAD3 = LID3_TIP - LID3_L
 # ---- Gürtelclip (eigenes Teil, 4 Schrauben 4 × 8 Senkkopf von innen durch die Rückwand)
 CLIP = True
 CLIP_W, CLIP_T, CLIP_GAP, CLIP_ARM = 30.0, 6.0, 5.5, 4.0    # Breite, Dicke der Platte, Spalt für den Gürtel, Dicke des Bügels
-CLIP_Y = (43.0, 110.0)
-CLIP_SCREWS = [(19.5, 56.0), (39.5, 56.0), (19.5, 98.0), (39.5, 98.0)]
+CLIP_SINK = 1.5         # so tief sitzt die Platte in der Rückwand (V5: 0), es bleiben 1,5 mm Wand
+CLIP_NOSE = 1.5         # engste Stelle unten an der Nase (V5: 3,6)
+CLIP_CLR = 0.3          # Luft der Platte in der Vertiefung, je Seite
+CLIP_Y = (35.5, 109.0, 116.5)       # unteres Ende, Ende des Spalts, oberes Ende
+# Schrauben an den Enden, wo kein Gürtel sitzt: unten ist die Platte dicker, oben ist der Clip massiv. So kommt 4 × 8 nirgends heraus.
+CLIP_SCREWS = [(19.5, 40.5), (39.5, 40.5), (19.5, 111.8), (39.5, 111.8)]
 
 # ---- Antenne: WLAN-Stabantenne, liegt rechts neben dem Akku auf dem Boden, hinter dem Drehgeber vorbei, ragt oben heraus
 ANT_D, ANT_DT, ANT_L = 10.2, 8.0, 109.0             # FOTO: Durchmesser unten / oben an der Klemme, Länge ohne Buchse
@@ -469,6 +473,8 @@ def back_shell(back):
     cut.append(cyl_z(*LID3, S3_HOLE / 2, Z_B - 1, 1))
     cut.append(cyl_z(*LID3, LID3_SINK / 2, Z_B - 1, Z_HEAD3 - (LID3_SINK - 6.0) / 2 + EPS))
     cut.append(cone_z(*LID3, S3_HOLE, LID3_SINK, Z_HEAD3 - (LID3_SINK - 6.0) / 2, up=False))
+    if CLIP:                                         # Vertiefung für die Platte des Clips
+        cut.append(box(PCB_W / 2 - CLIP_W / 2 - CLIP_CLR, PCB_W / 2 + CLIP_W / 2 + CLIP_CLR, CLIP_Y[0] - CLIP_CLR, CLIP_Y[2] + CLIP_CLR, Z_B_T - 1, Z_B_T + CLIP_SINK))
     if CLIP:                                         # Schrauben für den Clip: gehen frei durch, Senkköpfe innen bündig mit dem Boden
         for (x, y) in CLIP_SCREWS:
             cut.append(cyl_z(x, y, S4_HOLE / 2, Z_B - 1, Z_FLOOR_T + 1))
@@ -585,18 +591,19 @@ def logo(e):
 # ============================================================== Kleinteile
 def clip():
     """Gürtelclip: Platte + federnder Bügel, Seitenansicht (y, z) gezeichnet und in x ausgezogen. Auf der Seite liegend drucken."""
-    y0, y1 = CLIP_Y
-    z0 = Z_B_T; z1 = z0 - CLIP_T; z2 = z1 - CLIP_GAP; z3 = z2 - CLIP_ARM
-    ro = (CLIP_T + CLIP_GAP + CLIP_ARM) / 2
-    pts = [(y0, z0, 1.2), (y1 + 4, z0, 5.0), (y1 + 4, z3, 6.5), (y0 + 14, z3, 8.0), (y0 - 3, z3 - 3.0, 1.4), (y0 - 4, z3 + 0.4, 1.4),
-           (y0 + 6.5, z2 + 1.9, 2.0), (y0 + 15, z2, 4.0), (y1 - 1, z2, 2.6), (y1 - 1, z1, 2.6), (y0, z1, 2.0)]
+    y0, y1, y2 = CLIP_Y
+    z0 = Z_B_T + CLIP_SINK; z1 = z0 - CLIP_T; z2 = z1 - CLIP_GAP; z3 = z2 - CLIP_ARM
+    zp = Z_B_T - 6.0                                 # Platte unten bei den Schrauben: 6 mm vor der Rückwand
+    yn = 49.5                                        # Lage der Nase
+    pts = [(y0, z0, 1.2), (y2, z0, 1.2), (y2, z3, 6.5), (yn + 8, z3, 8.0), (yn - 9.5, z3 - 3.0, 1.4), (yn - 10.5, z3 + 0.4, 1.4),
+           (yn, z1 - CLIP_NOSE + 0.25, 2.0), (yn + 11, z2, 4.0), (y1, z2, 2.6), (y1, z1, 2.6), (yn - 2.5, z1, 1.5), (yn - 4.5, zp, 1.5), (y0, zp, 2.0)]
     c = rounded(pts).extrude(CLIP_W)                 # x → y, y → z, Auszug → x
     c = c.rotate((0, 0, 0), (0, 1, 0), 90).rotate((0, 0, 0), (1, 0, 0), 90)
     bb = c.val().BoundingBox()
     c = c.translate((PCB_W / 2 - (bb.xmin + bb.xmax) / 2, 0, 0))
     c = c.edges("<X or >X").chamfer(0.8)
     for (x, y) in CLIP_SCREWS:
-        c = c.cut(cyl_z(x, y, S4_PILOT / 2, z0 - 5.3, z0 + 1))
+        c = c.cut(cyl_z(x, y, S4_PILOT / 2, Z_B_T - 5.4, z0 + 1)).cut(cone_z(x, y, S4_PILOT, 6.6, z0 + EPS))   # Kegel frei: der Kopf klemmt die Wand
     return c
 
 

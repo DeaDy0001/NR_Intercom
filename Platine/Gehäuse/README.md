@@ -1,6 +1,6 @@
-# Gehäuse NR Bodypack (V5)
+# Gehäuse NR Bodypack (V6)
 
-Stand 26.12.2026. Passend zur Platine aus `Platine/Gerber/Gerber_PCB1_2026-12-01.zip` und zu den Fotos der bestückten Platine. V4 wurde gedruckt und anprobiert, V5 korrigiert Klinke und Drehknöpfe und ist noch nicht gedruckt.
+Stand 26.12.2026. Passend zur Platine aus `Platine/Gerber/Gerber_PCB1_2026-12-01.zip` und zu den Fotos der bestückten Platine. V4 wurde gedruckt und anprobiert, V5 korrigiert Klinke und Drehknöpfe, V6 versenkt den Gürtelclip. V5 und V6 sind noch nicht gedruckt.
 Ältere Versionen liegen in der Git-Historie (V4 in `cb0222a`, V1 in `b973dd8`).
 
 ![Front](bilder/front.png)
@@ -15,7 +15,19 @@ Außenmaße **66,0 × 134,9 × 45,8 mm** (B × L × T), an den Schultern 76 mm b
 
 ![Explosion](bilder/explo.png)
 
-## Was V5 gegenüber V4 ändert
+## Was V6 gegenüber V5 ändert
+
+| | V5 | V6 |
+|---|---|---|
+| Gürtelclip | Platte liegt auf der Rückwand | Platte sitzt **1,5 mm tief in der Rückwand**, der Clip steht 1,5 mm weniger vor |
+| Engste Stelle an der Nase | 3,6 mm | **1,5 mm**, der Clip klemmt auch bei dünnem Gürtel oder Hosenbund. Der Spalt für den Gürtel bleibt 5,5 mm. |
+| Schrauben des Clips | zwei davon im Bereich des Gürtels | ganz unten und ganz oben, wo der Clip dick ist. Weiter 4 Stück 4 × 8. |
+
+`rueckschale` und `clip` gehören zusammen: beide neu drucken, der alte Clip passt nicht in die Vertiefung.
+
+![Clip](bilder/clip.png)
+
+## Was V5 gegenüber V4 geändert hat
 
 | | V4 (gedruckt) | V5 |
 |---|---|---|
@@ -121,7 +133,7 @@ z. B. SolidWorks, Solid Edge, Fusion 360, FreeCAD, Onshape.
 | Teil | Stück | Material | Hinweis |
 |---|---|---|---|
 | `frontschale` | 1 | PETG oder ASA, dunkel | Front liegt auf dem Druckbett, keine Stützen |
-| `rueckschale` | 1 | wie Front | Rückwand liegt auf dem Druckbett, keine Stützen |
+| `rueckschale` | 1 | wie Front | Rückwand liegt auf dem Druckbett. **Stützen nur in der Vertiefung für den Clip** (1,5 mm hoch), sonst hängt die Decke dort durch. |
 | `antennenklemme` | 1 | wie Front | Gegenplatte für die Antenne, flache Seite auf dem Druckbett |
 | `clip` | 1 | PETG, ASA oder PA | liegt auf der Seite, damit die Schichten längs im Bügel laufen. Nicht aufrecht drucken, sonst bricht er. |
 | `logo_einlage` | 0–1 | weiß | Logo 0,6 mm tief für Mehrfarbdruck, liegt genau passend zur `frontschale` (beide zusammen in den Slicer laden). Ohne Mehrfarbdruck weglassen, dann ist das Logo vertieft. |
@@ -184,5 +196,5 @@ Drehgeber (Achse 5,5 mm unter der Platine), USB-C (versenkt), Lage aller Bauteil
   unter den Rändern der Akkuhalter. Bitte prüfen, ob die Schraubenköpfe dort Platz haben. Ohne diese Schrauben hält das Display nur
   über die Stiftleiste und den Rahmen der Front.
 - **Funk:** Der größte Teil der Antenne liegt neben den Akkus. Nach dem Zusammenbau mit `c5 status` den RSSI bei 15 und 25 mm Überstand vergleichen.
-- **Gürtelclip:** Spalt 5,5 mm, an der Nase 3,6 mm. Klemmkraft nach dem ersten Druck prüfen, Bügeldicke über `CLIP_ARM` ändern.
+- **Gürtelclip:** Spalt 5,5 mm, an der Nase 1,5 mm. Klemmkraft nach dem Druck prüfen, Engstelle über `CLIP_NOSE`, Bügeldicke über `CLIP_ARM` ändern.
 - **Vibrationsmotor:** Klebeplatz (Ring Ø 10) an der linken Innenwand der Rückschale.
