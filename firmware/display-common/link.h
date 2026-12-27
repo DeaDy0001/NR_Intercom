@@ -145,7 +145,7 @@ enum { COM_ST_OFF, COM_ST_NOWIFI, COM_ST_SEARCH, COM_ST_PIN, COM_ST_ONLINE, COM_
        COM_ST_REPLACED,   // ein anderes Bodypack hat uebernommen (com_msg = dessen Name)
        COM_ST_PAIR };     // Anlernen: holt die WLAN-Daten von der Box (com_pair, com_code)
 // Schritte beim Anlernen (com_pair_t im C5)
-enum { PAIR_NONE, PAIR_SEARCH, PAIR_SERVER, PAIR_WAIT, PAIR_REJECTED, PAIR_OLD };
+enum { PAIR_NONE, PAIR_SEARCH, PAIR_SERVER, PAIR_WAIT, PAIR_REJECTED, PAIR_OLD, PAIR_ERROR };
 
 esp_err_t link_init(void);
 void      link_get(c5_state_t *st);

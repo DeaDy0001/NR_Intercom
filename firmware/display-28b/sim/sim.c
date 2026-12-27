@@ -555,6 +555,7 @@ int main(int argc, char **argv)
         snprintf(st.wifi_ssid, sizeof(st.wifi_ssid), "%s", sv);
         st.com_pair = PAIR_REJECTED; run(300); shot("p4-anlernen-abgelehnt");
         st.com_pair = PAIR_OLD; run(300); shot("p5-anlernen-alt");
+        st.com_pair = PAIR_ERROR; snprintf(st.com_msg, sizeof(st.com_msg), "Server nimmt die Anfrage nicht an"); run(300); shot("p6-anlernen-fehler"); st.com_msg[0] = 0;
         st.com_pair = 0; st.wifi = false; st.com_state = COM_ST_NOWIFI; run(300);
     }
     st.wifi = true; st.com_state = COM_ST_ONLINE;

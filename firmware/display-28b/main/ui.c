@@ -1358,6 +1358,7 @@ static void pair_card(int y, int h)
     else if (p == PAIR_WAIT) { t1 = "Diesen Code an der Box zulassen"; t2 = ""; col = C_TEXT; }
     else if (p == PAIR_REJECTED) { t1 = "An der Box abgelehnt"; t2 = "Dort neu anlernen, wenn es ein Versehen war"; col = C_TALK; }
     else if (p == PAIR_OLD) { t1 = "Der Server kennt das Anlernen nicht"; t2 = "Bitte zuerst NR Connect aktualisieren"; col = C_WARN; }
+    else if (p == PAIR_ERROR) { t1 = c->com_msg; t2 = "Bodypack aus- und wieder einschalten"; col = C_WARN; }
     s_area = (rect_t){ RX, y, RW, h };
     if (gfx_visible(RX, y, RW, h)) {
         gfx_rrect(RX, y, RW, h, 22, C_SURF);
@@ -1369,7 +1370,7 @@ static void pair_card(int y, int h)
                 gfx_rrect(x0 + i * (w + g), y + 60, w, 78, 14, C_SURF3);
                 gfx_text_box(&font_xl, x0 + i * (w + g), y + 60 + (78 - font_xl.line_h) / 2, w, ALIGN_CENTER, d, C_ACCENT);
             }
-        } else if (p == PAIR_REJECTED || p == PAIR_OLD) {
+        } else if (p >= PAIR_REJECTED) {
             gfx_arc(DISP_W / 2, y + 98, 34, 4, 0, 360, col);
             icon_cross(DISP_W / 2, y + 98, 11, 4, col);
         } else {

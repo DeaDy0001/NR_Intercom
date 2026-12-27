@@ -27,6 +27,7 @@ typedef enum {
     PAIR_WAIT,         // Code steht an der Box, wartet auf "Zulassen"
     PAIR_REJECTED,     // an der Box abgelehnt
     PAIR_OLD,          // Server kennt das Anlernen nicht
+    PAIR_ERROR,        // Server nimmt die Anfrage nicht an (siehe msg)
 } com_pair_t;
 
 #define COM_MAX_CH   16

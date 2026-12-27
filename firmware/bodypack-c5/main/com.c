@@ -256,7 +256,7 @@ int com_discover(com_server_t *out, int max, int ms)
 
     // Rueckfall: Server antwortet (noch) nicht auf die Suche -> mDNS-Namen von NR_Com fragen und
     // direkt am Gateway nachsehen (Port: eingestellt, 3002 = SSL an, 3000 = SSL aus)
-    if (n == 0 && max > 0) {
+    if (n == 0 && max > 0 && !net_in_setup()) {            // im Anlern-Netz ist die Namensaufloesung gesperrt und kostet nur Zeit
         char ip[16];
         if (resolve("nr-com.local", ip)) {
             const uint16_t ports[3] = { g_set.com_port, 3002, 3000 };
@@ -1097,7 +1097,8 @@ static bool login(const char *ip, uint16_t *rtp_port)
 static void set_pair(com_pair_t p)
 {
     static const char *const MSG[] = { "", "An der Box Bodypacks anlernen antippen", "Suche Connect Server",
-                                       "Code an der Box zulassen", "An der Box abgelehnt", "Server kennt das Anlernen nicht" };
+                                       "Code an der Box zulassen", "An der Box abgelehnt", "Server kennt das Anlernen nicht",
+                                       "Server nimmt die Anfrage nicht an" };
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_st.pair = (uint8_t)p;
     if (!s_st.code[0]) snprintf(s_st.code, sizeof(s_st.code), "%04lu", (unsigned long)(esp_random() % 10000));
@@ -1173,7 +1174,10 @@ static void pair_step(void)
         nap(5000);
     } else {                                               // 429 = zu viele oder zu schnell, sonst Server weg
         if (st <= 0) have = false;
-        else if (st != 429) ESP_LOGW(TAG, "Anlernen: HTTP %d %.80s", st, resp);
+        else if (st != 429) {
+            ESP_LOGW(TAG, "Anlernen: HTTP %d %.80s", st, resp);
+            set_pair(PAIR_ERROR);
+        }
         nap(2000);
     }
 }

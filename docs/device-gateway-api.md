@@ -365,10 +365,14 @@ sucht dieses Netz von selbst, wenn kein WLAN gespeichert ist, oder nach **Netzwe
 - `202 {"pending":true}` wartet auf „Zulassen“ · `200 {"ssid":"NR-Intercom","password":"…"}` zugelassen (bei Wiederholung noch einmal)
 - `403 {"error":"rejected"}` abgelehnt · `403 {"error":"closed"}` Anlernen ist nicht aktiv · `429 {"error":"busy"}` später weiterfragen
 - SSID (1–32) und Passwort (8–63) sind ASCII. Das Gerät speichert beides und stellt den Server auf „automatisch“.
+- `400`: Angabe fehlerhaft, oder `deviceId` ist nicht die MAC, die laut Adressvergabe zur Adresse gehört. `429` kommt auch, wenn
+  dieselbe `deviceId` von zwei Adressen fragt.
+- Aus `NR-Setup` sind nur DHCP, UDP 3010 und der HTTP-Port des Gateways erreichbar, kein DNS, kein Ping. Server ab NetRock-Com `ddc21ed`.
 
 ### Funkwerte in `GET /device/v1/state`
 Das Gerät hängt an: `&rssi=-61&ch=36&ap=a1b2c3d4e5f6&roams=3&loss=0.4` (dBm, Kanal, BSSID klein ohne Doppelpunkte, Zahl der
-Wechsel, Paketverlust in %). Was unbekannt ist, fehlt. `loss` kommt nur, wenn seit dem letzten Mal mindestens 100 Pakete ankamen.
+Wechsel, Paketverlust in %). Was unbekannt ist, fehlt. `loss` kommt nur, wenn seit dem letzten Mal mindestens 100 Pakete ankamen. Ohne `rssi`
+übernimmt der Server die übrigen Werte nicht.
 
 ### `POST /device/v1/survey`  (Funk einmessen)
 Steht in `/state` oben neben `rev` das Feld `"survey": 7`, hört das Gerät alle 5-GHz-Kanäle (36–140) einzeln ab (ca. 3,5 s,
