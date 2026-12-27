@@ -110,6 +110,7 @@ Ein AP-Funkkanal schafft mit 10-ms-Paketen zuverlässig etwa **12–15 Bodypacks
 - **Kanalbreite 20 MHz**: Das gibt mehr Kanäle und robustere Verbindungen. Sprache braucht keine Bandbreite.
 - **DFS:** Erkennt der AP ein Radar, muss er den Kanal verlassen und zuerst ca. 60 s auf dem neuen Kanal prüfen.
   Wenn jeder Ort von zwei APs abgedeckt ist, wechseln die Bodypacks einfach zum anderen AP.
+- **Drinnen 36–48 nehmen.** DFS-Kanäle darf das Bodypack nur lauschend absuchen, das dauert je Kanal ca. dreimal so lang.
 - Kanäle **fest einstellen**. Automatische Kanalwechsel und „Optimierung“ während Shows ausschalten.
 
 ## 4. Empfohlene Hardware
@@ -138,11 +139,12 @@ Ziel: Wi-Fi 6 oder 7, zentrale Verwaltung (Controller), **schnelles Roaming (802
 | Einstellung | Wert |
 |---|---|
 | SSID | eigene, z. B. `NR-Intercom`, **nur 5 GHz** (2,4 und 6 GHz aus) |
-| Sicherheit | WPA2-PSK (AES) oder WPA2/WPA3-gemischt |
+| Sicherheit | **WPA2-PSK (AES)**. WPA3 macht jeden Wechsel langsamer |
 | Kanalbreite | 20 MHz |
 | Kanäle | fest, nicht überlappend (z. B. AP1 = 36, AP2 = 44, AP3 = 40 bzw. 100/108/116 draußen) |
 | Sendeleistung | mittel (ca. 14–17 dBm), gleich auf allen APs |
 | Roaming | **802.11r (Fast Roaming), 802.11k, 802.11v an** |
+| Minimum RSSI (UniFi) | **aus**. Sonst wirft der AP das Bodypack hinaus, bevor es selbst wechselt |
 | Mindest-Datenrate | 12–24 Mbit/s (alte, langsame Raten aus) |
 | WMM / QoS | an (Sprachpakete werden bevorzugt) |
 | DTIM | 1 |
@@ -156,7 +158,8 @@ Ziel: Wi-Fi 6 oder 7, zentrale Verwaltung (Controller), **schnelles Roaming (802
 
 - WLAN-Stromsparmodus **aus** (sonst bis 100 ms zusätzliche Verzögerung)
 - Sprachpakete als **Voice** markieren (DSCP EF → WMM AC_VO)
-- **Roaming** mit 802.11k/v/r. Die Firmware wechselt rechtzeitig zum besseren AP, nicht erst bei Verbindungsabbruch.
+- **Roaming** mit 802.11k/v/r. Ab −67 dBm sucht das Bodypack selbst nach einem besseren AP (auf den Kanälen, die der AP nennt)
+  und wechselt, wenn er 8 dB stärker ist. Die IP-Adresse bleibt dabei erhalten. Details: `firmware/bodypack-c5/README.md`, Test 3b.
 - Opus mit **FEC** und **Paketverlust-Verschleierung**: Einzelne verlorene Pakete hört man nicht.
 - **Funk-Messmodus** am Display (Signalstärke, AP, Kanal, Verlust, Latenz)
 - Externe Antenne per Software aktivieren (ESP32-C5-Zero: Antennen-Umschalter auf GP26)

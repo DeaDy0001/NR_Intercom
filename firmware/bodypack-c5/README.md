@@ -201,6 +201,20 @@ ant ext        dann: status
 Mit angeschlossener externer Antenne muss `ant ext` das deutlich bessere Signal zeigen.
 Ist es umgekehrt, ist der Pegel vertauscht: In `menuconfig` unter **NR Bodypack → Pegel für externe Antenne** auf 0 stellen.
 
+### Test 3b: Wechsel zwischen Access Points (Roaming)
+```text
+roam                       Zustand: Signal, bekannte Kanaele, andere APs, Dauer des letzten und laengsten Wechsels
+roam now                   sofort zum besten anderen AP wechseln (zum Testen)
+roam off                   nicht von selbst wechseln (bleibt gespeichert), "roam on" = wieder an
+```
+So arbeitet es (`main/roam.c` entscheidet, `main/net.c` fuehrt aus):
+- Ab **-67 dBm** hoert das Bodypack einzelne Kanaele kurz ab (40 ms, DFS-Kanaele 115 ms), ab **-75 dBm** schneller.
+  Bei gutem Signal lernt es die Umgebung nur in Sprechpausen kennen. Mit einem einzigen AP sucht es nur noch alle 20 s.
+- Es wechselt, wenn der andere AP **8 dB** besser ist (unter -75 dBm: 5 dB).
+- Kanaele der anderen APs kommen aus der Nachbarliste des AP (802.11k) und werden gespeichert.
+- Beim Wechsel **bleibt die IP-Adresse**, Ton und Anmeldung laufen weiter. Mit 802.11r ist der Schluessel schon ausgehandelt.
+- Faellt ein AP aus, geht es direkt zum naechsten bekannten statt alle Kanaele abzusuchen.
+
 ### Test 4a: Opus lokal (ohne Netz)
 ```text
 rtp 127.0.0.1 5004         Pakete an sich selbst schicken (Opus-Encoder -> Decoder)

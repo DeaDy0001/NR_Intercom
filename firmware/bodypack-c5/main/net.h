@@ -13,17 +13,22 @@ typedef struct {
     bool     band_5g;
     uint32_t disconnects;
     uint32_t roams;
+    uint32_t roam_ms;     // Dauer des letzten Wechsels
 } net_info_t;
 
 esp_err_t net_init(void);
-esp_err_t net_connect(void);
+esp_err_t net_connect(void);              // nutzt g_set.ssid / g_set.pass / g_set.band
 void      net_stop(void);                 // Funk aus (Geraet ausgeschaltet, laedt nur noch)
 void      net_kick(void);                 // Sicherheitsnetz: Verbindungsversuch neu anstossen
-void      net_remember(void);             // Kanal des WLANs merken: der naechste Start sucht zuerst dort          // nutzt g_set.ssid / g_set.pass / g_set.band
+void      net_remember(void);             // Kanal des WLANs merken: der naechste Start sucht zuerst dort
 void      net_get_info(net_info_t *info);
 bool      net_is_connected(void);
 void      net_set_antenna(bool external);
 void      net_scan(void);
+void      net_roam_start(void);           // ab jetzt Umgebung abhoeren und zum besseren AP wechseln
+void      net_roam_set(bool on);          // dauerhaft an/aus
+void      net_roam_now(void);             // Test: zum besten anderen AP wechseln
+void      net_roam_print(void);
 
 typedef struct {
     char    ssid[33];

@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -51,3 +52,4 @@ void      rtp_codec_changed(void);   // nach Aenderung von Codec/Bitrate/Komplex
 void      rtp_set_target(const char *ip, uint16_t port);   // Ziel zur Laufzeit (Intercom), ohne Speichern
 void      rtp_target_str(char *out, int max);          // aktuelles Ziel "ip:port" oder "-"
 uint32_t  rtp_get_ssrc(void);
+bool      rtp_rx_quiet(void);        // gerade kommt kein Ton an (nur Stille-Pakete oder gar nichts)

@@ -250,6 +250,11 @@ static void encode_and_send(int16_t *pcm, int frame)
     if (r > 0) { s_st.tx_packets++; s_st.tx_bytes += r; }
 }
 
+bool rtp_rx_quiet(void)
+{
+    return s_dec_idle || esp_timer_get_time() - s_rx_last_us > 300000;
+}
+
 // ---------------------------------------------------------------- Empfangen
 static void rx_task(void *arg)
 {

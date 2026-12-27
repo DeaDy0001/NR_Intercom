@@ -91,6 +91,7 @@ void app_main(void)
     ESP_ERROR_CHECK(net_init());
     ESP_ERROR_CHECK(rtp_init());
     if (ota_init() != ESP_OK) ESP_LOGW(TAG, "Update ueber WLAN nicht verfuegbar");
+    net_roam_start();                               // im Update-Modus nicht: dort stoert jede Luecke die Uebertragung
     keymap_init();
     if (com_init() != ESP_OK) ESP_LOGW(TAG, "Intercom-Client nicht gestartet");
     ESP_ERROR_CHECK(buttons_init());                      // nach com_init: die Tasten fragen dort ihre Belegung ab

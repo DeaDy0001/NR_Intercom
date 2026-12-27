@@ -54,8 +54,8 @@ void console_print_status(void)
                ni.ssid, ni.ip, ni.band_5g ? "5 GHz" : "2,4 GHz", ni.channel, ni.rssi,
                ni.bssid[0], ni.bssid[1], ni.bssid[2], ni.bssid[3], ni.bssid[4], ni.bssid[5]);
     }
-    printf("\n       Abbrueche %lu, AP-Wechsel %lu, Antenne %s\n", (unsigned long)ni.disconnects,
-           (unsigned long)ni.roams, g_set.ant_ext ? "extern" : "intern");
+    printf("\n       Abbrueche %lu, AP-Wechsel %lu (letzter %lu ms), Antenne %s\n", (unsigned long)ni.disconnects,
+           (unsigned long)ni.roams, (unsigned long)ni.roam_ms, g_set.ant_ext ? "extern" : "intern");
     printf("Geraet: %s\n", hw_is_board() ? "Traegerplatine (Details: 'platine')" : "Testaufbau");
     printf("Codec: %s %s (I2C SDA=GP%d, SCL=GP%d, %lu kHz), Schreibfehler %lu, Wiederholungen %lu\n", codec_name(),
            codec_present() ? "gefunden + eingestellt" : "NICHT gefunden",
@@ -134,6 +134,14 @@ static int cmd_wifi(int argc, char **argv)
     strlcpy(g_set.pass, argc > 2 ? argv[2] : "", sizeof(g_set.pass));
     save();
     net_connect();
+    return 0;
+}
+
+static int cmd_roam(int argc, char **argv)
+{
+    if (argc > 1 && !strcmp(argv[1], "now")) { net_roam_now(); return 0; }
+    if (argc > 1) net_roam_set(!strcmp(argv[1], "on"));
+    net_roam_print();
     return 0;
 }
 
@@ -646,6 +654,7 @@ void console_cmds_register(void)
         { .command = "wifi",    .help = "WLAN setzen: wifi <ssid> [passwort]", .func = cmd_wifi },
         { .command = "band",    .help = "WLAN-Band: band auto|5g|2g", .func = cmd_band },
         { .command = "ant",     .help = "Antenne: ant ext|int", .func = cmd_ant },
+        { .command = "roam",    .help = "Wechsel zwischen Access Points: roam | roam on|off | roam now", .func = cmd_roam },
         { .command = "scan",    .help = "WLAN-Netze in der Umgebung anzeigen", .func = cmd_scan },
         { .command = "mode",    .help = "Audio-Modus: mode off|loop|tone|rtp", .func = cmd_mode },
         { .command = "mic",     .help = "Mikrofon: mic board|jack|both [pga_db] [boost 0..3]", .func = cmd_mic },
