@@ -353,6 +353,32 @@ Fehler: `400 {"error":"pin-taken"}` (PIN schon vergeben), `400 {"error":"pin"}` 
 nicht selbst ändern), `401` (Token unbekannt). Nach einer neuen PIN oder einem neuen Passwort bleibt die Sitzung
 bestehen; das Gerät merkt sich die neuen Werte für den nächsten Login. Ein Name ändert auch `user` in `/state`.
 
+### `POST /device/v1/pair`  (Anlernen: WLAN-Daten holen, ohne Anmeldung)
+Bodypacks bekommen SSID und Passwort von der Box, ohne WLAN-Suche und Eingabe. Solange an der Box „Bodypacks anlernen“ läuft
+(5 min), senden die Access Points zusätzlich `NR-Setup` (2,4 GHz, nur WPA3-SAE, Passwort `nr-setup-bodypack`). Das Gerät
+sucht dieses Netz von selbst, wenn kein WLAN gespeichert ist, oder nach **Netzwerk → An der Box anlernen**. Dort findet es den Server
+über UDP 3010 und fragt jede Sekunde:
+```json
+{ "deviceId": "3cdc758b081c", "deviceName": "Bodypack 081c", "version": "82982de", "code": "0471" }
+```
+- `code`: genau 4 Ziffern, bei jedem Start neu gewürfelt, steht auch am Display. Die Freigabe gilt für `deviceId` + `code`.
+- `202 {"pending":true}` wartet auf „Zulassen“ · `200 {"ssid":"NR-Intercom","password":"…"}` zugelassen (bei Wiederholung noch einmal)
+- `403 {"error":"rejected"}` abgelehnt · `403 {"error":"closed"}` Anlernen ist nicht aktiv · `429 {"error":"busy"}` später weiterfragen
+- SSID (1–32) und Passwort (8–63) sind ASCII. Das Gerät speichert beides und stellt den Server auf „automatisch“.
+
+### Funkwerte in `GET /device/v1/state`
+Das Gerät hängt an: `&rssi=-61&ch=36&ap=a1b2c3d4e5f6&roams=3&loss=0.4` (dBm, Kanal, BSSID klein ohne Doppelpunkte, Zahl der
+Wechsel, Paketverlust in %). Was unbekannt ist, fehlt. `loss` kommt nur, wenn seit dem letzten Mal mindestens 100 Pakete ankamen.
+
+### `POST /device/v1/survey`  (Funk einmessen)
+Steht in `/state` oben neben `rev` das Feld `"survey": 7`, hört das Gerät alle 5-GHz-Kanäle (36–140) einzeln ab (ca. 3,5 s,
+der Ton hat dabei Lücken) und antwortet einmal je Nummer:
+```json
+{ "token": "…", "id": 7, "nets": [[36,-55,80,0],[44,-71,20,1]] }
+```
+Je Netz: Hauptkanal, dBm, Breite in MHz (0 = unbekannt), 1 = eigene SSID (das gespeicherte WLAN oder `NR-Setup`). Höchstens die
+40 stärksten, `nets` darf leer sein. Antwort `200 {"ok":true}`, `401` wie bei `/state`.
+
 ### `POST /device/v1/logout`
 `{ "token": "…" }` → `200 {"ok":true}`. Räumt auf wie ein Socket-Disconnect.
 Am Display „Abmelden“: das Gerät meldet sich ab, vergisst PIN und Passwort und wartet auf eine neue PIN.

@@ -293,6 +293,7 @@ void link_login_force(void)
     printf("  -> FORCE\n");
     st.com_state = COM_ST_ONLINE; st.com_msg[0] = 0;
 }
+void link_pair(bool on) { printf("  -> PAIR %d\n", on); st.com_state = on ? COM_ST_PAIR : COM_ST_NOWIFI; st.com_pair = PAIR_SEARCH; }
 void link_logout(void)
 {
     printf("  -> LOGOUT\n");
@@ -527,8 +528,8 @@ int main(int argc, char **argv)
     drag(240, 480, 240, 140); shot("06-audio-unten");
     tap(420, 600); tap(240, 146); shot("07-netz");          // System -> Netzwerk
     drag(240, 480, 240, 100); shot("08-netz-unten");
-    drag(240, 200, 240, 500);
-    tap(240, 378);                                  // WLAN waehlen
+    drag(240, 200, 240, 600); drag(240, 200, 240, 600);
+    tap(240, 389);                                  // WLAN waehlen
     shot("09-wlan-suche");
     scanning = false; run(300); shot("10-wlan-liste");
     tap(240, 180);                                  // erstes Netz -> Passwort
@@ -545,6 +546,17 @@ int main(int argc, char **argv)
 
     st.com_state = COM_ST_SEARCH; run(300); shot("16-suche-server");
     st.wifi = false; st.com_state = COM_ST_NOWIFI; run(300); shot("17-kein-wlan");
+    {
+        char sv[33]; snprintf(sv, sizeof(sv), "%s", st.wifi_ssid);
+        snprintf(st.com_code, sizeof(st.com_code), "0471");
+        st.com_state = COM_ST_PAIR; st.com_pair = PAIR_SEARCH; st.wifi_ssid[0] = 0; run(300); shot("p1-anlernen-suche");
+        st.com_pair = PAIR_SERVER; st.wifi = true; run(300); shot("p2-anlernen-server");
+        st.com_pair = PAIR_WAIT; run(300); shot("p3-anlernen-code");
+        snprintf(st.wifi_ssid, sizeof(st.wifi_ssid), "%s", sv);
+        st.com_pair = PAIR_REJECTED; run(300); shot("p4-anlernen-abgelehnt");
+        st.com_pair = PAIR_OLD; run(300); shot("p5-anlernen-alt");
+        st.com_pair = 0; st.wifi = false; st.com_state = COM_ST_NOWIFI; run(300);
+    }
     st.wifi = true; st.com_state = COM_ST_ONLINE;
     st.chg = 1; st.ichg_ma = 1300; run(4500); tap(430, 26); run(200); shot("17b-laedt");
     st.chg = 4; st.ichg_ma = 0; run(400); shot("17c-laden-gesperrt");

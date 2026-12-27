@@ -134,7 +134,7 @@ static int cmd_wifi(int argc, char **argv)
     strlcpy(g_set.ssid, argv[1], sizeof(g_set.ssid));
     strlcpy(g_set.pass, argc > 2 ? argv[2] : "", sizeof(g_set.pass));
     save();
-    net_connect();
+    net_setup(false);
     return 0;
 }
 
@@ -525,7 +525,11 @@ static int cmd_com(int argc, char **argv)
         for (int i = 0; com_get_out(i, &out); i++)
             printf("  Aus %2d %-24s %s Lautst. %3d%%%s%s%s\n", i, out.name, out.talk ? "TALK" : "    ", out.vol,
                    ST[out.st > 2 ? 1 : out.st], out.busy[0] ? "  es spricht: " : "", out.busy);
-        printf("com find | com server auto | com on|off | com server <name/ip> [port] | com pin <pin> | com join|leave|talk|untalk <nr> | com vol <nr> <0..100>\n");
+        printf("com find | com pair on|off | com server auto | com on|off | com server <name/ip> [port] | com pin <pin> | com join|leave|talk|untalk <nr> | com vol <nr> <0..100>\n");
+        return 0;
+    }
+    if (!strcmp(argv[1], "pair")) {                      // WLAN-Daten von der Box holen
+        com_pair(argc < 3 || strcmp(argv[2], "off"));
         return 0;
     }
     if (!strcmp(argv[1], "find")) {

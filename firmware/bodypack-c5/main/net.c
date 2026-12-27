@@ -21,6 +21,7 @@
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 
 static const char *TAG = "net";
 
@@ -57,6 +58,7 @@ esp_err_t esp_wifi_internal_issue_disconnect(uint8_t reason_code);
 #define ROAM_MAX_MS   2000         // so lange darf ein Wechsel dauern
 #define TRY_MAX_MS    12000        // Verbindungsversuch ohne Ergebnis: neuer Versuch
 #define SCAN_MAX_MS   3000
+#define SETUP_GAP_MS  1500         // Pause zwischen zwei Suchen nach dem Anlern-Netz
 #define SEC_MS        1000
 
 // Zuletzt benutzter Kanal: alle 5-GHz-Kanaele abzusuchen dauert mehrere Sekunden (DFS-Kanaele nur lauschend).
@@ -68,9 +70,13 @@ static last_t s_last;
 static volatile bool s_off;        // net_stop(): nicht mehr verbinden
 static volatile bool s_busy;       // net_connect() stellt gerade um: Ereignisse der alten Verbindung nicht beantworten
 static volatile bool s_scanning;   // Netzliste fuer das Display: nicht dazwischen verbinden
+static volatile bool s_setup_req;  // Anlernen gewuenscht (Display), auch wenn schon ein WLAN gespeichert ist
+static volatile bool s_setup;      // gerade im Anlern-Netz der Box (oder auf der Suche danach) statt im eigenen WLAN
+static SemaphoreHandle_t s_conn_lock;
 static volatile bool s_roam_on;    // Umgebung abhoeren und von selbst wechseln (nicht im Update-Modus)
 static bool s_quick;               // erster Versuch auf dem gemerkten Kanal
 static bool s_assoc;               // mit einem AP verbunden
+static bool s_trying;              // Verbindungsversuch laeuft
 static bool s_netif_up, s_ip_ok;   // IP-Schicht laeuft / hat eine Adresse
 static int  s_step;                // Versuche seit dem Abbruch
 static int64_t s_t_drop, s_t_try, s_t_roam, s_t_save;    // ms, 0 = nicht aktiv
@@ -86,10 +92,28 @@ static int64_t s_t_scan;
 
 static int64_t ms(void) { return esp_timer_get_time() / 1000; }
 
+// Anlern-Netz: Die Box sendet es nur, solange dort "Bodypacks anlernen" laeuft. Der Schluessel ist kein Geheimnis: WPA3
+// verschluesselt trotzdem fuer jeden einzeln, und das richtige Passwort gibt es erst nach dem Zulassen an der Box.
+#define SETUP_SSID "NR-Setup"
+#define SETUP_PASS "nr-setup-bodypack"
+#define SETUP_MASK 0xFFF80000u     // nur 2,4 GHz (Bits wie in roam.c)
+
+static const char *cur_ssid(void) { return s_setup ? SETUP_SSID : g_set.ssid; }
+
 static void sta_config(wifi_config_t *wc)
 {
     memset(wc, 0, sizeof(*wc));
-    strlcpy((char *)wc->sta.ssid, g_set.ssid, sizeof(wc->sta.ssid));
+    // ohne strlcpy: 32 Zeichen sind erlaubt und haben dann kein Ende-Zeichen
+    memcpy(wc->sta.ssid, cur_ssid(), strnlen(cur_ssid(), sizeof(wc->sta.ssid)));
+    if (s_setup) {
+        strlcpy((char *)wc->sta.password, SETUP_PASS, sizeof(wc->sta.password));
+        wc->sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+        wc->sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+        wc->sta.threshold.authmode = WIFI_AUTH_WPA3_PSK;  // nichts Schwaecheres mit demselben Namen
+        wc->sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+        wc->sta.pmf_cfg.capable = wc->sta.pmf_cfg.required = true;
+        return;
+    }
     strlcpy((char *)wc->sta.password, g_set.pass, sizeof(wc->sta.password));
     wc->sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     wc->sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;      // staerksten AP waehlen
@@ -111,7 +135,7 @@ static void save_last(void)
 void net_remember(void)
 {
     wifi_ap_record_t ap;
-    if (!s_connected || esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return;
+    if (s_setup || !s_connected || esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return;
     if (s_last.channel == ap.primary && !strcmp(s_last.ssid, g_set.ssid)) return;
     memset(s_last.ssid, 0, sizeof(s_last.ssid));
     strlcpy(s_last.ssid, g_set.ssid, sizeof(s_last.ssid));
@@ -176,13 +200,14 @@ static void try_connect(const uint8_t *bssid, uint8_t ch, bool first_ok)
     s_t_try = ms();
     esp_err_t e = esp_wifi_set_config(WIFI_IF_STA, &wc);
     if (e == ESP_OK) e = esp_wifi_connect();
+    s_trying = e == ESP_OK;
     if (e != ESP_OK) ESP_LOGW(TAG, "Verbindungsversuch: %s", esp_err_to_name(e));
 }
 
 // Auftrag an den Treiber, einen Kanal (oder alle bekannten) kurz nach unserer SSID abzuhoeren
 static bool scan(scan_kind_t kind, uint8_t ch, uint32_t mask)
 {
-    wifi_scan_config_t sc = { .ssid = (uint8_t *)g_set.ssid, .channel = ch, .scan_type = WIFI_SCAN_TYPE_ACTIVE };
+    wifi_scan_config_t sc = { .ssid = (uint8_t *)cur_ssid(), .channel = ch, .scan_type = WIFI_SCAN_TYPE_ACTIVE };
     sc.scan_time.active.min = 20;
     sc.scan_time.active.max = 40;
     sc.scan_time.passive = 115;                           // etwas mehr als ein Beacon-Abstand (102 ms)
@@ -212,8 +237,9 @@ static void scan_finished(void)
     wifi_ap_record_t ap, top = { 0 };
     bool have = false;
     while (esp_wifi_scan_get_ap_record(&ap) == ESP_OK) {
-        if (strcmp((char *)ap.ssid, g_set.ssid)) continue;
-        if (g_set.pass[0] ? (ap.authmode < WIFI_AUTH_WPA2_PSK || ap.authmode == WIFI_AUTH_WPA2_ENTERPRISE)
+        if (strcmp((char *)ap.ssid, cur_ssid())) continue;
+        if (s_setup ? ap.authmode != WIFI_AUTH_WPA3_PSK
+            : g_set.pass[0] ? (ap.authmode < WIFI_AUTH_WPA2_PSK || ap.authmode == WIFI_AUTH_WPA2_ENTERPRISE)
                           : ap.authmode != WIFI_AUTH_OPEN) continue;
         roam_seen(ap.bssid, ap.primary, ap.rssi, now);
         if (roam_banned(ap.bssid, now)) ap.rssi -= 40;    // nur, wenn sonst keiner da ist
@@ -224,7 +250,9 @@ static void scan_finished(void)
     if (kind == SC_LOOK) {
         roam_scan_done(s_scan_ch, now);
     } else if (kind == SC_RECOVER && !s_assoc && !s_scanning && !s_busy && !s_off) {
+        s_t_try = now;
         if (have) try_connect(top.bssid, top.primary, false);
+        else if (s_setup) return;                         // Box lernt gerade nicht an: gleich noch einmal suchen (tick)
         else try_connect(NULL, 0, false);
     }
 }
@@ -232,9 +260,13 @@ static void scan_finished(void)
 // Keine Verbindung: der Reihe nach ein AP, der eben noch gut zu hoeren war, dann die bekannten Kanaele, dann alles
 static void reconnect(void)
 {
-    if (s_busy || s_off || s_scanning || s_scan != SC_NONE || s_assoc || !g_set.ssid[0]) return;
+    if (s_busy || s_off || s_scanning || s_scan != SC_NONE || s_assoc || !cur_ssid()[0]) return;
     const int step = s_step++;
     s_t_try = ms();
+    if (s_setup) {
+        scan(SC_RECOVER, 0, SETUP_MASK);
+        return;
+    }
     if (step == 0) {
         const roam_cand_t *c = roam_best(ms(), 15000);
         if (c) {
@@ -290,14 +322,14 @@ static void tick(void)
             s_t_try = now - TRY_MAX_MS + SEC_MS;          // falls nicht: in 1 s selbst
         }
         if (s_netif_up && !s_t_roam && now - s_t_drop > KEEP_IP_MS) netif_link(false);
-        if (!s_t_roam && s_scan == SC_NONE && now - s_t_try > TRY_MAX_MS) reconnect();
+        if (!s_t_roam && s_scan == SC_NONE && now - s_t_try > (s_setup && !s_trying ? SETUP_GAP_MS : TRY_MAX_MS)) reconnect();
         return;
     }
     if (n % 2 == 0) {
         wifi_ap_record_t ap;
         if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) roam_rssi(ap.rssi);
     }
-    if (!s_roam_on || s_last.roam_off || s_scanning || s_scan != SC_NONE || !s_ip_ok) return;
+    if (!s_roam_on || s_setup || s_last.roam_off || s_scanning || s_scan != SC_NONE || !s_ip_ok) return;
     const roam_cand_t *c = roam_pick(now);
     if (c) { roam_to(c); return; }
     if (esp_get_free_heap_size() < 10000) return;          // RAM knapp: nicht auch noch suchen
@@ -326,6 +358,7 @@ static void on_connected(const wifi_event_sta_connected_t *ev)
     if (other && (s_last_bssid[0] | s_last_bssid[1] | s_last_bssid[2])) s_roams++;
     memcpy(s_last_bssid, ev->bssid, 6);
     s_assoc = true;
+    s_trying = false;
     s_step = 0;
     s_quick = false;
     if (s_t_roam || (s_netif_up && s_t_drop)) {
@@ -344,7 +377,7 @@ static void on_connected(const wifi_event_sta_connected_t *ev)
 static void on_disconnected(const wifi_event_sta_disconnected_t *ev)
 {
     const bool was = s_assoc;
-    s_assoc = false;
+    s_assoc = s_trying = false;
     if (s_off || s_busy) {
         s_connected = false;
         s_t_roam = 0;
@@ -367,6 +400,7 @@ static void on_disconnected(const wifi_event_sta_disconnected_t *ev)
     if (s_scanning) return;                               // net_scan_list verbindet danach selbst wieder
     ESP_LOGW(TAG, "getrennt (Grund %d), verbinde neu ...", ev->reason);
     if (s_quick) { s_quick = false; s_step = 1; }          // erster Versuch war schon gezielt: jetzt alle Kanaele
+    if (s_setup && !was) { s_t_try = ms(); return; }       // abgelehnt oder weg: nach einer Pause weiter (tick)
     reconnect();
 }
 
@@ -381,6 +415,13 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
             s_t_roam = 0;
             s_step = 0;
             s_scan = SC_NONE;
+            s_trying = false;
+            if (s_setup) {
+                roam_reset(0, true, false);
+                s_quick = false;
+                if (!s_off) reconnect();
+                return;
+            }
             const bool g5 = g_set.band != BAND_2G, g2 = g_set.band != BAND_5G;
             const bool same = g_set.ssid[0] && !strcmp(s_last.ssid, g_set.ssid);
             roam_reset(same ? s_last.known : 0, g2, g5);
@@ -441,6 +482,8 @@ esp_err_t net_init(void)
         if (nvs_get_blob(h, "last2", &s_last, &n) != ESP_OK || n != sizeof(s_last)) memset(&s_last, 0, sizeof(s_last));
         nvs_close(h);
     }
+    s_conn_lock = xSemaphoreCreateMutex();
+    if (!s_conn_lock) return ESP_ERR_NO_MEM;
     const esp_timer_create_args_t ta = { .callback = tick_cb, .name = "net" };
     ESP_ERROR_CHECK(esp_timer_create(&ta, &s_timer));
     esp_err_t err = net_connect();
@@ -450,8 +493,10 @@ esp_err_t net_init(void)
 
 esp_err_t net_connect(void)
 {
+    xSemaphoreTake(s_conn_lock, portMAX_DELAY);
     s_busy = true;                                        // endet mit NET_EV_CONNECT in der Ereignis-Task
     esp_wifi_stop();
+    s_setup = s_setup_req || !g_set.ssid[0];              // noch kein WLAN gespeichert: von selbst nach der Box suchen
     wifi_config_t wc;
     sta_config(&wc);
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
@@ -459,6 +504,7 @@ esp_err_t net_connect(void)
     wifi_band_mode_t bm = WIFI_BAND_MODE_AUTO;
     if (g_set.band == BAND_5G) bm = WIFI_BAND_MODE_5G_ONLY;
     if (g_set.band == BAND_2G) bm = WIFI_BAND_MODE_2G_ONLY;
+    if (s_setup) bm = WIFI_BAND_MODE_AUTO;                // Anlern-Netz auf 2,4 GHz, die WLAN-Liste braucht aber beides
 
     ESP_ERROR_CHECK(esp_wifi_start());
     esp_err_t err = esp_wifi_set_band_mode(bm);
@@ -466,14 +512,25 @@ esp_err_t net_connect(void)
     // Kein Stromsparen: sonst bis zu 100 ms zusaetzliche Verzoegerung
     esp_wifi_set_ps(WIFI_PS_NONE);
 
-    if (!g_set.ssid[0]) {
-        ESP_LOGW(TAG, "keine SSID gesetzt -> Konsole: wifi <ssid> <passwort>");
+    if (s_setup) {
+        ESP_LOGI(TAG, "Anlernen: suche '%s' (von Hand: wifi <ssid> <passwort>)", SETUP_SSID);
     } else {
         ESP_LOGI(TAG, "verbinde mit '%s' (Band: %s) ...", g_set.ssid,
                  g_set.band == BAND_5G ? "5 GHz" : g_set.band == BAND_2G ? "2,4 GHz" : "auto");
     }
-    return esp_event_post(NET_EV, NET_EV_CONNECT, NULL, 0, portMAX_DELAY);      // erst jetzt: Band und Kanal stehen fest
+    err = esp_event_post(NET_EV, NET_EV_CONNECT, NULL, 0, portMAX_DELAY);       // erst jetzt: Band und Kanal stehen fest
+    xSemaphoreGive(s_conn_lock);
+    return err;
 }
+
+void net_setup(bool on)
+{
+    s_setup_req = on;
+    net_connect();
+}
+
+bool net_setup_requested(void) { return s_setup_req; }
+bool net_in_setup(void) { return s_setup; }
 
 void net_stop(void)
 {
@@ -485,7 +542,7 @@ void net_stop(void)
 
 void net_kick(void)
 {
-    if (!s_off && !s_connected && !s_scanning && g_set.ssid[0]) esp_event_post(NET_EV, NET_EV_KICK, NULL, 0, 0);
+    if (!s_off && !s_connected && !s_scanning && cur_ssid()[0]) esp_event_post(NET_EV, NET_EV_KICK, NULL, 0, 0);
 }
 
 // ---------------------------------------------------------------- Roaming: Schalter und Anzeige
@@ -556,7 +613,9 @@ int net_scan_list(net_ap_t *out, int max)
         if (recs) {
             esp_wifi_scan_get_ap_records(&n, recs);
             for (int i = 0; i < n; i++) {
-                if (!recs[i].ssid[0]) continue;
+                if (!recs[i].ssid[0] || !strcmp((char *)recs[i].ssid, SETUP_SSID)) continue;
+                if (g_set.band == BAND_5G && recs[i].primary <= 14) continue;       // beim Anlernen sind beide Baender an
+                if (g_set.band == BAND_2G && recs[i].primary > 14) continue;
                 int k;
                 for (k = 0; k < n_out; k++) if (!strcmp(out[k].ssid, (char *)recs[i].ssid)) break;
                 if (k < n_out) {
@@ -585,6 +644,46 @@ int net_scan_list(net_ap_t *out, int max)
     s_scanning = false;
     net_kick();
     return n_out;
+}
+
+// "Funk einmessen": alle 5-GHz-Kanaele einzeln abhoeren und nur die Kurzwerte behalten (4 Byte je Netz). Ein Suchlauf ueber
+// alles wuerde die Netze aller Kanaele gleichzeitig im RAM halten. Dauert ca. 3,5 s, der Ton hat dabei Luecken.
+int net_survey(net_sv_t *out, int max)
+{
+    if (!s_connected || s_setup) return -1;
+    s_scanning = true;
+    for (int i = 0; i < 30 && s_scan != SC_NONE; i++) vTaskDelay(pdMS_TO_TICKS(20));
+    int n = 0;
+    for (int i = 0; i < ROAM_NCH && s_connected; i++) {
+        const uint8_t ch = roam_channel(i);
+        if (ch <= 14) continue;
+        wifi_scan_config_t sc = { .channel = ch, .show_hidden = true, .scan_type = WIFI_SCAN_TYPE_PASSIVE };
+        sc.scan_time.passive = 120;                       // jeder AP sendet alle 102 ms ein Beacon
+        sc.home_chan_dwell_time = 30;
+        if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
+            wifi_ap_record_t ap;
+            while (esp_wifi_scan_get_ap_record(&ap) == ESP_OK) {
+                if (ap.primary != ch) continue;           // vom Nachbarkanal heruebergehoert: kommt dort noch
+                int k = n;
+                if (n < max) n++;
+                else {                                    // voll: das schwaechste ersetzen
+                    k = 0;
+                    for (int j = 1; j < n; j++) if (out[j].rssi < out[k].rssi) k = j;
+                    if (out[k].rssi >= ap.rssi) continue;
+                }
+                static const uint8_t W[6] = { 0, 20, 40, 80, 160, 80 };
+                out[k].ch = ap.primary;
+                out[k].rssi = ap.rssi < 0 ? ap.rssi : -1;
+                out[k].width = (unsigned)ap.bandwidth < 6 ? W[ap.bandwidth] : 0;
+                out[k].own = !strcmp((char *)ap.ssid, g_set.ssid) || !strcmp((char *)ap.ssid, SETUP_SSID);
+            }
+            esp_wifi_clear_ap_list();
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));                    // dazwischen Ton und Server bedienen
+    }
+    s_scanning = false;
+    net_kick();
+    return n;
 }
 
 uint32_t net_broadcast_addr(void)

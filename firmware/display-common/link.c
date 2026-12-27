@@ -235,6 +235,8 @@ static void handle_line(char *line)
         s_st.com_role[0] = 0;
         kvhex(line, "role", s_st.com_role, sizeof(s_st.com_role));
         s_st.com_pin_set = kvi(line, "pin", 1);
+        s_st.com_pair = kvi(line, "pp", 0);
+        if (!kv(line, "pc", s_st.com_code, sizeof(s_st.com_code)) || !strcmp(s_st.com_code, "-")) s_st.com_code[0] = 0;
         s_last_rx = esp_timer_get_time();
         xSemaphoreGive(s_lock);
         return;
@@ -665,6 +667,11 @@ void link_login(const char *pin, const char *password)
 void link_login_force(void)
 {
     send("FORCE\n");
+}
+
+void link_pair(bool on)
+{
+    send(on ? "PAIR 1\n" : "PAIR 0\n");
 }
 
 void link_logout(void)

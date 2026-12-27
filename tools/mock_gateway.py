@@ -11,6 +11,8 @@ Nur Python-Standardbibliothek. Start (Windows):  py tools\\mock_gateway.py
 - Direkt-Knoepfe: /users, /direct, cmd direct, &direct=1; ab und zu ruft "Anna" das Bodypack direkt (ohne --no-sim).
   --no-count: Kanäle ohne "count" (Teilnehmerzahl), wie NR_Com vor Nachtrag 13
   --direct-basic: &direct=1 ohne targets/isolate/duck/reply (wie NR_Com vor f4857522)
+- Anlernen (/pair): --pair "SSID:Passwort" laesst jedes Geraet nach 5 s zu, ohne die Option kommt 403 closed
+- Funk einmessen (/survey): --survey 20 = alle 20 s ein Auftrag, die Antwort steht im Log
 - Ein Bodypack je Benutzer: zweites Geraet mit derselben PIN -> 409 in-use, mit force: das alte bekommt 401 replaced
 - RTP auf Port 40000: Was das Bodypack beim Sprechen schickt, kommt als "Mix" zurueck (Echo),
   sofern das Bodypack in mindestens einem Kanal ist. So hoert man sich selbst mit voller Funk-Latenz.
@@ -77,6 +79,7 @@ replaced = {}          # Token eines abgeloesten Geraets -> Name des Geraets, da
 # Personen fuer Direkt-Knoepfe (GET /users) und eigene Knoepfe je Benutzer
 PEOPLE = [{"id": 8, "name": "Anna"}, {"id": 9, "name": "Bernhard"}, {"id": 10, "name": "Christoph (Licht)"},
           {"id": 11, "name": "Daniela (offline)"}, {"id": 13, "name": "Emil"}, {"id": 14, "name": "Franziska Kamera 2"}]
+pairing = {}                       # (deviceId, code) -> Zeit der ersten Anfrage
 DIRECT_BASE = 800000000
 next_button = [30]
 
@@ -215,6 +218,14 @@ class Handler(BaseHTTPRequestHandler):
                     s["io"] = True
                 s["direct_q"] = (q.get("direct") or ["0"])[0] == "1"
                 st = state_of(s)
+                if args.survey:
+                    n = int(time.time() / args.survey)
+                    if s.setdefault("survey", n) != n:    # erst beim naechsten Wechsel der Nummer, bis die Antwort da ist
+                        st["survey"] = n
+            radio = {k: q[k][0] for k in ("rssi", "ch", "ap", "roams", "loss") if k in q}
+            if radio and radio != s.get("radio"):
+                s["radio"] = radio
+                log(f"{s['name']}: Funk {radio}")
             return self.send_json(200, st)
         if u.path == "/device/v1/users":
             token = (q.get("token") or [""])[0]
@@ -228,6 +239,26 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         b = self.body()
         ip = self.client_address[0].replace("::ffff:", "")
+        if u.path == "/device/v1/pair":
+            code = str(b.get("code", ""))
+            if len(code) != 4 or not code.isdigit() or not b.get("deviceId"):
+                return self.send_json(400, {"error": "code"})
+            if not args.pair:
+                return self.send_json(403, {"error": "closed"})
+            t0 = pairing.setdefault((b["deviceId"], code), time.time())
+            if time.time() - t0 < 5:
+                log(f"Anlernen: {b.get('deviceName')} wartet, Code {code}")
+                return self.send_json(202, {"pending": True})
+            ssid, _, pw = args.pair.partition(":")
+            log(f"Anlernen: {b.get('deviceName')} zugelassen")
+            return self.send_json(200, {"ssid": ssid, "password": pw})
+        if u.path == "/device/v1/survey":
+            s = self.session(str(b.get("token", "")))
+            if not s:
+                return self.no_session(str(b.get("token", "")))
+            s["survey"] = b.get("id")
+            log(f"{s['name']}: Funk gemessen, {len(b.get('nets', []))} Netze: {b.get('nets')}")
+            return self.send_json(200, {"ok": True})
         if u.path == "/device/v1/login":
             user = next((u for u in USERS if u["pin"] == str(b.get("pin", ""))), None)
             if not user:
@@ -586,6 +617,8 @@ def main():
     p.add_argument("--disc-port", type=int, default=3010, help="UDP-Port der Server-Suche (Standard 3010)")
     p.add_argument("--pin", default="1234", help="PIN fuer den Login (Standard 1234)")
     p.add_argument("--grace", type=int, default=60, help="Sekunden, die eine unterbrochene Sitzung wartet (Standard 60)")
+    p.add_argument("--pair", default="", metavar="SSID:PASSWORT", help="Anlernen aktiv")
+    p.add_argument("--survey", type=int, default=0, metavar="S", help="alle S Sekunden Funk einmessen")
     p.add_argument("--no-sim", action="store_true", help="keine simulierten Sprecher")
     p.add_argument("--no-count", action="store_true", help="Kanäle ohne Teilnehmerzahl (älterer Server)")
     p.add_argument("--direct-basic", action="store_true",

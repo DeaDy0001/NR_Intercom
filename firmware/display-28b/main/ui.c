@@ -64,7 +64,7 @@ enum {
     ID_NONE, ID_TAB, ID_LOCK = ID_TAB + 5, ID_BAT, ID_BACK, ID_HERO, ID_LOCAL_TALK,
     ID_FOCUS_BACK, ID_FOCUS_PREV, ID_FOCUS_NEXT,
     ID_BRIGHT, ID_DIM, ID_FLIP, ID_INFO, ID_TESTPAT, ID_TOUCHTEST,
-    ID_WIFI_OPEN, ID_COM_TOGGLE, ID_COM_FIND, ID_COM_HOST, ID_COM_PORT, ID_COM_PIN,
+    ID_WIFI_OPEN, ID_PAIR, ID_COM_TOGGLE, ID_COM_FIND, ID_COM_HOST, ID_COM_PORT, ID_COM_PIN,
     ID_RESCAN, ID_REDISC, ID_SRV_AUTO, ID_OTA_OK, ID_ANY,
     ID_ME, ID_PROF_NAME, ID_PROF_PIN, ID_PROF_PW, ID_PROF_NOPW, ID_PROF_LOGOUT, ID_PROF_LOGIN,
     ID_PW_ENTER, ID_PIN_OTHER, ID_FORCE,
@@ -86,6 +86,7 @@ enum {
 
 // ---------------------------------------------------------------- Zustand
 static screen_t s_scr = SCR_HOME;
+static int64_t s_pair_arm;                 // Anlernen: zweites Tippen bis hier
 static int64_t s_now;
 static ui_settings_t s_set = { .brightness = 80, .flip = false, .dim = 2, .intro = true };
 static bool s_set_dirty;
@@ -526,6 +527,7 @@ static const char *com_state_text(int st)
     case COM_ST_PASSWORD: return "Passwort nötig";
     case COM_ST_INUSE:  return "PIN auf anderem Bodypack";
     case COM_ST_REPLACED: return "abgelöst";
+    case COM_ST_PAIR:   return "wird angelernt";
     default:            return "Fehler";
     }
 }
@@ -978,6 +980,7 @@ static void draw_status(void)
         case COM_ST_PASSWORD: cc = C_WARN; ct = "Passw."; break;
         case COM_ST_INUSE:  cc = C_WARN; ct = "belegt"; break;
         case COM_ST_REPLACED: cc = C_WARN; ct = "abgelöst"; break;
+        case COM_ST_PAIR:   cc = C_WARN; ct = "anlernen"; break;
         case COM_ST_OFF:    break;
         default:            cc = C_TALK; ct = "Fehler"; break;
         }
@@ -1344,15 +1347,54 @@ static void draw_focus(void)
 
 static void draw_login(void);
 
+// Karte "Anlernen": die Box gibt die WLAN-Daten, hier steht nur der Code zum Vergleichen
+static void pair_card(int y, int h)
+{
+    const c5_state_t *c = &s_c5;
+    const int p = c->com_pair;
+    const char *t1 = "An der Box antippen:", *t2 = "Bodypacks anlernen";
+    color_t col = C_DIM;
+    if (p == PAIR_SERVER) { t1 = "Box gefunden"; t2 = "Suche den Connect Server"; }
+    else if (p == PAIR_WAIT) { t1 = "Diesen Code an der Box zulassen"; t2 = ""; col = C_TEXT; }
+    else if (p == PAIR_REJECTED) { t1 = "An der Box abgelehnt"; t2 = "Dort neu anlernen, wenn es ein Versehen war"; col = C_TALK; }
+    else if (p == PAIR_OLD) { t1 = "Der Server kennt das Anlernen nicht"; t2 = "Bitte zuerst NR Connect aktualisieren"; col = C_WARN; }
+    s_area = (rect_t){ RX, y, RW, h };
+    if (gfx_visible(RX, y, RW, h)) {
+        gfx_rrect(RX, y, RW, h, 22, C_SURF);
+        gfx_text_box(&font_m, RX, y + 16, RW, ALIGN_CENTER, "Anlernen", C_TEXT);
+        if (p == PAIR_WAIT && strlen(c->com_code) == 4) {
+            const int w = 62, g = 12, x0 = (DISP_W - 4 * w - 3 * g) / 2;
+            for (int i = 0; i < 4; i++) {
+                const char d[2] = { c->com_code[i], 0 };
+                gfx_rrect(x0 + i * (w + g), y + 60, w, 78, 14, C_SURF3);
+                gfx_text_box(&font_xl, x0 + i * (w + g), y + 60 + (78 - font_xl.line_h) / 2, w, ALIGN_CENTER, d, C_ACCENT);
+            }
+        } else if (p == PAIR_REJECTED || p == PAIR_OLD) {
+            gfx_arc(DISP_W / 2, y + 98, 34, 4, 0, 360, col);
+            icon_cross(DISP_W / 2, y + 98, 11, 4, col);
+        } else {
+            spinner(DISP_W / 2, y + 98, 34, C_ACCENT);
+            icon_wifi(DISP_W / 2, y + 112, 1.05f, p == PAIR_SERVER ? 3 : 0, C_ACCENT, C_SURF3);
+        }
+        gfx_text_fit(&font_s, RX + 12, y + 150, RW - 24, ALIGN_CENTER, t1, col);
+        gfx_text_fit(p <= PAIR_SEARCH ? &font_s : &font_xs, RX + 12, y + 180, RW - 24, ALIGN_CENTER, t2, p <= PAIR_SEARCH ? C_TEXT : C_DIM);
+    }
+    if (c->wifi_ssid[0]) button(ID_PAIR, DISP_W / 2 - 130, y + 216, 260, 60, "Abbrechen", &font_m, C_SURF3, C_TEXT);
+    else button(ID_WIFI_OPEN, DISP_W / 2 - 130, y + 216, 260, 60, "WLAN von Hand", &font_m, C_SURF3, C_TEXT);
+}
+
 static void home_offline(void)
 {
     if (com_login()) { draw_login(); return; }
     const c5_state_t *c = &s_c5;
     const char *title, *sub = "", *sub2 = "", *btn = NULL;
     color_t col = C_WARN;
-    bool busy = false;
+    bool busy = false, two = false;
     char sb[64], sa[64];
-    if (!c->online) {
+    const bool pair = c->online && c->com_state == COM_ST_PAIR;
+    if (pair) {
+        title = "";
+    } else if (!c->online) {
         title = "Bodypack fehlt"; snprintf(sa, sizeof(sa), "%lu Byte vom Funk-Modul (C5)", (unsigned long)c->bytes); sub = sa;
         snprintf(sb, sizeof(sb), "Start: %.23s · Neustarts: %d", s_info.reset, s_info.restarts);
         sub2 = sb;
@@ -1360,7 +1402,7 @@ static void home_offline(void)
         title = "Intercom aus"; sub = "Die Server-Verbindung ist ausgeschaltet"; btn = "Einschalten"; col = C_DIM;
     } else if (c->com_state == COM_ST_NOWIFI) {
         title = "Kein WLAN"; btn = "WLAN wählen";
-        if (c->wifi_ssid[0]) { snprintf(sb, sizeof(sb), "Verbinde mit %.40s", c->wifi_ssid); sub = sb; busy = true; }
+        if (c->wifi_ssid[0]) { snprintf(sb, sizeof(sb), "Verbinde mit %.40s", c->wifi_ssid); sub = sb; busy = two = true; }
         else sub = "Noch kein WLAN eingerichtet";
     } else if (c->com_state == COM_ST_SEARCH) {
         title = "Suche Server"; sub = c->com_msg[0] ? c->com_msg : "NR_Com im Netzwerk wird gesucht"; btn = "Netzwerk";
@@ -1373,7 +1415,9 @@ static void home_offline(void)
     // Karte oben: Zustand und naechster Schritt
     const int y = CY + 10, h = 290;
     s_area = (rect_t){ RX, y, RW, h };
-    if (gfx_visible(RX, y, RW, h)) {
+    if (pair) {
+        pair_card(y, h);
+    } else if (gfx_visible(RX, y, RW, h)) {
         gfx_rrect(RX, y, RW, h, 22, C_SURF);
         if (busy) spinner(DISP_W / 2, y + 60, 34, col);
         else gfx_arc(DISP_W / 2, y + 60, 34, 4, 0, 360, col);
@@ -1383,7 +1427,11 @@ static void home_offline(void)
         gfx_text_fit(&font_s, RX + 16, y + 156, RW - 32, ALIGN_CENTER, sub, C_DIM);
         gfx_text_fit(&font_s, RX + 16, y + 186, RW - 32, ALIGN_CENTER, sub2, C_FAINT);
     }
-    if (btn) button(ID_HERO, DISP_W / 2 - 130, y + 216, 260, 60, btn, &font_m, C_ACCENT, C_BLACK);
+    if (btn && two) {                                     // WLAN gespeichert, aber nicht da: anderes waehlen oder neu anlernen
+        const int bw = (RW - 24 - 12) / 2;
+        button(ID_HERO, RX + 12, y + 216, bw, 60, btn, &font_m, C_ACCENT, C_BLACK);
+        button(ID_PAIR, RX + 24 + bw, y + 216, bw, 60, "Anlernen", &font_m, C_SURF3, C_TEXT);
+    } else if (btn) button(ID_HERO, DISP_W / 2 - 130, y + 216, 260, 60, btn, &font_m, C_ACCENT, C_BLACK);
     // Karte unten: Audio direkt am Bodypack (Test ohne Server)
     const int y2 = y + h + 10, h2 = CY + CH - 10 - y2;
     const bool live = c->online && c->have_settings;
@@ -1769,6 +1817,7 @@ static void draw_net(void)
     row_info("IP-Adresse", c->wifi && c->ip[0] ? c->ip : "–", C_TEXT);
     row_value(ID_WIFI_OPEN, "WLAN wählen", "", C_DIM, true);
     row_bp_cycle(BI_BAND);
+    row_value(ID_PAIR, "An der Box anlernen", c->com_state == COM_ST_PAIR ? "läuft" : "", C_WARN, true);
     grp_end();
     sec("Intercom-Server");
     grp_begin();
@@ -3121,6 +3170,17 @@ static void click(const hit_t *h)
         break;
     case ID_TESTPAT: go(SCR_TEST); break;
     case ID_TOUCHTEST: s_tt_x = -1; s_tt_n = 0; go(SCR_TOUCH); break;
+    case ID_PAIR:
+        if (s_scr == SCR_HOME && s_c5.com_state == COM_ST_PAIR) link_pair(false);
+        else if (com_online() && s_now > s_pair_arm) {     // trennt die laufende Verbindung: nur mit Absicht
+            s_pair_arm = s_now + 3000000;
+            toast("Trennt die Verbindung · nochmal tippen");
+        } else {
+            if (s_c5.com_state != COM_ST_PAIR) { s_cs.on = 1; link_pair(true); }
+            s_pair_arm = 0;
+            go(SCR_HOME);
+        }
+        break;
     case ID_WIFI_OPEN: case ID_RESCAN: s_scroll[SCR_WIFI] = 0; link_scan(); go(SCR_WIFI); break;
     case ID_COM_FIND: case ID_REDISC: s_scroll[SCR_DISC] = 0; link_discover(); go(SCR_DISC); break;
     case ID_COM_TOGGLE: s_cs.on = !s_cs.on; cs_apply(); inval_rect(&h->area); break;
@@ -3630,6 +3690,7 @@ static void poll(void)
     h = fnv(h, c->com_msg, strlen(c->com_msg)); h = fnv(h, s_cs.host, strlen(s_cs.host)); h = fnv(h, s_cs.pin, strlen(s_cs.pin));
     h = fnv(h, s_bp_val, sizeof(s_bp_val));
     h = fnv(h, c->com_role, strlen(c->com_role)); FH(h, c->com_has_pw); FH(h, c->com_uid); FH(h, c->com_pin_set);
+    FH(h, c->com_pair); h = fnv(h, c->com_code, strlen(c->com_code));
     h = fnv(h, s_pin_in, strlen(s_pin_in)); FH(h, s_pin_wait); FH(h, s_pin_bad);
     { const bool arm = s_now < s_logout_arm; FH(h, arm); }
     for (int i = 0; i < s_nch; i++) {
@@ -3685,7 +3746,7 @@ static bool boot_ready(void)
     if (upd_progress() != -1) return true;
     if (!c->online) return false;
     if (com_online()) return s_nch > 0 || !c->com_nch || (s_boot_ok && s_now - s_boot_ok > 1500000);
-    if (com_login()) return true;
+    if (com_login() || c->com_state == COM_ST_PAIR) return true;
     return c->have_settings && (!c->com_on || !c->wifi_ssid[0]);
 }
 

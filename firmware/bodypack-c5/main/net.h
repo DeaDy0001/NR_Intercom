@@ -40,3 +40,12 @@ typedef struct {
 int       net_scan_list(net_ap_t *out, int max);   // blockiert 2-4 s, staerkster AP je SSID, sortiert
 void      net_get_mac_hex(char out[13]);
 uint32_t  net_broadcast_addr(void);                // gerichtete Broadcast-Adresse des WLANs (Netzwerk-Byteorder), 0 = keine
+
+// Anlernen: Verbindung mit dem Anlern-Netz der Box ("NR-Setup"), dort holt com.c die WLAN-Daten. Ohne gespeichertes WLAN
+// geschieht das von selbst.
+void      net_setup(bool on);                      // true: Anlernen auch mit gespeichertem WLAN, false: zurueck ins eigene WLAN
+bool      net_setup_requested(void);
+bool      net_in_setup(void);
+
+typedef struct { uint8_t ch; int8_t rssi; uint8_t width; uint8_t own; } net_sv_t;      // width in MHz, 0 = unbekannt
+int       net_survey(net_sv_t *out, int max);      // blockiert ca. 3,5 s, -1 = nicht verbunden

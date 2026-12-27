@@ -216,6 +216,13 @@ So arbeitet es (`main/roam.c` entscheidet, `main/net.c` fuehrt aus):
 - Beim Wechsel **bleibt die IP-Adresse**, Ton und Anmeldung laufen weiter. Mit 802.11r ist der Schluessel schon ausgehandelt.
 - Faellt ein AP aus, geht es direkt zum naechsten bekannten statt alle Kanaele abzusuchen.
 
+### Test 3c: Anlernen und Funk einmessen
+```text
+com pair                   WLAN-Daten von der Box holen ("com pair off" = abbrechen)
+```
+Zum Testen ohne Box: ein 2,4-GHz-WLAN `NR-Setup` mit reinem WPA3 und Passwort `nr-setup-bodypack`, darin ein PC mit
+`python tools/mock_gateway.py --pair "MeinWLAN:MeinPasswort" --survey 20`.
+
 ### Test 4a: Opus lokal (ohne Netz)
 ```text
 rtp 127.0.0.1 5004         Pakete an sich selbst schicken (Opus-Encoder -> Decoder)

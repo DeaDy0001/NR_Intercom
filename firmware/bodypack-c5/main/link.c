@@ -134,9 +134,9 @@ static void send_com(void)
     hex_enc(st.msg, msg, sizeof(msg));
     hex_enc(st.role, role, sizeof(role));
     // pw: Benutzer hat ein Passwort (1/0, -1 unbekannt), uid: Benutzer-ID, role: Rolle, pin: eine PIN ist eingetragen
-    snprintf(b, sizeof(b), "N st=%d nch=%d rev=%lu ip=%s user=%s msg=%s pw=%d uid=%d role=%s pin=%d\n", st.state, st.nch,
+    snprintf(b, sizeof(b), "N st=%d nch=%d rev=%lu ip=%s user=%s msg=%s pw=%d uid=%d role=%s pin=%d pp=%d pc=%s\n", st.state, st.nch,
              (unsigned long)st.rev, st.server_ip[0] ? st.server_ip : "-", user, msg, st.has_pw, st.user_id, role,
-             g_set.com_pin[0] ? 1 : 0);
+             g_set.com_pin[0] ? 1 : 0, st.pair, st.code[0] ? st.code : "-");
     send_line(b);
 }
 
@@ -529,9 +529,13 @@ static void handle_line(char *line)
             hex_dec(p, g_set.pass, sizeof(g_set.pass));
             settings_save();
             ESP_LOGI(TAG, "WLAN vom Display: '%s'", g_set.ssid);
-            net_connect();
+            if (net_in_setup() || net_setup_requested()) com_pair(false);   // von Hand gewaehlt: Anlernen ist damit erledigt
+            net_setup(false);
             s_send_settings = true;
         }
+    } else if (!strcmp(cmd, "PAIR")) {                   // PAIR 1|0: Anlernen an der Box starten / abbrechen
+        char *v = strtok(NULL, " \r\n");
+        if (v) com_pair(atoi(v) != 0);
     } else if (!strcmp(cmd, "COM")) {                    // COM <ein 0|1> <port> <host hex> <pin hex>
         char *on = strtok(NULL, " \r\n"), *port = strtok(NULL, " \r\n");
         char *host = strtok(NULL, " \r\n"), *pin = strtok(NULL, " \r\n");

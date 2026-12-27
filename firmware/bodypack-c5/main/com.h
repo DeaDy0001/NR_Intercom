@@ -17,7 +17,17 @@ typedef enum {
     COM_PASSWORD,      // PIN stimmt, der Benutzer hat aber ein Passwort: fehlt oder falsch (siehe msg)
     COM_IN_USE,        // mit der PIN ist schon ein anderes Bodypack angemeldet (msg = dessen Name), wartet auf "ja"
     COM_REPLACED,      // ein anderes Bodypack hat uebernommen (msg = dessen Name), meldet sich NICHT von selbst an
+    COM_PAIR,          // Anlernen: holt die WLAN-Daten von der Box (com_status_t.pair und .code)
 } com_state_t;
+
+typedef enum {
+    PAIR_NONE = 0,
+    PAIR_SEARCH,       // sucht das Anlern-Netz: an der Box "Bodypacks anlernen" antippen
+    PAIR_SERVER,       // im Anlern-Netz, sucht den Server
+    PAIR_WAIT,         // Code steht an der Box, wartet auf "Zulassen"
+    PAIR_REJECTED,     // an der Box abgelehnt
+    PAIR_OLD,          // Server kennt das Anlernen nicht
+} com_pair_t;
 
 #define COM_MAX_CH   16
 #define COM_MAX_MEM  20      // Teilnehmer des beobachteten Kanals, die gemerkt und ans Display geschickt werden
@@ -101,6 +111,8 @@ typedef struct {
     int         ndirect;     // eigene Direkt-Knoepfe
     bool        dir_ok;      // der Server liefert Direkt-Knoepfe ("direct" in /state)
     uint32_t    dir_rev;     // aendert sich nur, wenn sich an den Knoepfen etwas aendert
+    uint8_t     pair;        // com_pair_t
+    char        code[5];     // Code fuers Anlernen, bei jedem Start neu, leer = noch keiner
 } com_status_t;
 
 #define COM_HOST_AUTO "auto"          // Server automatisch suchen (Broadcast, dann nr-com.local)
@@ -120,6 +132,7 @@ void      com_restart(void);                        // nach Aenderung von Host/P
 // Eigenes Profil am Server aendern (POST /device/v1/profile): field = "name" | "pin" | "password" | "nopassword".
 // Laeuft im Hintergrund, das Ergebnis kommt als Meldung ans Display.
 void      com_profile(const char *field, const char *value);
+void com_pair(bool on);             // Anlernen starten (auch mit gespeichertem WLAN) / abbrechen
 void com_force(void);               // trotzdem anmelden: das andere Bodypack mit derselben PIN abmelden
 void com_logout(void);              // PIN/Passwort sind schon geloescht: sofort "abgemeldet", dann am Server abmelden
 void      com_get_status(com_status_t *st);

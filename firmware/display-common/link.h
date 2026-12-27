@@ -46,6 +46,8 @@ typedef struct {
     int   com_uid;         // Benutzer-ID, -1 unbekannt
     char  com_role[24];    // Rolle (leer = unbekannt)
     bool  com_pin_set;     // am C5 ist eine PIN eingetragen
+    int   com_pair;        // Schritt beim Anlernen, PAIR_*
+    char  com_code[5];     // vierstelliger Code dazu, leer = keiner
     // Diagnose der Verbindung zum C5
     uint32_t link_lost;    // wie oft 2,5 s lang nichts kam
     uint32_t gap_max_ms;   // laengste Pause zwischen zwei Zeilen
@@ -140,7 +142,10 @@ enum { COM_ST_OFF, COM_ST_NOWIFI, COM_ST_SEARCH, COM_ST_PIN, COM_ST_ONLINE, COM_
        COM_ST_NOPIN,      // abgemeldet, wartet auf die PIN
        COM_ST_PASSWORD,   // PIN stimmt, Passwort fehlt oder ist falsch
        COM_ST_INUSE,      // mit der PIN ist schon ein anderes Bodypack angemeldet (com_msg = dessen Name)
-       COM_ST_REPLACED }; // ein anderes Bodypack hat uebernommen (com_msg = dessen Name)
+       COM_ST_REPLACED,   // ein anderes Bodypack hat uebernommen (com_msg = dessen Name)
+       COM_ST_PAIR };     // Anlernen: holt die WLAN-Daten von der Box (com_pair, com_code)
+// Schritte beim Anlernen (com_pair_t im C5)
+enum { PAIR_NONE, PAIR_SEARCH, PAIR_SERVER, PAIR_WAIT, PAIR_REJECTED, PAIR_OLD };
 
 esp_err_t link_init(void);
 void      link_get(c5_state_t *st);
@@ -179,6 +184,7 @@ void      link_wifi(const char *ssid, const char *pass);
 void      link_com(bool on, int port, const char *host, const char *pin);
 void      link_login(const char *pin, const char *password);              // anmelden (Passwort optional, "" = keins)
 void      link_login_force(void);                                         // trotzdem anmelden, das andere Bodypack abmelden
+void      link_pair(bool on);                                             // Anlernen an der Box starten / abbrechen
 void      link_logout(void);                                              // abmelden, PIN vergessen
 void      link_profile(const char *field, const char *value);             // name | pin | password | nopassword
 

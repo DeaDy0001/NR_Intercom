@@ -10,6 +10,7 @@ void link_print_stats(void);   // Statistik der Verbindung zum Display (Konsole 
 //            TALK 0|1            Sprechen aus/an
 //            CH <i> join|leave|talk|vol <wert>   Kanal bedienen (i = Position in der Kanalliste)
 //            CHSEL <i>           Kanal am Display hervorgehoben (-1 = keiner): dessen Teilnehmer mitschicken
+//            PAIR 1|0            WLAN-Daten von der Box holen ("Bodypacks anlernen") / abbrechen
 //            CHGET, SCAN, WIFI, COM, DISC   Kanalliste, WLAN-Suche, WLAN setzen, Server setzen, Server suchen
 //            IO in|invol|out|outvol <i> <wert>   externen Ein-/Ausgang bedienen;  IOGET = Liste neu schicken
 //            LOGIN <pin hex> <pw hex> / LOGOUT    anmelden (PIN, optional Passwort) / abmelden (PIN vergessen)
@@ -18,6 +19,7 @@ void link_print_stats(void);   // Statistik der Verbindung zum Display (Konsole 
 //            KEYCOL <k> <0..9>   LED-Farbe der Taste, 0 = automatisch (Liste in keymap.h)
 //            KEYP <k> <1|0>      Kanaltaste am Display gedrueckt / losgelassen
 // C5 -> S3:  N st= ... pw= uid= role=<hex> pin=   Intercom-Status, Benutzer hat Passwort, ID, Rolle, PIN eingetragen
+//                 pp=<Schritt> pc=<Code>          Anlernen: com_pair_t und der vierstellige Code (com.h)
 //            K 1 / K 0           Taster des Drehgebers (GP7) gedrueckt / losgelassen
 //            AI i= o= v= st= n=<hex>            ein externer Eingang (hoeren, Lautstaerke, Zustand, Name)
 //            AO i= t= v= st= b=<hex> n=<hex>    ein externer Ausgang (Talk, Lautstaerke, Zustand, wer spricht, Name)

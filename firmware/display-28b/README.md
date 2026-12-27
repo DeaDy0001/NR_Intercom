@@ -281,8 +281,11 @@ Mikrofon-Auswahl, Rausch-Gate, Mithörton.
 
 **Buttons:** siehe [Tasten und Direkt-Knöpfe](#tasten-und-direkt-knöpfe-bereich-buttons).
 
-**System → Netzwerk:** WLAN wählen (Liste der Netze, Passwort über die Bildschirmtastatur), WLAN-Band, Intercom-Server ein/aus,
-Server suchen, Adresse, Port, PIN.
+**System → Netzwerk:** WLAN wählen (Liste der Netze, Passwort über die Bildschirmtastatur), WLAN-Band, An der Box anlernen,
+Intercom-Server ein/aus, Server suchen, Adresse, Port, PIN.
+
+**Anlernen:** Ohne gespeichertes WLAN sucht das Bodypack von selbst nach der Box. Dort „Bodypacks anlernen“ antippen, den vierstelligen
+Code vergleichen und zulassen. Danach verbindet es sich bei jeder Box mit diesem WLAN von selbst. Braucht NR Connect mit `/device/v1/pair`.
 
 **System:** Netzwerk (siehe oben), Helligkeit, Abdunkeln nach Zeit (die erste Berührung weckt nur auf), Bild um 180° drehen, Funk und Codec
 (Betriebsart, Antenne, Codec, Bitrate, Paketlänge, Jitterbuffer), Info, Testbild, Touch-Test.

@@ -9,6 +9,8 @@
 #include "rtp.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_random.h"
+#include "esp_app_desc.h"
 #include "esp_http_client.h"
 #include "cJSON.h"
 #include "jscan.h"
@@ -21,6 +23,9 @@
 #include "freertos/semphr.h"
 
 static const char *TAG = "com";
+static volatile bool s_pair_req;            // Anlernen am Display gestartet
+static volatile int64_t s_pair_t;
+static int s_survey = -1, s_survey_done = -1;   // "survey" aus /state: Auftrag und zuletzt erledigter
 
 typedef struct {
     char cmd[10];
@@ -68,6 +73,7 @@ const char *com_state_name(com_state_t s)
     case COM_PASSWORD:  return "Passwort noetig";
     case COM_IN_USE:    return "PIN schon auf anderem Bodypack";
     case COM_REPLACED:  return "von anderem Bodypack abgeloest";
+    case COM_PAIR:      return "Anlernen";
     default:            return "Fehler";
     }
 }
@@ -360,6 +366,7 @@ static bool parse_state(const char *json, uint32_t *rev)
     const char *jrev = js_find(json, "rev");
     const char *jch = js_find(json, "channels");
     if (!jrev || !js_is_arr(jch)) return false;
+    s_survey = (int)js_int(js_find(json, "survey"), -1);
     *rev = (uint32_t)js_int(jrev, 0);
     int64_t now = esp_timer_get_time();
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -1084,15 +1091,144 @@ static bool login(const char *ip, uint16_t *rtp_port)
     return true;
 }
 
+// ---------------------------------------------------------------- Anlernen: WLAN-Daten von der Box holen
+#define PAIR_MAX_US 330000000LL      // die Box sendet das Anlern-Netz 5 Minuten lang
+
+static void set_pair(com_pair_t p)
+{
+    static const char *const MSG[] = { "", "An der Box Bodypacks anlernen antippen", "Suche Connect Server",
+                                       "Code an der Box zulassen", "An der Box abgelehnt", "Server kennt das Anlernen nicht" };
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_st.pair = (uint8_t)p;
+    if (!s_st.code[0]) snprintf(s_st.code, sizeof(s_st.code), "%04lu", (unsigned long)(esp_random() % 10000));
+    xSemaphoreGive(s_lock);
+    set_state(COM_PAIR, MSG[p]);
+}
+
+static void pair_done(void)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_st.pair = PAIR_NONE;
+    xSemaphoreGive(s_lock);
+    s_pair_req = false;
+}
+
+// Ein Schritt, danach schaut com_task wieder nach, ob sich etwas geaendert hat
+static void pair_step(void)
+{
+    static com_server_t sv;
+    static bool have;
+    static char resp[256];
+    if (s_pair_req && g_set.ssid[0] && esp_timer_get_time() - s_pair_t > PAIR_MAX_US) {
+        pair_done();
+        link_send_note("Anlernen beendet");
+        net_setup(false);
+        return;
+    }
+    if (!net_is_connected()) { have = false; set_pair(PAIR_SEARCH); nap(300); return; }
+    if (!have) {
+        set_pair(PAIR_SERVER);
+        have = com_discover(&sv, 1, 1600) > 0;
+        if (!have) { nap(300); return; }
+    }
+    char url[64], body[200], mac[13], code[5];
+    net_get_mac_hex(mac);
+    memcpy(code, s_st.code, sizeof(code));
+    snprintf(url, sizeof(url), "http://%s:%u/device/v1/pair", sv.ip, sv.port);
+    snprintf(body, sizeof(body), "{\"deviceId\":\"%s\",\"deviceName\":\"Bodypack %s\",\"version\":\"%.32s\",\"code\":\"%s\"}",
+             mac, mac + 8, esp_app_get_description()->version, code);
+    const int st = http_req(url, body, resp, sizeof(resp), 3000);
+    if (st == 200) {
+        char ssid[34], pw[65];
+        const bool ok = js_str(js_find(resp, "ssid"), ssid, sizeof(ssid)) && js_str(js_find(resp, "password"), pw, sizeof(pw));
+        memset(resp, 0, sizeof(resp));                     // Passwort nicht liegen lassen
+        const size_t ls = ok ? strlen(ssid) : 0, lp = ok ? strlen(pw) : 0;
+        if (ls < 1 || ls > 32 || lp < 8 || lp > 63) {
+            ESP_LOGW(TAG, "Anlernen: Antwort der Box unbrauchbar");
+            nap(2000);
+            return;
+        }
+        strlcpy(g_set.ssid, ssid, sizeof(g_set.ssid));
+        strlcpy(g_set.pass, pw, sizeof(g_set.pass));
+        memset(pw, 0, sizeof(pw));
+        if (g_set.band == BAND_2G) g_set.band = BAND_5G;   // das Netz der Box gibt es nur auf 5 GHz
+        strlcpy(g_set.com_host, COM_HOST_AUTO, sizeof(g_set.com_host));      // jede Box finden, nicht nur eine bestimmte
+        settings_save();
+        ESP_LOGI(TAG, "angelernt: WLAN '%s'", g_set.ssid);
+        link_send_note("Angelernt, verbinde ...");
+        have = false;
+        pair_done();
+        set_state(COM_NO_WIFI, "warte auf WLAN");
+        net_setup(false);
+    } else if (st == 202) {
+        set_pair(PAIR_WAIT);
+        nap(1000);
+    } else if (st == 403) {
+        char err[16] = "";
+        js_str(js_find(resp, "error"), err, sizeof(err));
+        set_pair(!strcmp(err, "rejected") ? PAIR_REJECTED : PAIR_SEARCH);
+        nap(3000);
+    } else if (st == 404) {
+        set_pair(PAIR_OLD);
+        nap(5000);
+    } else {                                               // 429 = zu viele oder zu schnell, sonst Server weg
+        if (st <= 0) have = false;
+        else if (st != 429) ESP_LOGW(TAG, "Anlernen: HTTP %d %.80s", st, resp);
+        nap(2000);
+    }
+}
+
+// Werte fuer die Anzeige an der Box, haengen an jeder Abfrage von /state. Was unbekannt ist, fehlt.
+static void add_link_info(char *url, size_t max)
+{
+    static uint32_t rx0, lost0;
+    net_info_t ni;
+    net_get_info(&ni);
+    if (!ni.connected || !ni.channel) return;
+    size_t n = strlen(url);
+    const uint8_t *b = ni.bssid;
+    n += snprintf(url + n, max - n, "&rssi=%d&ch=%d&ap=%02x%02x%02x%02x%02x%02x&roams=%lu", ni.rssi, ni.channel,
+                  b[0], b[1], b[2], b[3], b[4], b[5], (unsigned long)ni.roams);
+    rtp_stats_t rs;
+    rtp_get_stats(&rs);
+    const uint32_t rx = rs.rx_packets - rx0, lost = rs.rx_lost - lost0;
+    if (rs.rx_packets < rx0 || rs.rx_lost < lost0) { rx0 = rs.rx_packets; lost0 = rs.rx_lost; return; }    // Statistik zurueckgesetzt
+    if (rx + lost < 100) return;                           // unter 1 s Ton: noch nicht aussagekraeftig, weiter sammeln
+    rx0 = rs.rx_packets;
+    lost0 = rs.rx_lost;
+    if (n < max) snprintf(url + n, max - n, "&loss=%.1f", 100.0 * lost / (rx + lost));
+}
+
+// "Funk einmessen": Kanaele abhoeren und die Kurzwerte an den Server schicken. buf dient als Arbeitsspeicher.
+static void do_survey(int id, char *buf, size_t max)
+{
+    static net_sv_t sv[40];
+    s_survey_done = id;                                    // dieselbe Nummer nur einmal, auch wenn etwas schiefgeht
+    ESP_LOGI(TAG, "Funk einmessen (Auftrag %d)", id);
+    link_send_note("Funk wird eingemessen");
+    const int cnt = net_survey(sv, 40);
+    if (cnt < 0) return;
+    size_t n = (size_t)snprintf(buf, max, "{\"token\":\"%s\",\"id\":%d,\"nets\":[", s_token, id);
+    for (int i = 0; i < cnt && n + 32 < max; i++)
+        n += (size_t)snprintf(buf + n, max - n, "%s[%d,%d,%d,%d]", i ? "," : "", sv[i].ch, sv[i].rssi, sv[i].width, sv[i].own);
+    snprintf(buf + n, max - n, "]}");
+    char url[96], resp[48];
+    snprintf(url, sizeof(url), "%s/survey", s_base);
+    const int st = http_req(url, buf, resp, sizeof(resp), 4000);
+    ESP_LOGI(TAG, "Funk eingemessen: %d Netze, HTTP %d", cnt, st);
+}
+
 static void com_task(void *arg)
 {
     static char buf[9216];                     // Kanalliste (16 Kanaele), Teilnehmer EINES Kanals, 16 + 16 Ein-/Ausgaenge,
                                                // eigene Direkt-Knoepfe
-    char ip[16], url[160];
+    char ip[16], url[256];
     while (1) {
         s_restart = false;
         s_relogin = false;
         if (!g_set.com_on || s_stop) { set_state(COM_OFF, ""); nap(2000); continue; }
+        if (s_pair_req != net_setup_requested()) net_setup(s_pair_req);
+        if (net_in_setup()) { pair_step(); continue; }
         if (!net_is_connected()) {
             static int64_t t_kick;
             const int64_t tk = esp_timer_get_time();
@@ -1154,6 +1290,7 @@ static void com_task(void *arg)
             }
             strlcpy(s_srv_ip, ip, sizeof(s_srv_ip));
             s_srv_port = http_port;
+            s_survey_done = -1;                       // neue Sitzung, vielleicht ein anderer Server: Nummern beginnen neu
         }
         my_ip(s_sess_ip);
 
@@ -1180,8 +1317,13 @@ static void com_task(void *arg)
             s_force_poll = false;
             snprintf(url, sizeof(url), "%s/state?token=%s&since=%lu&wait=%d&io=1&direct=1", s_base, s_token,
                      (unsigned long)(force ? 0 : since), force ? 0 : 5000);
+            add_link_info(url, sizeof(url));
             int st = http_req(url, NULL, buf, sizeof(buf), 9000);
-            if (st == 200 && parse_state(buf, &since)) { fails = 0; continue; }
+            if (st == 200 && parse_state(buf, &since)) {
+                fails = 0;
+                if (s_survey >= 0 && s_survey != s_survey_done) do_survey(s_survey, buf, sizeof(buf));
+                continue;
+            }
             if (st == 200 && s_watch >= 0) {          // Antwort nicht lesbar (zu gross?): Teilnehmerliste abbestellen
                 ESP_LOGW(TAG, "Kanalliste nicht lesbar (%d Byte), bestelle die Teilnehmerliste ab", (int)strlen(buf));
                 s_watch_off = true;
@@ -1232,6 +1374,17 @@ void com_stop(int ms)
     xQueueReset(s_q);
     xQueueSend(s_q, &c, 0);
     for (int t = 0; t < ms && !s_stopped; t += 20) vTaskDelay(pdMS_TO_TICKS(20));
+    com_restart();
+}
+
+void com_pair(bool on)
+{
+    s_pair_t = esp_timer_get_time();
+    s_pair_req = on;
+    if (on) {
+        g_set.com_on = 1;
+        set_pair(PAIR_SEARCH);                             // sofort zeigen, der Task meldet sich noch beim Server ab
+    }
     com_restart();
 }
 
