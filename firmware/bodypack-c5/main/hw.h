@@ -34,3 +34,5 @@ esp_err_t hw_power_off(void);                     // Akku trennen (nur wirksam o
 void      hw_battery_connect(void);               // Trennung aufheben
 void      hw_hold_reset(bool on);                 // Lader: Ein/Aus-Taste 12-18 s halten = Strom kurz weg (Notausgang)
 void      hw_print(void);                         // Konsolenbefehl "platine"
+const char *hw_reset_text(void);                  // Grund des letzten Starts
+extern uint32_t g_restarts;                       // Neustarts seit dem Einschalten (main.c)

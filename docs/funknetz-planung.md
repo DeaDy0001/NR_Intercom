@@ -158,7 +158,7 @@ Ziel: Wi-Fi 6 oder 7, zentrale Verwaltung (Controller), **schnelles Roaming (802
 
 - WLAN-Stromsparmodus **aus** (sonst bis 100 ms zusätzliche Verzögerung)
 - Sprachpakete als **Voice** markieren (DSCP EF → WMM AC_VO)
-- **Roaming** mit 802.11k/v/r. Ab −67 dBm sucht das Bodypack selbst nach einem besseren AP (auf den Kanälen, die der AP nennt)
+- **Roaming** mit 802.11r. Ab −67 dBm sucht das Bodypack selbst nach einem besseren AP (auf den Kanälen, die es schon kennt)
   und wechselt, wenn er 8 dB stärker ist. Die IP-Adresse bleibt dabei erhalten. Details: `firmware/bodypack-c5/README.md`, Test 3b.
 - Opus mit **FEC** und **Paketverlust-Verschleierung**: Einzelne verlorene Pakete hört man nicht.
 - **Funk-Messmodus** am Display (Signalstärke, AP, Kanal, Verlust, Latenz)

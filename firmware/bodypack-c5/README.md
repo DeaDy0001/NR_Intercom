@@ -211,7 +211,8 @@ So arbeitet es (`main/roam.c` entscheidet, `main/net.c` fuehrt aus):
 - Ab **-67 dBm** hoert das Bodypack einzelne Kanaele kurz ab (40 ms, DFS-Kanaele 115 ms), ab **-75 dBm** schneller.
   Bei gutem Signal lernt es die Umgebung nur in Sprechpausen kennen. Mit einem einzigen AP sucht es nur noch alle 20 s.
 - Es wechselt, wenn der andere AP **8 dB** besser ist (unter -75 dBm: 5 dB).
-- Kanaele der anderen APs kommen aus der Nachbarliste des AP (802.11k) und werden gespeichert.
+- Die Kanaele der anderen APs merkt es sich dauerhaft. 802.11k/v sind aus: Der AP koennte das Bodypack sonst alle Kanaele
+  absuchen lassen, und dafuer reicht der RAM des C5 nicht.
 - Beim Wechsel **bleibt die IP-Adresse**, Ton und Anmeldung laufen weiter. Mit 802.11r ist der Schluessel schon ausgehandelt.
 - Faellt ein AP aus, geht es direkt zum naechsten bekannten statt alle Kanaele abzusuchen.
 

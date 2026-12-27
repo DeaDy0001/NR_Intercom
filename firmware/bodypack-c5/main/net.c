@@ -9,8 +9,8 @@
 #include "esp_wifi.h"
 #include "esp_wifi_netif.h"
 #include "esp_private/wifi.h"
-#include "esp_rrm.h"
 #include "esp_timer.h"
+#include "esp_system.h"
 #include "esp_netif.h"
 #include "esp_netif_net_stack.h"
 #include "lwip/netif.h"
@@ -73,7 +73,7 @@ static bool s_quick;               // erster Versuch auf dem gemerkten Kanal
 static bool s_assoc;               // mit einem AP verbunden
 static bool s_netif_up, s_ip_ok;   // IP-Schicht laeuft / hat eine Adresse
 static int  s_step;                // Versuche seit dem Abbruch
-static int64_t s_t_drop, s_t_try, s_t_roam, s_t_nbr, s_t_save;    // ms, 0 = nicht aktiv
+static int64_t s_t_drop, s_t_try, s_t_roam, s_t_save;    // ms, 0 = nicht aktiv
 static uint32_t s_roam_ms, s_roam_ms_max;
 static uint8_t s_target[6];        // AP des laufenden Wechsels
 static volatile bool s_tick_wait;
@@ -95,8 +95,8 @@ static void sta_config(wifi_config_t *wc)
     wc->sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;      // staerksten AP waehlen
     wc->sta.threshold.authmode = g_set.pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     wc->sta.pmf_cfg.capable = true;
-    wc->sta.rm_enabled = 1;    // 802.11k
-    wc->sta.btm_enabled = 1;   // 802.11v
+    // 802.11k und v bleiben aus: Damit darf der AP das Bodypack alle Kanaele absuchen lassen, und ESP-IDF sammelt dabei
+    // bis zu 20 fremde Netze (ca. 12 KB) im RAM. So viel ist nicht frei. Gesucht wird selbst (roam.c).
     wc->sta.ft_enabled = 1;    // 802.11r
 }
 
@@ -269,17 +269,6 @@ static void roam_to(const roam_cand_t *best)
     esp_wifi_connect();
 }
 
-// Nachbarliste des AP (802.11k): nennt die Kanaele der anderen APs, dann muss das Bodypack nicht alle absuchen
-static void neighbors(const wifi_event_neighbor_report_t *ev)
-{
-    if (!ev || ev->report_len < 1) return;
-    const uint8_t *p = ev->n_report + 1, *end = ev->n_report + ev->report_len;     // erstes Byte: Kennung der Anfrage
-    while (end - p >= 2 && end - p >= 2 + p[1]) {
-        if (p[0] == 52 && p[1] >= 13) roam_learn(p[2 + 11]);
-        p += 2 + p[1];
-    }
-}
-
 static bool quiet(void) { return !g_talk && rtp_rx_quiet(); }
 
 static void tick(void)
@@ -311,10 +300,7 @@ static void tick(void)
     if (!s_roam_on || s_last.roam_off || s_scanning || s_scan != SC_NONE || !s_ip_ok) return;
     const roam_cand_t *c = roam_pick(now);
     if (c) { roam_to(c); return; }
-    if (now - s_t_nbr > (roam_level() < ROAM_LOOK + 7 ? 30000 : 300000)) {
-        s_t_nbr = now;
-        if (esp_rrm_is_rrm_supported_connection()) esp_rrm_send_neighbor_report_request();
-    }
+    if (esp_get_free_heap_size() < 10000) return;          // RAM knapp: nicht auch noch suchen
     const bool q = quiet();
     const uint8_t ch = roam_next_channel(now, q);
     if (ch && !scan(SC_LOOK, ch, 0)) roam_scan_done(ch, now);                       // Kanal hier nicht erlaubt
@@ -348,7 +334,6 @@ static void on_connected(const wifi_event_sta_connected_t *ev)
         ESP_LOGI(TAG, "%s nach %lu ms", s_t_roam ? "Wechsel fertig" : "wieder verbunden", (unsigned long)s_roam_ms);
     }
     s_t_roam = s_t_drop = 0;
-    s_t_nbr = now - 299000;                               // 1 s nach dem Verbinden nach den Nachbarn fragen
     ESP_LOGI(TAG, "verbunden mit %.*s, Kanal %d, AP %02x:%02x:%02x:%02x:%02x:%02x",
              ev->ssid_len, (const char *)ev->ssid, ev->channel,
              ev->bssid[0], ev->bssid[1], ev->bssid[2], ev->bssid[3], ev->bssid[4], ev->bssid[5]);
@@ -419,7 +404,6 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         else if (id == WIFI_EVENT_STA_CONNECTED) on_connected(data);
         else if (id == WIFI_EVENT_STA_DISCONNECTED) on_disconnected(data);
         else if (id == WIFI_EVENT_SCAN_DONE && s_scan != SC_NONE) scan_finished();
-        else if (id == WIFI_EVENT_STA_NEIGHBOR_REP) neighbors(data);
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *ev = data;
         snprintf(s_ip, sizeof(s_ip), IPSTR, IP2STR(&ev->ip_info.ip));

@@ -32,7 +32,7 @@ const roam_cand_t *roam_best(int64_t now, int max_age);  // bester anderer AP (n
 void     roam_forget(const uint8_t bssid[6]);
 void     roam_ban(const uint8_t bssid[6], int64_t now);   // hat uns nicht angenommen: eine Weile nicht mehr versuchen
 bool     roam_banned(const uint8_t bssid[6], int64_t now);
-void     roam_learn(uint8_t ch);                         // Kanal gehoert zum Netz (Nachbarliste des AP)
+void     roam_learn(uint8_t ch);                         // Kanal gehoert zum Netz
 uint32_t roam_known(void);
 bool     roam_is_dfs(uint8_t ch);                        // Kanal darf nur lauschend abgehoert werden
 uint8_t  roam_channel(int i);                            // i-tes Bit der Maske -> Kanal

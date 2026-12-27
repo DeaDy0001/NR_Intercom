@@ -251,7 +251,7 @@ esp_err_t hw_init(i2c_master_bus_handle_t bus)
     return ESP_OK;
 }
 
-static const char *reset_text(void)
+const char *hw_reset_text(void)
 {
     switch (esp_reset_reason()) {
     case ESP_RST_POWERON:  return "eingeschaltet";
@@ -276,7 +276,7 @@ void hw_print(void)
     uint8_t in[2] = { 0 };
     const bool eok = rx(s_exp, 0x00, in, 2) == ESP_OK;
     printf("\n=== Traegerplatine ===\n");
-    printf("Letzter Start: %s\n", reset_text());
+    printf("Letzter Start: %s\n", hw_reset_text());
     printf("U10 Expander : %s, Eingaenge 0x%02X%02X, I2C-Fehler %lu\n", eok ? "ok" : "KEINE ANTWORT", in[1], in[0], (unsigned long)s_err);
     printf("Tasten       : 1 %s  2 %s  3 %s  4 %s\n", in[1] & 1 ? "-" : "GEDRUECKT", in[1] & 2 ? "-" : "GEDRUECKT",
            in[1] & 4 ? "-" : "GEDRUECKT", in[1] & 8 ? "-" : "GEDRUECKT");

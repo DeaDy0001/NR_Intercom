@@ -101,6 +101,7 @@ void console_print_status(void)
            CODEC_STACK / 1024, ota_stack_free());
     printf("RAM  : frei %u Byte, minimal %u Byte\n", (unsigned)esp_get_free_heap_size(),
            (unsigned)esp_get_minimum_free_heap_size());
+    printf("Start: %s, %lu Neustarts seit dem Einschalten\n", hw_reset_text(), (unsigned long)g_restarts);
     link_print_stats();
     com_status_t cs;
     com_get_status(&cs);
